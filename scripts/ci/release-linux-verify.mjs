@@ -3,7 +3,9 @@ import {
   appendFileSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -115,15 +117,18 @@ function packProbe(root, projection, run) {
     options,
   );
   const tarball = join(bundle, 'sdk.tgz');
-  const result = execute(
+  execute(
     'npm',
-    ['pack', '--offline', '--json', '--logs-max=0', '--pack-destination', bundle],
+    ['pack', '--offline', '--logs-max=0', '--pack-destination', bundle],
     projection.workspace,
     options,
   );
-  const [{ filename }] = JSON.parse(result);
-  assert.match(filename, /^vericerts-vericerts-wallet-sdk-[0-9a-z.-]+\.tgz$/);
-  writeFileSync(tarball, readFileSync(join(bundle, filename)), { flag: 'wx' });
+  const files = readdirSync(bundle, { withFileTypes: true });
+  assert.equal(files.length, 1, 'Expected one verification tarball');
+  const [file] = files;
+  assert.ok(file.isFile(), 'Expected a regular verification tarball');
+  assert.match(file.name, /^vericerts-vericerts-wallet-sdk-[0-9a-z.-]+\.tgz$/);
+  renameSync(join(bundle, file.name), tarball);
   const { artifact } = inspectArtifact(tarball);
   const { producer, plan } = projection.releasePlan;
   assert.equal(git(projection.workspace, ['status', '--porcelain']).trim(), '');
