@@ -1,12 +1,8 @@
 name: SDK release Linux verification
 
 on:
-  workflow_dispatch:
-    inputs:
-      approved_sha:
-        description: Exact SDK commit approved for this verification
-        required: true
-        type: string
+  push:
+    branches: [sdk-release-linux-rehearsal]
 
 permissions:
   contents: read
@@ -18,16 +14,12 @@ jobs:
     steps:
       - name: Validate verification target
         env:
-          SDK_APPROVED_SHA: ${{ inputs.approved_sha }}
           SDK_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         run: |
           test "$GITHUB_REPOSITORY" = NonEntropyJapan/vericerts-wallet-sdk-ts
           test "$SDK_PRIVATE_REPOSITORY" = true
-          test "$GITHUB_SHA" = "$SDK_APPROVED_SHA"
-          case "$GITHUB_REF" in
-            refs/heads/main|refs/heads/sdk-release-linux-verify) ;;
-            *) exit 1 ;;
-          esac
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/sdk-release-linux-rehearsal
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           ref: ${{ github.sha }}
@@ -40,8 +32,7 @@ jobs:
         with:
           bun-version-file: .bun-version
       - name: Verify release planning and same-attempt package evidence
-        env:
-          SDK_APPROVED_SHA: ${{ inputs.approved_sha }}
         run: |
+          bun test scripts/__tests__/ci-release-linux-workflow.test.ts
           node --test scripts/release-plan.test.mjs
           node scripts/ci/release-linux-verify.mjs

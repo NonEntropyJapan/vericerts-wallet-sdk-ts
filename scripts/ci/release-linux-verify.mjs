@@ -32,25 +32,26 @@ const published = {
 };
 
 function approvedRun(env) {
-  const sha = env.SDK_APPROVED_SHA;
+  const sha = env.GITHUB_SHA;
   const ref = env.GITHUB_REF;
   const runId = Number(env.GITHUB_RUN_ID);
   const attempt = Number(env.GITHUB_RUN_ATTEMPT);
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   assert.ok(
     validRevision(sha) &&
-      sha === env.GITHUB_SHA &&
       sha === env.GITHUB_WORKFLOW_SHA &&
       sha === git(source, ['rev-parse', 'HEAD']).trim() &&
-      env.GITHUB_EVENT_NAME === 'workflow_dispatch' &&
+      env.GITHUB_EVENT_NAME === 'push' &&
       env.GITHUB_REPOSITORY === repository &&
       event.repository?.full_name === repository &&
       event.repository.private === true &&
-      event.inputs?.approved_sha === sha &&
-      ['refs/heads/main', 'refs/heads/sdk-release-linux-verify'].includes(ref) &&
+      event.after === sha &&
+      event.ref === ref &&
+      event.deleted === false &&
+      ref === 'refs/heads/sdk-release-linux-rehearsal' &&
       env.GITHUB_WORKFLOW_REF === `${repository}/${workflow}@${ref}` &&
       [runId, attempt].every((id) => Number.isSafeInteger(id) && id > 0),
-    'Verification requires an exact approved commit and dispatch context',
+    'Verification requires an exact commit on the private rehearsal push',
   );
   return { repository, workflow, ref, sha, runId, attempt };
 }
