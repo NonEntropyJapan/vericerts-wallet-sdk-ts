@@ -1,0 +1,47 @@
+name: SDK release Linux verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact SDK commit approved for this verification
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Validate verification target
+        env:
+          SDK_APPROVED_SHA: ${{ inputs.approved_sha }}
+          SDK_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        run: |
+          test "$GITHUB_REPOSITORY" = NonEntropyJapan/vericerts-wallet-sdk-ts
+          test "$SDK_PRIVATE_REPOSITORY" = true
+          test "$GITHUB_SHA" = "$SDK_APPROVED_SHA"
+          case "$GITHUB_REF" in
+            refs/heads/main|refs/heads/sdk-release-linux-verify) ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.15.0'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Verify release planning and same-attempt package evidence
+        env:
+          SDK_APPROVED_SHA: ${{ inputs.approved_sha }}
+        run: |
+          node --test scripts/release-plan.test.mjs
+          node scripts/ci/release-linux-verify.mjs

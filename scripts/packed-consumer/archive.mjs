@@ -99,7 +99,7 @@ export function requirePackedRelativePath(name) {
   assert.ok(!name.split('/').some((part) => part === '..' || part === '.'), 'Unsafe tar traversal');
 }
 
-export function inspectArtifact(tarball, { includeFileDigests = false } = {}) {
+export function inspectArtifact(tarball, { includeFileDigests = false, normalizeFile } = {}) {
   const bytes = readFileSync(tarball);
   const staging = mkdtempSync(join(tmpdir(), 'sdk-artifact-inspect-'));
   try {
@@ -152,6 +152,16 @@ export function inspectArtifact(tarball, { includeFileDigests = false } = {}) {
             const contents = readFileSync(join(root, name));
             return [name, { bytes: contents.length, sha256: digest(contents) }];
           }),
+        ),
+      }),
+      ...(normalizeFile && {
+        distributionFingerprint: digest(
+          JSON.stringify(
+            files.map((name) => [
+              name,
+              digest(normalizeFile(name, readFileSync(join(root, name)), pkg.version)),
+            ]),
+          ),
         ),
       }),
       artifact: {

@@ -1,4 +1,5 @@
 export const packageName = '@vericerts/vericerts-wallet-sdk';
+export const comparisonPackVersion = '0.0.0';
 const baseline = '0.1.1';
 const baselineSha = '96e2e297cce2b3c5f810d73de566eb0e8290a249';
 const stablePattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -37,6 +38,18 @@ function versionParts(channel, version) {
   if (channel === 'latest') return stableParts(version);
   const match = typeof version === 'string' && nextPattern.exec(version);
   return match ? [...stableParts(match[1]), BigInt(match[2])] : null;
+}
+
+function nextPatchOf([major, minor, patch]) {
+  return [major, minor, patch + 1n].join('.');
+}
+
+export function releaseComparisonBase(kind, latest, next) {
+  const stable = stableParts(latest?.version);
+  if (kind === 'develop' && stable && next?.version?.startsWith(`${nextPatchOf(stable)}-next.`)) {
+    return next;
+  }
+  return latest;
 }
 
 export function releaseTagAtOrAfter(channel, observed, reserved) {
@@ -204,6 +217,29 @@ export function planRelease(input) {
     return stop('stale-ref');
   }
 
+  const comparison = source.comparison;
+  if (comparison !== undefined) {
+    const reference = releaseComparisonBase(
+      event.kind,
+      { version: state.latest, sha: state.latestSha },
+      state.next,
+    );
+    if (
+      !comparison ||
+      comparison.version !== reference.version ||
+      comparison.sha !== reference.sha ||
+      !matches(shaPattern, comparison.sha) ||
+      !matches(fingerprintPattern, comparison.baselineFingerprint) ||
+      !matches(fingerprintPattern, comparison.candidateFingerprint)
+    ) {
+      return stop('invalid-comparison-evidence');
+    }
+  }
+  const unchanged = (previousFingerprint) =>
+    comparison
+      ? comparison.candidateFingerprint === comparison.baselineFingerprint
+      : source.fingerprint === previousFingerprint;
+
   // The validated ledger ends at latest. A higher stable registry version
   // has an unknown owner until the caller reconciles it with that ledger.
   let unverifiedStable;
@@ -259,8 +295,8 @@ export function planRelease(input) {
     return noop('already-released');
   }
 
-  const [major, minor, patch] = latest;
-  const nextPatch = [major, minor, patch + 1n].join('.');
+  const [major, minor] = latest;
+  const nextPatch = nextPatchOf(latest);
   const nextMinor = [major, minor + 1n, 0n].join('.');
   const nextMajor = [major + 1n, 0n, 0n].join('.');
   const intentVersion = state.manualIntent ? stableParts(state.manualIntent.version) : null;
@@ -287,6 +323,7 @@ export function planRelease(input) {
     if (source.version !== nextMinor && source.version !== nextMajor) {
       return stop('invalid-manual-version');
     }
+    if (unchanged(state.latestFingerprint)) return noop('unchanged-distribution');
     version = source.version;
   } else {
     if (
@@ -299,7 +336,7 @@ export function planRelease(input) {
       return noop('unchanged-distribution');
     }
     if (channel === 'latest') {
-      if (source.fingerprint === state.latestFingerprint) return noop('unchanged-distribution');
+      if (unchanged(state.latestFingerprint)) return noop('unchanged-distribution');
       version = nextPatch;
     } else {
       const prefix = `${nextPatch}-next.`;
@@ -320,11 +357,11 @@ export function planRelease(input) {
         ) {
           return stop('invalid-next-snapshot');
         }
-        if (state.next.fingerprint === source.fingerprint) {
+        if (unchanged(state.next.fingerprint)) {
           return noop('unchanged-distribution');
         }
       }
-      if (sequence === 0n && source.fingerprint === state.latestFingerprint) {
+      if (sequence === 0n && unchanged(state.latestFingerprint)) {
         return noop('unchanged-distribution');
       }
       version = `${prefix}${sequence + 1n}`;

@@ -4,11 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMainModule } from '../lib/is-main-module.mjs';
 import { git } from '../lib/repo-files.mjs';
+import { planRelease } from '../release-plan.mjs';
 import { prepareFirstReleaseSource, verifyFirstReleaseCandidate } from '../sdk-first-release.mjs';
 import { readFirstReleasePlan } from './first-release-plan.mjs';
-import { projectSdk, snapshot } from './git-projection.mjs';
+import { projectSdk, snapshot, validRevision } from './git-projection.mjs';
+import { projectReleaseVersion } from './release-version.mjs';
 
 const sourceDirectory = fileURLToPath(new URL('../../', import.meta.url));
+const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 
 function firstReleasePlan(source, env, { base, head }) {
   const input = readFirstReleasePlan({ source, env });
@@ -42,19 +45,82 @@ export function prepareWorkspace({
   );
   if (!firstRelease) return result;
 
+  return saveReleaseProjection(result, firstRelease, 'SDK first release version projection');
+}
+
+function saveReleaseProjection(result, versionFiles, message, releasePlan) {
   const { workspace, ...projection } = result;
   const writeJson = (name, value) =>
     writeFileSync(path.join(workspace, name), `${JSON.stringify(value, null, 2)}\n`);
-  writeJson('package.json', firstRelease.manifest);
-  writeJson('schemas/conformance-vectors.json', firstRelease.vectors);
-  writeFileSync(path.join(workspace, 'src/index.ts'), firstRelease.indexSource);
-  projection.sdkProjectedSHA = snapshot(workspace, 'SDK first release version projection');
-  projection.sdkTree = git(workspace, ['rev-parse', 'HEAD^{tree}']).trim();
+  if (versionFiles) {
+    writeJson('package.json', versionFiles.manifest);
+    writeJson('schemas/conformance-vectors.json', versionFiles.vectors);
+    writeFileSync(path.join(workspace, 'src/index.ts'), versionFiles.indexSource);
+    projection.sdkProjectedSHA = snapshot(workspace, message);
+    projection.sdkTree = git(workspace, ['rev-parse', 'HEAD^{tree}']).trim();
+  }
+  if (releasePlan) projection.releasePlan = releasePlan;
   writeFileSync(
     path.join(path.dirname(workspace), 'projection.qa.json'),
     `${JSON.stringify(projection, null, 2)}\n`,
   );
   return { ...projection, workspace };
+}
+
+// Programmatic offline entry. The caller supplies a trusted approval and
+// snapshot; the existing CLI cannot activate this projection.
+export function preparePlannedReleaseWorkspace({
+  source = sourceDirectory,
+  output,
+  approval,
+  input,
+}) {
+  const refs = { main: 'refs/heads/main', develop: 'refs/heads/develop' };
+  const event = input?.event;
+  const ref = event?.kind === 'tag' ? `refs/tags/${event.tag}` : refs[event?.kind];
+  if (
+    !ref ||
+    approval?.repository !== repository ||
+    approval.ref !== ref ||
+    !validRevision(approval.sha) ||
+    ![approval.runId, approval.attempt].every(
+      (value) => Number.isSafeInteger(value) && value > 0,
+    ) ||
+    input.source?.sha !== approval.sha ||
+    git(source, ['rev-parse', 'HEAD']).trim() !== approval.sha
+  ) {
+    throw new Error('Release projection requires the exact approved SDK producer');
+  }
+
+  const plan = planRelease(input);
+  if (plan.action !== 'plan') return { plan };
+  if (event.kind === 'tag' && plan.fingerprint === input.state.latestFingerprint) {
+    return { plan: { action: 'noop', reason: 'unchanged-distribution' } };
+  }
+  const readSource = (file) => git(source, ['show', `${approval.sha}:${file}`]);
+  const manifest = JSON.parse(readSource('package.json'));
+  if (manifest.version !== input.source.version) {
+    throw new Error('SDK source manifest does not match the planned input');
+  }
+  const versionFiles = projectReleaseVersion({
+    manifest,
+    vectors: JSON.parse(readSource('schemas/conformance-vectors.json')),
+    indexSource: readSource('src/index.ts'),
+    version: plan.version,
+  });
+  const { repository: canonicalRepo, sha, runId, attempt } = approval;
+  const releasePlan = { producer: { repository: canonicalRepo, ref, sha, runId, attempt }, plan };
+  const result = projectSdk(
+    source,
+    output ?? mkdtempSync(path.join(tmpdir(), 'sdk-planned-release-')),
+    { head: sha },
+  );
+  return saveReleaseProjection(
+    result,
+    manifest.version === plan.version ? null : versionFiles,
+    'SDK planned release version projection',
+    releasePlan,
+  );
 }
 
 export function exportWorkspace(result) {
