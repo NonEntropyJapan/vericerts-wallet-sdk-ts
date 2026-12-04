@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { packageName, planRelease } from './release-plan.mjs';
+import { packageName, planPublishRecovery, planRelease } from './release-plan.mjs';
 
 const seed = '96e2e297cce2b3c5f810d73de566eb0e8290a249';
 const sha = 'a'.repeat(40);
@@ -357,4 +358,62 @@ test('a higher prerelease does not change the stable plan', () => {
     input.state.versions.push('1.0.1-next.2');
     assert.equal(planRelease(input).version, expected);
   }
+});
+
+test('publish recovery emits only the same release record, even after latest has advanced', () => {
+  const integrity = `sha512-${createHash('sha512').update('reserved tarball fixture').digest('base64')}`;
+  const reservation = Object.freeze({ version: '0.1.2', sha, integrity });
+  const observed = Object.freeze({
+    version: reservation.version,
+    integrity,
+    distTags: Object.freeze({ latest: '0.2.0' }),
+  });
+  const expected = { action: 'record-only', record: { ...reservation } };
+  assert.deepEqual(planPublishRecovery(reservation, observed), expected);
+  assert.deepEqual(planPublishRecovery(reservation, observed), expected);
+  assert.deepEqual(
+    planPublishRecovery(reservation, { ...observed, distTags: { latest: '0.1.2' } }),
+    expected,
+  );
+  const next = { ...reservation, version: '0.1.3-next.1' };
+  assert.deepEqual(planPublishRecovery(next, { ...observed, version: next.version }), {
+    action: 'record-only',
+    record: next,
+  });
+});
+
+test('publish recovery stops when the reserved or observed package cannot be matched', () => {
+  const digest = (fixture) => `sha512-${createHash('sha512').update(fixture).digest('base64')}`;
+  const reservation = { version: '0.1.2', sha, integrity: digest('reserved') };
+  const observed = {
+    version: reservation.version,
+    integrity: reservation.integrity,
+    distTags: { latest: '0.2.0' },
+  };
+
+  for (const partial of [
+    undefined,
+    { ...observed, version: undefined },
+    { ...observed, integrity: 'sha512-incomplete' },
+    { ...observed, distTags: {} },
+    { ...observed, distTags: { latest: '0.2.0-next.1' } },
+  ]) {
+    assert.deepEqual(planPublishRecovery(reservation, partial), {
+      action: 'stop',
+      reason: 'incomplete-registry-observation',
+    });
+  }
+  for (const conflict of [
+    { ...observed, version: '0.1.3' },
+    { ...observed, integrity: digest('other') },
+  ]) {
+    assert.deepEqual(planPublishRecovery(reservation, conflict), {
+      action: 'stop',
+      reason: 'published-package-mismatch',
+    });
+  }
+  assert.deepEqual(planPublishRecovery({ ...reservation, sha: undefined }, observed), {
+    action: 'stop',
+    reason: 'invalid-publish-reservation',
+  });
 });

@@ -39,6 +39,42 @@ function versionParts(channel, version) {
   return match ? [...stableParts(match[1]), BigInt(match[2])] : null;
 }
 
+const tarballIntegrityPattern = /^sha512-[A-Za-z0-9+/]{85}[AQgw]==(?![\s\S])/;
+
+/**
+ * Decide recovery using one already-read packument for this SDK.
+ * A record-only result authorizes only completing the reservation's ledger entry.
+ * An independently observed latest tag is never a write target.
+ */
+export function planPublishRecovery(reservation, observed) {
+  const { version, sha, integrity } = reservation ?? {};
+  if (
+    !matches(shaPattern, sha) ||
+    sha.length !== 40 ||
+    !matches(tarballIntegrityPattern, integrity) ||
+    typeof version !== 'string' ||
+    version !== version.trim() ||
+    !(stableParts(version) || versionParts('next', version))
+  ) {
+    return stop('invalid-publish-reservation');
+  }
+
+  const latest = observed?.distTags?.latest;
+  if (
+    typeof observed?.version !== 'string' ||
+    !matches(tarballIntegrityPattern, observed.integrity) ||
+    !stableParts(latest) ||
+    latest !== latest.trim()
+  ) {
+    return stop('incomplete-registry-observation');
+  }
+  if (observed.version !== version || observed.integrity !== integrity) {
+    return stop('published-package-mismatch');
+  }
+
+  return { action: 'record-only', record: { version, sha, integrity } };
+}
+
 function validRecord(record) {
   return (
     record &&
