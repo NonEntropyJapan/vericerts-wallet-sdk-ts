@@ -11,7 +11,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { verifyOrdinaryCiEvidence } from './ci/artifact-ci-jobs.mjs';
 import { captureProductionAudit } from './ci/production-audit.mjs';
 import { inspectArtifact } from './packed-consumer/archive.mjs';
-import { githubReleaseReader } from './release-readers.mjs';
 
 const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 const workflow = '.github/workflows/ci.yml';
@@ -76,27 +75,7 @@ export async function verifyCompletedCiArtifact(event, transport) {
   ) {
     throw new Error('Not a completed private SDK branch run');
   }
-  if (run.conclusion === 'failure') return verifyOrdinaryCiEvidence(event, transport);
-  const reader = githubReleaseReader({
-    getJson: transport.getJson,
-    getBytes: transport.getBytes,
-    selectRun: () => ({ runId: run.id, attempt: run.run_attempt }),
-  });
-  const { ci, artifact } = await reader.readVerifiedArtifact({
-    repository,
-    workflow,
-    ref: `refs/heads/${run.head_branch}`,
-    sha: run.head_sha,
-  });
-  return {
-    runId: ci.runId,
-    attempt: ci.attempt,
-    sha: ci.sha,
-    version: artifact.version,
-    archiveSha256: artifact.archiveSha256,
-    tarballSha256: artifact.sha256,
-    integrity: artifact.integrity,
-  };
+  return verifyOrdinaryCiEvidence(event, transport);
 }
 
 export function githubArtifactTransport(token, request = fetch) {

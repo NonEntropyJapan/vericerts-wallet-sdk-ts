@@ -135,8 +135,9 @@ test('only independently successful ordinary evidence is readable from a release
     'Produce continuous SDK evidence',
     'Verify continuous SDK evidence',
   ];
-  function mock({ fault, failed = 0 } = {}) {
-    const jobs = [...ordinary, ...release].map((name, index) => ({
+  function mock({ fault, failed = 0, withPublisher = false } = {}) {
+    const names = [...ordinary, ...release, ...(withPublisher ? ['Publish continuous SDK'] : [])];
+    const jobs = names.map((name, index) => ({
       name,
       id: index + 1,
       run_id: runId,
@@ -171,6 +172,7 @@ test('only independently successful ordinary evidence is readable from a release
     if (fault === 'wrong job attempt') jobs[1].run_attempt = 2;
     if (fault === 'missing jobs') jobs.pop();
     if (fault === 'duplicate job') jobs[7].id = 1;
+    if (fault === 'duplicate job name') jobs[7].name = jobs[0].name;
     let downloads = 0;
     let readLatest = 0;
     return {
@@ -186,10 +188,11 @@ test('only independently successful ordinary evidence is readable from a release
         const target = new URL(url);
         if (target.pathname.endsWith('/jobs')) {
           const page = Number(target.searchParams.get('page'));
-          target.searchParams.set('page', '2');
+          target.searchParams.set('page', String(page + 1));
           return {
-            data: { total_count: jobs.length, jobs: page === 1 ? jobs.slice(0, 5) : jobs.slice(5) },
-            link: page === 1 && fault !== 'missing page' ? `<${target}>; rel="next"` : null,
+            data: { total_count: jobs.length, jobs: jobs.slice((page - 1) * 5, page * 5) },
+            link:
+              page * 5 < jobs.length && fault !== 'missing page' ? `<${target}>; rel="next"` : null,
           };
         }
         assert.equal(target.pathname, `/repos/${repo.full_name}/actions/runs/77/artifacts`);
@@ -237,15 +240,24 @@ test('only independently successful ordinary evidence is readable from a release
     assert.equal(result.archiveSha256, digest(zip));
     assert.equal(transport.downloads, 1);
   }
+  const withPublisher = await verifyCompletedCiArtifact(
+    event,
+    mock({ failed: 3, withPublisher: true }),
+  );
+  assert.deepEqual(withPublisher.releaseJobs.at(-1), {
+    name: 'Publish continuous SDK',
+    conclusion: 'failure',
+  });
   for (const [fault, message] of [
     ['core failed', /ordinary SDK CI job did not succeed/],
     ['producer failed', /ordinary SDK CI job did not succeed/],
     ['skipped upload', /Missing successful SDK artifact proof step/],
-    ['missing jobs', /Incomplete or excessive/],
+    ['missing jobs', /job names are incomplete/],
     ['wrong job attempt', /mixes jobs or attempts/],
     ['duplicate job', /Duplicate or missing/],
     ['missing page', /pagination links/],
-    ['unexpected failure', /failure is not isolated/],
+    ['unexpected failure', /unreviewed job/],
+    ['duplicate job name', /mixes jobs or attempts/],
     ['wrong upload window', /does not match its successful upload/],
   ]) {
     const transport = mock({ fault });

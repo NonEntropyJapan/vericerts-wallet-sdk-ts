@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 
-test('the normal SDK workflow contains only the opt-in read-only continuous path', () => {
+test('only the gated continuous publisher has SDK OIDC permission', () => {
   const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
   const wf = Bun.YAML.parse(text) as {
     concurrency: Record<string, unknown>;
+    permissions: Record<string, unknown>;
     jobs: Record<string, Record<string, unknown>>;
   };
   expect(wf.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
@@ -18,8 +19,42 @@ test('the normal SDK workflow contains only the opt-in read-only continuous path
     expect(wf.jobs[job]['runs-on']).toBe('ubuntu-24.04');
     expect(wf.jobs[job].environment).toBeUndefined();
   }
-  expect(text.match(/github\.token/g)).toHaveLength(2);
-  expect(text).not.toMatch(/\b(?:secrets|id-token)\b|(?:actions|contents):\s*write|npm\s+publish/);
+  expect(wf.permissions).toEqual({ contents: 'read' });
+  const publisher = wf.jobs['continuous-publish'];
+  expect(publisher.permissions).toEqual({
+    actions: 'read',
+    contents: 'read',
+    'id-token': 'write',
+  });
+  expect(publisher['runs-on']).toBe('ubuntu-24.04');
+  expect(publisher.environment).toBe('sdk-continuous-publish');
+  expect(publisher.needs).toEqual(['ci-bun-build', 'continuous-artifact', 'continuous-readback']);
+  for (const guard of [
+    "github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts'",
+    'github.event.repository.id == 1481929386',
+    'github.event.repository.private == true',
+    "github.event_name == 'push'",
+    'github.ref_protected',
+    "github.run_attempt == '1'",
+    "vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true'",
+    "vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != ''",
+    "needs.continuous-readback.result == 'success'",
+  ])
+    expect(publisher.if).toContain(guard);
+  expect(publisher.steps).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        name: 'Publish verified SDK tarball',
+        run: 'node scripts/ci/run-continuous-release.mjs publish',
+      }),
+    ]),
+  );
+  expect(text.match(/id-token:\s*write/g)).toHaveLength(1);
+  expect(text.match(/github\.token/g)).toHaveLength(3);
+  expect(text).not.toMatch(/\bsecrets\b|(?:actions|contents):\s*write|npm\s+publish/);
+  expect(text).toMatch(
+    /name: sdk-continuous-artifact-[^\n]+\n\s*if-no-files-found: error\n\s*retention-days: 30/,
+  );
 });
 
 test('a blocked plan cannot skip normal validation or supply release evidence', () => {

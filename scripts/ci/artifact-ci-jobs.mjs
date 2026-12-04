@@ -10,16 +10,38 @@ export const ordinaryCiJobs = [
   'SDK (Node 22)',
   'SDK (validated candidate)',
 ];
-const releaseCiJobs = [
+export const releaseCiJobs = [
   'Prepare continuous SDK plan',
   'Produce continuous SDK evidence',
   'Verify continuous SDK evidence',
 ];
+export const publisherCiJob = 'Publish continuous SDK';
 const repoId = 1481929386;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 
 function requireEvidence(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+export function sdkJobsByName(jobs, { runId, attempt, sha }) {
+  const names = new Set([...ordinaryCiJobs, ...releaseCiJobs, publisherCiJob]);
+  const byName = new Map(jobs.map((job) => [job.name, job]));
+  requireEvidence(
+    byName.size === jobs.length &&
+      jobs.every(
+        (job) =>
+          names.has(job.name) &&
+          job.run_id === runId &&
+          job.head_sha === sha &&
+          (job.run_attempt === undefined || job.run_attempt === attempt),
+      ),
+    'SDK evidence mixes jobs or attempts or includes an unreviewed job',
+  );
+  requireEvidence(
+    [...ordinaryCiJobs, ...releaseCiJobs].every((name) => byName.has(name)),
+    'Required SDK CI job names are incomplete',
+  );
+  return byName;
 }
 
 export function successfulCiStep(job, name) {
@@ -39,7 +61,7 @@ export function successfulCiStep(job, name) {
   return { from, to };
 }
 
-function expectedFailureRun(actual, eventRun) {
+function expectedOrdinaryRun(actual, eventRun) {
   const same = [
     'id',
     'workflow_id',
@@ -74,42 +96,38 @@ export async function verifyOrdinaryCiEvidence(event, { getJson, getPage, getByt
       positive(run.id) &&
       positive(run.workflow_id) &&
       positive(run.run_attempt) &&
-      run.conclusion === 'failure',
+      ['success', 'failure'].includes(run.conclusion),
     'Not a verifiable private SDK branch run',
   );
   const api = `https://api.github.com/repos/${event.repository.full_name}/actions`;
   const path = `${api}/runs/${run.id}`;
   const attempt = `${path}/attempts/${run.run_attempt}`;
-  const selected = expectedFailureRun(await getJson(attempt), run);
-  expectedFailureRun(await getJson(path), run);
+  const selected = expectedOrdinaryRun(await getJson(attempt), run);
+  expectedOrdinaryRun(await getJson(path), run);
   const jobs = await readPages({ getPage }, `${attempt}/jobs`, 'jobs', {
     perPage: 5,
-    expectedTotal: ordinaryCiJobs.length + releaseCiJobs.length,
   });
-  const byName = new Map(jobs.map((job) => [job.name, job]));
+  const byName = sdkJobsByName(jobs, {
+    runId: run.id,
+    attempt: run.run_attempt,
+    sha: run.head_sha,
+  });
   requireEvidence(
-    byName.size === jobs.length &&
-      jobs.every(
-        (job) =>
-          job.run_id === run.id &&
-          job.head_sha === run.head_sha &&
-          (job.run_attempt === undefined || job.run_attempt === run.run_attempt) &&
-          job.status === 'completed',
-      ),
-    'Ordinary SDK evidence mixes jobs or attempts',
-  );
-  requireEvidence(
-    ordinaryCiJobs.every((name) => byName.get(name)?.conclusion === 'success'),
+    jobs.every((job) => job.status === 'completed') &&
+      ordinaryCiJobs.every((name) => byName.get(name).conclusion === 'success'),
     'An ordinary SDK CI job did not succeed',
   );
-  const releaseJobs = releaseCiJobs.map((name) => ({
-    name,
-    conclusion: byName.get(name)?.conclusion,
-  }));
+  const releaseJobs = [
+    ...releaseCiJobs,
+    ...(byName.has(publisherCiJob) ? [publisherCiJob] : []),
+  ].map((name) => ({ name, conclusion: byName.get(name).conclusion }));
+  const failed = releaseJobs.some(({ conclusion }) =>
+    ['failure', 'timed_out'].includes(conclusion),
+  );
   requireEvidence(
     releaseJobs.every(({ conclusion }) =>
       ['success', 'skipped', 'failure', 'timed_out'].includes(conclusion),
-    ) && releaseJobs.some(({ conclusion }) => ['failure', 'timed_out'].includes(conclusion)),
+    ) && failed === (run.conclusion === 'failure'),
     'SDK CI failure is not isolated to continuous release jobs',
   );
   const producer = byName.get('SDK (validated candidate)');
@@ -152,7 +170,7 @@ export async function verifyOrdinaryCiEvidence(event, { getJson, getPage, getByt
     runId: run.id,
     attempt: run.run_attempt,
   });
-  expectedFailureRun(await getJson(path), run);
+  expectedOrdinaryRun(await getJson(path), run);
   return {
     runId: run.id,
     attempt: run.run_attempt,
@@ -161,8 +179,10 @@ export async function verifyOrdinaryCiEvidence(event, { getJson, getPage, getByt
     archiveSha256: entry.digest.slice('sha256:'.length),
     tarballSha256: packageArtifact.sha256,
     integrity: packageArtifact.integrity,
-    scope: 'ordinary-sdk-ci',
-    producerRunConclusion: run.conclusion,
-    releaseJobs,
+    ...(run.conclusion === 'failure' && {
+      scope: 'ordinary-sdk-ci',
+      producerRunConclusion: run.conclusion,
+      releaseJobs,
+    }),
   };
 }

@@ -16,8 +16,7 @@ env:
         github.ref == 'refs/heads/main' &&
         github.sha == vars.SDK_FIRST_RELEASE_APPROVED_SHA && github.sha || '' }}
 
-# Use the same package-wide group as the fixed first publisher. The
-# continuous path only generates and reads evidence.
+# Serialize protected push planning, evidence and submission with the fixed first publisher.
 concurrency:
   group: ${{ github.event_name == 'push' && 'sdk-publish-vericerts-wallet' || github.ref }}
   cancel-in-progress: false
@@ -423,7 +422,7 @@ jobs:
         with:
           name: sdk-continuous-artifact-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 30
           compression-level: 0
           path: |
             ${{ runner.temp }}/sdk-continuous-artifact/sdk.tgz
@@ -456,6 +455,45 @@ jobs:
         run: node scripts/ci/run-continuous-release.mjs readback
         env:
           GH_TOKEN: ${{ github.token }}
+          SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
+          SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+          SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
+          SDK_CONTINUOUS_ARTIFACT_ID: ${{ needs.continuous-artifact.outputs.continuous_artifact }}
+          SDK_CONTINUOUS_ARCHIVE_DIGEST: ${{ needs.continuous-artifact.outputs.continuous_archive_digest }}
+          SDK_CONTINUOUS_RECEIPT_DIGEST: ${{ needs.continuous-artifact.outputs.continuous_receipt_digest }}
+
+  continuous-publish:
+    name: Publish continuous SDK
+    needs: [ci-bun-build, continuous-artifact, continuous-readback]
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.id == 1481929386 &&
+      github.event.repository.private == true && github.event_name == 'push' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true' &&
+      vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
+      needs.continuous-readback.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: sdk-continuous-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Publish verified SDK tarball
+        run: node scripts/ci/run-continuous-release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_CONTINUOUS_PUBLISH_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_ENABLED }}
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
           SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
           SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}

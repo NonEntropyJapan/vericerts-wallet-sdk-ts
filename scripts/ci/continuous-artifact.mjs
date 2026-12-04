@@ -1,13 +1,20 @@
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { git } from '../lib/repo-files.mjs';
 import { digest, inspectArtifact } from '../packed-consumer/archive.mjs';
 import { packageName, planRelease } from '../release-plan.mjs';
 import { decodeArtifact, maxArtifactSize } from '../release-readers.mjs';
-import { ordinaryCiJobs, successfulCiStep } from './artifact-ci-jobs.mjs';
+import {
+  ordinaryCiJobs,
+  publisherCiJob,
+  sdkJobsByName,
+  successfulCiStep,
+} from './artifact-ci-jobs.mjs';
 import {
   actionsApi,
   canonical,
+  classifyRef,
   positive,
   repositoryId,
   sha256,
@@ -26,6 +33,9 @@ const requiredJobs = [
 ];
 const within = (value, from, to) =>
   [value, from, to].every(positive) && from <= value && value <= to;
+const readbackJob = 'Verify continuous SDK evidence';
+const readbackStep = 'Verify same-attempt artifact and registry state';
+const publishStep = 'Publish verified SDK tarball';
 const artifactName = ({ runId, attempt }) => `sdk-continuous-artifact-${runId}-${attempt}`;
 
 function requireEvidence(condition, message) {
@@ -106,7 +116,13 @@ function attemptIdentity(actual, run) {
   );
 }
 
-export async function readContinuousArtifact({ prepared, expected, transport, now = Date.now }) {
+export async function readContinuousArtifact({
+  prepared,
+  expected,
+  transport,
+  publishing = false,
+  now = Date.now,
+}) {
   const { run, plan } = prepared;
   requireEvidence(
     positive(expected.id) &&
@@ -117,80 +133,63 @@ export async function readContinuousArtifact({ prepared, expected, transport, no
   const attempt = `${path}/attempts/${run.attempt}`;
   const selected = await transport.getJson(attempt);
   attemptIdentity(selected, run);
-  const jobs = await readPages(transport, `${attempt}/jobs`, 'jobs', {
-    perPage: 5,
-    expectedTotal: requiredJobs.length + 1,
-  });
+  const jobs = await readPages(transport, `${attempt}/jobs`, 'jobs', { perPage: 5 });
+  const byName = sdkJobsByName(jobs, run);
+  const publisher = byName.get(publisherCiJob);
+  const readback = byName.get(readbackJob);
   requireEvidence(
-    jobs.every(
-      (job) =>
-        job.run_id === run.runId &&
-        job.head_sha === run.sha &&
-        (job.run_attempt === undefined || job.run_attempt === run.attempt),
-    ) &&
-      jobs.some((job) => job.name === 'Verify continuous SDK evidence') &&
-      requiredJobs.every(
-        (name) =>
-          jobs.filter(
-            (job) =>
-              job.name === name && job.status === 'completed' && job.conclusion === 'success',
-          ).length === 1,
-      ),
+    requiredJobs.every(
+      (name) =>
+        byName.get(name).status === 'completed' && byName.get(name).conclusion === 'success',
+    ),
     'Required SDK validation did not pass for the same run and attempt',
   );
+  if (publishing) {
+    const verified = successfulCiStep(readback, readbackStep);
+    const sends = publisher?.steps?.filter((step) => step.name === publishStep) ?? [];
+    requireEvidence(
+      readback.status === 'completed' &&
+        readback.conclusion === 'success' &&
+        publisher?.status === 'in_progress' &&
+        sends.length === 1 &&
+        sends[0].status === 'in_progress' &&
+        within(Date.parse(sends[0].started_at), verified.to, now()),
+      'Current SDK publish step did not follow successful readback',
+    );
+  } else {
+    requireEvidence(
+      readback.status === 'in_progress' &&
+        (!publisher ||
+          ['queued', 'pending', 'waiting', 'requested'].includes(publisher.status) ||
+          (publisher.status === 'completed' && publisher.conclusion === 'skipped')),
+      'Required SDK validation did not pass for the same run and attempt',
+    );
+  }
   const aggregate = successfulCiStep(
-    jobs.find((job) => job.name === 'SDK (validated candidate)'),
+    byName.get('SDK (validated candidate)'),
     'Require successful jobs and evidence for one SDK tarball',
   );
-  const producer = jobs.find((job) => job.name === 'Produce continuous SDK evidence');
+  const producer = byName.get('Produce continuous SDK evidence');
   const scan = successfulCiStep(producer, 'Write continuous SDK receipt');
   const upload = successfulCiStep(producer, 'Save continuous SDK artifact');
-  requireEvidence(aggregate.to <= scan.from && scan.to <= upload.from, 'Unordered CI proof steps');
-  const name = artifactName(run);
-  const [entry] = await readPages(transport, `${path}/artifacts`, 'artifacts', {
-    filters: { name },
-    expectedTotal: 1,
+  requireEvidence(
+    aggregate.to <= scan.from &&
+      scan.to <= upload.from &&
+      within(scan.from, Date.parse(selected.run_started_at), now()),
+    'Unordered CI proof steps',
+  );
+  const { entry, receipt, packageArtifact, bytes } = await readContinuousArchive({
+    run,
+    transport,
+    upload,
+    expected,
+    now,
   });
-  requireEvidence(
-    entry.id === expected.id &&
-      entry.name === name &&
-      entry.expired === false &&
-      Date.parse(entry.expires_at) > now() &&
-      entry.digest === `sha256:${expected.zip}` &&
-      positive(entry.size_in_bytes) &&
-      entry.size_in_bytes <= maxArtifactSize &&
-      entry.workflow_run?.id === run.runId &&
-      entry.workflow_run.head_sha === run.sha &&
-      entry.workflow_run.head_branch === selected.head_branch &&
-      entry.workflow_run.repository_id === repositoryId &&
-      entry.workflow_run.head_repository_id === repositoryId &&
-      within(scan.from, Date.parse(selected.run_started_at), now()) &&
-      within(Date.parse(entry.created_at), upload.from, upload.to) &&
-      upload.to <= now(),
-    'Wrong SDK artifact or upload window',
-  );
-  const bytes = await transport.getBytes(
-    `${actionsApi}/artifacts/${entry.id}/zip`,
-    maxArtifactSize,
-  );
-  requireEvidence(
-    Buffer.isBuffer(bytes) &&
-      bytes.length === entry.size_in_bytes &&
-      digest(bytes) === expected.zip,
-    'Continuous SDK ZIP does not match CI',
-  );
-  const { receipt, receiptBytes, packageArtifact } = decodeArtifact(bytes);
-  requireEvidence(
-    digest(receiptBytes) === expected.receipt &&
-      receipt.purpose === purpose &&
-      isDeepStrictEqual(receipt.run, run) &&
-      packageArtifact.name === packageName &&
-      receipt.version === plan.version &&
-      packageArtifact.version === plan.version &&
-      receipt.tarballSha256 === packageArtifact.sha256 &&
-      receipt.integrity === packageArtifact.integrity,
-    'Continuous SDK receipt or tarball mismatch',
-  );
+  requireEvidence(packageArtifact.version === plan.version, 'Wrong continuous SDK version');
+  if (publishing) {
+    const verified = successfulCiStep(readback, readbackStep);
+    requireEvidence(upload.to <= verified.from, 'Readback preceded the SDK artifact upload');
+  }
   const audit = receipt.productionAudit;
   const subject = audit?.subject;
   requireEvidence(
@@ -235,5 +234,187 @@ export async function readContinuousArtifact({ prepared, expected, transport, no
       ...(exception.action === 'exception-candidate-for-review' && { exception }),
     };
   }
-  return { action: 'verified', evidence };
+  return { action: 'verified', evidence, ...(publishing && { bytes }) };
+}
+
+async function readContinuousArchive({ run, transport, upload, expected, now }) {
+  const path = `${actionsApi}/runs/${run.runId}`;
+  const name = artifactName(run);
+  const [entry] = await readPages(transport, `${path}/artifacts`, 'artifacts', {
+    filters: { name },
+    expectedTotal: 1,
+  });
+  requireEvidence(
+    (expected === undefined || entry.id === expected.id) &&
+      entry.name === name &&
+      entry.expired === false &&
+      Date.parse(entry.expires_at) > now() &&
+      /^sha256:[a-f0-9]{64}$/.test(entry.digest) &&
+      (expected === undefined || entry.digest.slice(7) === expected.zip) &&
+      positive(entry.size_in_bytes) &&
+      entry.size_in_bytes <= maxArtifactSize &&
+      entry.workflow_run?.id === run.runId &&
+      entry.workflow_run.head_sha === run.sha &&
+      entry.workflow_run.head_branch === run.ref.split('/').at(-1) &&
+      entry.workflow_run.repository_id === repositoryId &&
+      entry.workflow_run.head_repository_id === repositoryId &&
+      within(Date.parse(entry.created_at), upload.from, upload.to) &&
+      upload.to <= now(),
+    'Wrong SDK artifact or upload window',
+  );
+  const bytes = await transport.getBytes(
+    `${actionsApi}/artifacts/${entry.id}/zip`,
+    maxArtifactSize,
+  );
+  requireEvidence(
+    Buffer.isBuffer(bytes) &&
+      bytes.length === entry.size_in_bytes &&
+      digest(bytes) === entry.digest.slice(7),
+    'Continuous SDK ZIP does not match CI',
+  );
+  const { receipt, receiptBytes, packageArtifact, bytes: tarball } = decodeArtifact(bytes);
+  requireEvidence(
+    (expected === undefined || digest(receiptBytes) === expected.receipt) &&
+      receipt.purpose === purpose &&
+      isDeepStrictEqual(receipt.run, run) &&
+      packageArtifact.name === packageName &&
+      receipt.version === packageArtifact.version &&
+      receipt.tarballSha256 === packageArtifact.sha256 &&
+      receipt.integrity === packageArtifact.integrity,
+    'Continuous SDK receipt or tarball mismatch',
+  );
+  return { entry, receipt, packageArtifact, bytes: tarball };
+}
+
+// A completed workflow may have sent even if GitHub reports failure or
+// cancellation. Only its actual step state and pre-send artifact can attest it.
+export async function readCompletedContinuousPublish({
+  row,
+  transport,
+  source,
+  retained,
+  now = Date.now,
+}) {
+  const path = `${actionsApi}/runs/${row.id}`;
+  async function verifyAttempt(url) {
+    const result = await transport.getJson(url);
+    requireEvidence(
+      [
+        'id',
+        'run_number',
+        'run_attempt',
+        'head_sha',
+        'head_branch',
+        'workflow_id',
+        'event',
+        'path',
+        'status',
+        'conclusion',
+      ].every((key) => result?.[key] === row[key]) &&
+        canonical(result.repository) &&
+        canonical(result.head_repository),
+      'Prior SDK publication attempt changed or was not canonical',
+    );
+    return result;
+  }
+  const selected = await verifyAttempt(`${path}/attempts/1`);
+  const jobs = await readPages(transport, `${path}/attempts/1/jobs`, 'jobs', {});
+  const byName = sdkJobsByName(jobs, { runId: row.id, attempt: 1, sha: row.head_sha });
+  const publisher = byName.get(publisherCiJob);
+  requireEvidence(
+    row.status === 'completed' &&
+      row.run_attempt === 1 &&
+      publisher &&
+      jobs.every((job) => job.status === 'completed'),
+    'Prior SDK publication jobs are incomplete or use different inputs',
+  );
+  if (publisher.conclusion === 'skipped') {
+    requireEvidence(!retained, 'Reviewed SDK checkpoint send is no longer in Actions');
+    await verifyAttempt(path);
+    return { send: 'not-started' };
+  }
+  const steps = publisher.steps?.filter((step) => step.name === publishStep);
+  const send = steps?.[0];
+  requireEvidence(
+    steps?.length === 1 && send.status === 'completed',
+    'Prior SDK submission step is unknown',
+  );
+  if (send.conclusion === 'skipped') {
+    requireEvidence(!retained, 'Reviewed SDK checkpoint send is no longer in Actions');
+    await verifyAttempt(path);
+    return { send: 'not-started' };
+  }
+
+  const sentAt = Date.parse(send.started_at);
+  const sendEndedAt = Date.parse(send.completed_at);
+  const publisherReadback = byName.get(readbackJob);
+  const verified = successfulCiStep(publisherReadback, readbackStep);
+  const aggregate = successfulCiStep(
+    byName.get('SDK (validated candidate)'),
+    'Require successful jobs and evidence for one SDK tarball',
+  );
+  const producer = byName.get('Produce continuous SDK evidence');
+  const receipt = successfulCiStep(producer, 'Write continuous SDK receipt');
+  const upload = successfulCiStep(producer, 'Save continuous SDK artifact');
+  const branch = row.head_branch;
+  const ref = (['main', 'develop'].includes(branch) ? 'refs/heads/' : 'refs/tags/') + branch;
+  const kind = classifyRef(ref);
+  requireEvidence(
+    row.event === 'push' &&
+      kind &&
+      positive(sentAt) &&
+      Date.parse(selected.run_started_at) <= aggregate.from &&
+      aggregate.to <= receipt.from &&
+      receipt.to <= upload.from &&
+      upload.to <= verified.from &&
+      verified.to <= sentAt &&
+      within(sendEndedAt, sentAt, now()) &&
+      ['success', 'failure', 'cancelled', 'timed_out'].includes(send.conclusion) &&
+      [...requiredJobs, readbackJob].every((name) => byName.get(name)?.conclusion === 'success'),
+    'Prior SDK submission was not preceded by exact artifact validation',
+  );
+  const run = {
+    repository: row.repository.full_name,
+    ref,
+    sha: row.head_sha,
+    kind,
+    runId: row.id,
+    number: row.run_number,
+    attempt: row.run_attempt,
+  };
+  const identity = {
+    packageName,
+    runId: run.runId,
+    number: run.number,
+    attempt: run.attempt,
+    sha: run.sha,
+    kind,
+    ref,
+    channel: kind === 'develop' ? 'next' : 'latest',
+    fingerprint: digest(git(source, ['rev-parse', `${run.sha}^{tree}`]).trim()),
+    ...(kind === 'tag' && { tagRef: ref }),
+  };
+  let proof = retained;
+  if (proof) {
+    requireEvidence(
+      Object.entries(identity).every(([key, value]) => proof[key] === value),
+      'Reviewed SDK checkpoint evidence belongs to another send',
+    );
+  } else {
+    const { packageArtifact, entry } = await readContinuousArchive({ run, transport, upload, now });
+    proof = {
+      ...identity,
+      version: packageArtifact.version,
+      integrity: packageArtifact.integrity,
+      artifactId: entry.id,
+      archiveSha256: entry.digest.slice(7),
+      tarballSha256: packageArtifact.sha256,
+    };
+  }
+  await verifyAttempt(path);
+  return {
+    send: 'attempted',
+    intent: { kind, ref, sha: run.sha },
+    receipt: proof,
+  };
 }

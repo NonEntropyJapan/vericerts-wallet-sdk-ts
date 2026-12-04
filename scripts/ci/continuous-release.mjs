@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { git } from '../lib/repo-files.mjs';
 import { digest } from '../packed-consumer/archive.mjs';
-import { packageName, planRelease } from '../release-plan.mjs';
+import { packageName, planRelease, releaseComparisonBase } from '../release-plan.mjs';
 import { githubReleaseReader, npmReleaseReader } from '../release-readers.mjs';
 import { firstReleaseBaseline } from './first-release-plan.mjs';
 import { validRevision } from './git-projection.mjs';
 import {
+  checkpointPublications,
+  reconcileHostedReleaseHistory,
   rehearseHostedRelease,
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
@@ -83,16 +85,13 @@ export function requireCheckpoint(checkpoint, source, now = Date.now()) {
     !checkpoint.tags ||
     Array.isArray(checkpoint.tags) ||
     !isDeepStrictEqual(checkpoint.baseline, hostedReleaseBootstrap) ||
+    !checkpointPublications(checkpoint) ||
     !Array.isArray(checkpoint.registry?.versions) ||
     checkpoint.registry.distTags?.latest !== hostedReleaseBootstrap.version ||
     checkpoint.registry.distTags?.next !== null ||
     approvedPolicyDigest(source) !== checkpoint.policyDigest
   )
     throw new Error('Missing approved SDK no-send history checkpoint');
-}
-
-function snapshotRegistry({ versions, distTags }) {
-  return { versions: [...versions].sort(), distTags };
 }
 
 // A 0.1.2 baseline is an observed npm release with independently pinned CI
@@ -124,14 +123,6 @@ export function registryHttpRead(url, signal, request = fetch) {
   });
 }
 
-function sameBaseline(observation, checkpoint) {
-  return (
-    isDeepStrictEqual(snapshotRegistry(observation), snapshotRegistry(checkpoint.registry)) &&
-    observation.package?.version === hostedReleaseBootstrap.version &&
-    observation.package.integrity === hostedReleaseBootstrap.integrity
-  );
-}
-
 export async function createContinuousPlan({
   run,
   checkpoint,
@@ -146,27 +137,33 @@ export async function createContinuousPlan({
 }) {
   const bootstrap = await observeBootstrap(readRegistry, observationOptions);
   if (bootstrap.action !== 'record-only') return stop(bootstrap.reason);
-  const registry = await readRegistry(packageName, hostedReleaseBootstrap.version);
-  if (!sameBaseline(registry, checkpoint)) return stop('unreconciled-registry-change');
   const { kind, ref, sha } = run;
   const main = await readRef('refs/heads/main');
   if ((kind === 'main' ? main : await readRef(ref)) !== sha) return stop('stale-release-ref');
   const history = await readHistory();
-  const tags = { ...checkpoint.tags, ...(kind === 'tag' && { [ref]: sha }) };
-  if (!isDeepStrictEqual(history.tags, tags)) return stop('unreconciled-semver-tags');
+  const reconciled = await reconcileHostedReleaseHistory({
+    history,
+    current: run,
+    intent: intentOf(run),
+    checkpoint,
+    readRegistry,
+  });
+  if (reconciled.action !== 'reconciled') return reconciled;
+  const { releases, observed: registry } = reconciled;
+  const [initial, ...confirmed] = releases;
+  if (confirmed.some((release) => !sha256.test(release.fingerprint)))
+    return stop('unconfirmed-prior-send');
+  const historyRecords = [{ ...initial, fingerprint: digest(initial.integrity) }, ...confirmed];
+  const latest = historyRecords.find((release) => release.version === registry.distTags.latest);
+  const next = historyRecords.find((release) => release.version === registry.distTags.next) ?? null;
   if (
     kind === 'tag' &&
-    (Object.hasOwn(checkpoint.tags, ref) ||
-      main !== sha ||
+    (main !== sha ||
       history.passedMainSha !== sha ||
-      !(await isAncestor(hostedReleaseBootstrap.sha, sha)) ||
-      sha === hostedReleaseBootstrap.sha)
+      !(await isAncestor(latest.sha, sha)) ||
+      sha === latest.sha)
   )
     return stop('manual-provenance-mismatch');
-  const baseline = {
-    ...hostedReleaseBootstrap,
-    fingerprint: digest(hostedReleaseBootstrap.integrity),
-  };
   const input = {
     event:
       kind === 'tag'
@@ -179,8 +176,8 @@ export async function createContinuousPlan({
             orderProof: {
               sourceSha: sha,
               mainSha: main,
-              latestVersion: baseline.version,
-              latestSha: baseline.sha,
+              latestVersion: latest.version,
+              latestSha: latest.sha,
               relativeToLatest: 'strict-descendant',
               onMainHistory: true,
             },
@@ -194,19 +191,20 @@ export async function createContinuousPlan({
         ...firstReleaseBaseline,
         fingerprint: digest(firstReleaseBaseline.integrity),
       },
-      latest: baseline.version,
-      latestSha: baseline.sha,
-      latestFingerprint: baseline.fingerprint,
+      latest: latest.version,
+      latestSha: latest.sha,
+      latestFingerprint: latest.fingerprint,
       versions: registry.versions,
       distTags: registry.distTags,
-      next: null,
+      next,
       reservations: [],
-      releases: [baseline],
+      releases: historyRecords,
       manualIntent: kind === 'tag' ? { sha, version: manifest.version } : null,
     },
   };
   const preflight = planRelease(input);
   if (preflight.action !== 'plan') return preflight;
+  const baseline = releaseComparisonBase(kind, latest, next);
   const comparison = await compare(baseline.sha, sha);
   if (comparison.action === 'hold') return comparison;
   input.source.comparison = {
@@ -219,7 +217,25 @@ export async function createContinuousPlan({
   return plan.action === 'plan' ? { plan, input, run } : plan;
 }
 
-export function createActionsHistory({ transport, run, checkpoint, source }) {
+export function createActionsHistory({ transport, run, checkpoint, source, readCompletedPublish }) {
+  const policySha = run?.sha ?? git(source, ['rev-parse', 'HEAD']).trim();
+  const definitionSource = git(source, ['show', `${policySha}:${workflow}`]);
+  const confirmed = checkpointPublications(checkpoint);
+  if (
+    !confirmed ||
+    confirmed.some(
+      ({ sha, fingerprint }) =>
+        digest(git(source, ['rev-parse', `${sha}^{tree}`]).trim()) !== fingerprint,
+    )
+  )
+    throw new Error('Invalid verified SDK checkpoint records');
+  const withPublisher = /^ {2}continuous-publish:$/m.test(definitionSource);
+  if (
+    withPublisher
+      ? !readCompletedPublish
+      : confirmed.length > 0 || /\bid-token\b|npm\s+publish/.test(definitionSource)
+  )
+    throw new Error('Unrecognized SDK publishing policy');
   const refs = githubReleaseReader(transport);
   return {
     readRef: (ref) => refs.readRef(ref),
@@ -241,6 +257,13 @@ export function createActionsHistory({ transport, run, checkpoint, source }) {
       const runs = [];
       let passedMainSha = null;
       for (const row of listed) {
+        // GitHub's created filter has second granularity. The approved anchor
+        // seals older run numbers that share that exact timestamp.
+        if (
+          row.run_number < checkpoint.number &&
+          Date.parse(row.created_at) === checkpoint.createdAt
+        )
+          continue;
         if (
           row.path !== workflow ||
           row.workflow_id !== definition.id ||
@@ -254,19 +277,24 @@ export function createActionsHistory({ transport, run, checkpoint, source }) {
         if (
           row.event === 'push' &&
           row.head_branch === 'main' &&
-          row.head_sha === run.sha &&
+          row.head_sha === run?.sha &&
           row.status === 'completed' &&
           row.conclusion === 'success' &&
           row.run_number < run.number
         )
           passedMainSha = row.head_sha;
         if (
-          row.id === run.runId &&
+          row.id === run?.runId &&
           (row.head_sha !== run.sha || row.event !== 'push' || !canonical(row.head_repository))
         )
           throw new Error('Current SDK run does not match its producer');
-        // Only the approved workflow, whose bytes contain no sender, has
-        // this proof. An unknown policy never becomes a no-send record.
+        const send =
+          withPublisher && row.status === 'completed'
+            ? await readCompletedPublish(
+                row,
+                confirmed.find((record) => record.runId === row.id),
+              )
+            : { send: 'not-started' };
         runs.push({
           runId: row.id,
           number: row.run_number,
@@ -274,9 +302,9 @@ export function createActionsHistory({ transport, run, checkpoint, source }) {
           createdAt: Date.parse(row.created_at),
           status: row.status,
           checked: true,
-          send: 'not-started',
+          ...send,
           policyDigest: checkpoint.policyDigest,
-          ...(row.id === run.runId && { intent: intentOf(run) }),
+          ...(row.id === run?.runId && { intent: intentOf(run) }),
         });
       }
       const tagsEndpoint = `https://api.github.com/repos/${repository}/git/matching-refs/tags/v`;
@@ -292,15 +320,13 @@ export function createActionsHistory({ transport, run, checkpoint, source }) {
       );
       const ordered = runs.sort((a, b) => a.number - b.number);
       const anchor = ordered[0];
-      const current = ordered.find((row) => row.runId === run.runId);
+      const current = ordered.find((row) => row.runId === run?.runId);
       if (
         anchor?.runId !== checkpoint.runId ||
         anchor.number !== checkpoint.number ||
         anchor.createdAt !== checkpoint.createdAt ||
         anchor.status !== 'completed' ||
-        !current ||
-        current.number !== run.number ||
-        current.status !== 'in_progress' ||
+        (run && (!current || current.number !== run.number || current.status !== 'in_progress')) ||
         ordered.some(
           (row, index) =>
             row.number !== checkpoint.number + index ||

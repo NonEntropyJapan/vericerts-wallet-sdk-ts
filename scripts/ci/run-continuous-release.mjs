@@ -6,9 +6,11 @@ import { digest } from '../packed-consumer/archive.mjs';
 import { githubArtifactTransport } from '../sdk-ci-artifact.mjs';
 import {
   openContinuousPlan,
+  readCompletedContinuousPublish,
   readContinuousArtifact,
   saveContinuousArtifact,
 } from './continuous-artifact.mjs';
+import { continuousNpmPublisher, publishContinuousRelease } from './continuous-publish.mjs';
 import {
   classifyRef,
   createActionsHistory,
@@ -48,11 +50,24 @@ if (mode === 'save') {
     outputDirectory: resolve(env.RUNNER_TEMP, 'sdk-continuous-artifact'),
   });
   output('receipt', receipt);
-} else if (mode === 'plan' || mode === 'readback') {
+} else if (['plan', 'readback', 'publish'].includes(mode)) {
   const checkpoint = JSON.parse(env.SDK_CONTINUOUS_RELEASE_CHECKPOINT);
   requireCheckpoint(checkpoint, source);
+  const publishing = mode === 'publish';
+  const publish = publishing ? continuousNpmPublisher(env) : undefined;
+  // Evidence decoding invokes local tools. Only the eventual npm subprocess
+  // should receive the OIDC request credential.
+  delete env.ACTIONS_ID_TOKEN_REQUEST_URL;
+  delete env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   const transport = githubArtifactTransport(token);
-  const history = createActionsHistory({ transport, checkpoint, source, run });
+  const history = createActionsHistory({
+    transport,
+    checkpoint,
+    source,
+    run,
+    readCompletedPublish: (row, retained) =>
+      readCompletedContinuousPublish({ row, transport, source, retained }),
+  });
   const readRegistry = (name, version, options) =>
     createRegistryReader(registryHttpRead, options)(name, version);
   let result;
@@ -103,7 +118,7 @@ if (mode === 'save') {
       env.SDK_CONTINUOUS_PLAN_SHA256,
       run,
     );
-    result = await finalizeContinuousPlan({
+    const ports = {
       prepared,
       checkpoint,
       ...history,
@@ -112,6 +127,7 @@ if (mode === 'save') {
         readContinuousArtifact({
           prepared,
           transport,
+          publishing,
           expected: {
             id: Number(env.SDK_CONTINUOUS_ARTIFACT_ID),
             zip: env.SDK_CONTINUOUS_ARCHIVE_DIGEST,
@@ -120,10 +136,14 @@ if (mode === 'save') {
             bun: git(source, ['show', `${run.sha}:.bun-version`]).trim(),
           },
         }),
-    });
+    };
+    result = publishing
+      ? await publishContinuousRelease({ ...ports, publish })
+      : await finalizeContinuousPlan(ports);
     console.log(JSON.stringify(result));
-    if (result.action !== 'eligible-for-review') process.exitCode = 1;
+    if (result.action !== (publishing ? 'published-and-verified' : 'eligible-for-review'))
+      process.exitCode = 1;
   }
 } else {
-  throw new Error('Unknown read-only SDK CI entry');
+  throw new Error('Unknown continuous SDK CI entry');
 }

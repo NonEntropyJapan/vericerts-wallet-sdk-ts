@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { ordinaryCiJobs, releaseCiJobs } from './ci/artifact-ci-jobs.mjs';
 import { digest } from './packed-consumer/archive.mjs';
 import { localReleaseLedger } from './release-local-ledger.mjs';
 import { packageName } from './release-plan.mjs';
@@ -223,7 +224,9 @@ test('lock contention, the wrong CI attempt, a damaged zip and a registry error 
 
 test('the completed-run reader recalls the exact inner and outer hashes without a planned version', async (t) => {
   const f = fixture(t, 'main');
-  const repo = { full_name: repository, private: true };
+  const repo = { id: 1481929386, full_name: repository, private: true };
+  const iso = (offset) => new Date(Date.now() + offset * 1000).toISOString();
+  const runPath = `${api}/actions/runs/23`;
   const event = {
     action: 'completed',
     repository: repo,
@@ -236,10 +239,66 @@ test('the completed-run reader recalls the exact inner and outer hashes without 
       conclusion: 'success',
       head_sha: sha,
       id: 23,
+      workflow_id: 8,
+      run_started_at: iso(-60),
       run_attempt: 1,
     },
   };
-  const result = await verifyCompletedCiArtifact(event, f.githubTransport);
+  const transport = {
+    ...f.githubTransport,
+    getJson: () => ({ ...event.workflow_run, repository: repo }),
+    async getPage(url) {
+      const target = new URL(url);
+      if (target.pathname.endsWith('/jobs')) {
+        const page = Number(target.searchParams.get('page'));
+        const names = [...ordinaryCiJobs, ...releaseCiJobs, 'Publish continuous SDK'];
+        const jobs = names.map((name, index) => ({
+          name,
+          id: index + 1,
+          run_id: 23,
+          run_attempt: 1,
+          head_sha: sha,
+          status: 'completed',
+          conclusion: index < ordinaryCiJobs.length ? 'success' : 'skipped',
+          steps:
+            name === 'SDK (validated candidate)'
+              ? [
+                  ['Require successful jobs and evidence for one SDK tarball', -50, -40],
+                  ['Verify the packed SDK and write its CI receipt', -35, -25],
+                  ['Save verified SDK tarball and receipt', -20, -10],
+                ].map(([name, from, to]) => ({
+                  name,
+                  status: 'completed',
+                  conclusion: 'success',
+                  started_at: iso(from),
+                  completed_at: iso(to),
+                }))
+              : [],
+        }));
+        target.searchParams.set('page', String(page + 1));
+        return {
+          data: { total_count: jobs.length, jobs: jobs.slice((page - 1) * 5, page * 5) },
+          link: page * 5 < jobs.length ? `<${target}>; rel="next"` : null,
+        };
+      }
+      const data = await f.githubTransport.getJson(
+        `${runPath}/artifacts?name=sdk-release-23-1&per_page=100`,
+      );
+      Object.assign(data.artifacts[0], {
+        created_at: iso(-15),
+        expires_at: iso(60),
+        workflow_run: {
+          id: 23,
+          head_sha: sha,
+          head_branch: 'main',
+          repository_id: repo.id,
+          head_repository_id: repo.id,
+        },
+      });
+      return { data, link: null };
+    },
+  };
+  const result = await verifyCompletedCiArtifact(event, transport);
   const archive = readFileSync(join(f.root, 'upload', 'artifact.zip'));
   const tarball = readFileSync(join(f.root, 'upload', 'sdk.tgz'));
   assert.deepEqual(result, {
@@ -253,7 +312,7 @@ test('the completed-run reader recalls the exact inner and outer hashes without 
   });
   event.workflow_run.event = 'pull_request';
   await assert.rejects(
-    verifyCompletedCiArtifact(event, f.githubTransport),
+    verifyCompletedCiArtifact(event, transport),
     /Not a completed private SDK branch run/,
   );
   assert.equal(f.controls.downloads, 1);
@@ -267,11 +326,12 @@ test('the completed-run reader recalls the exact inner and outer hashes without 
   const altered = readFileSync(join(upload, 'altered.zip'));
   await assert.rejects(
     verifyCompletedCiArtifact(event, {
-      async getJson(url) {
-        const original = await f.githubTransport.getJson(url);
-        if (original.artifacts) {
-          original.artifacts[0].digest = `sha256:${digest(altered)}`;
-          original.artifacts[0].size_in_bytes = altered.length;
+      ...transport,
+      async getPage(url) {
+        const original = await transport.getPage(url);
+        if (original.data.artifacts) {
+          original.data.artifacts[0].digest = `sha256:${digest(altered)}`;
+          original.data.artifacts[0].size_in_bytes = altered.length;
         }
         return original;
       },
