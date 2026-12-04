@@ -1,0 +1,27 @@
+# Review-only template. Future workflow filename for npm Trusted Publishing:
+# .github/workflows/sdk-publish.yml
+name: SDK Publish
+
+on:
+  workflow_run:
+    workflows: [SDK CI]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  publish:
+    # Keep disabled until the trusted CI artifact, authoritative Git/ref reads,
+    # registry reads and durable package-wide reservation are connected.
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      # On enablement, require canonical repository and a successful push run.
+      # Resolve branch/tag and SHA via trusted Git metadata. Verify the exact
+      # CI run attempt and tarball before connecting scripts/release-executor.mjs.
+      # Execute trusted workflow code from protected main, never from a pull
+      # request or an artifact. Match the npm trusted publisher to sdk-publish.yml.
+      # Use Node 24 and npm >= 11.5.1, with OIDC only after separate approval.
+      # The publisher adapter supplies the same validated archive to
+      # npm publish <archive> --tag <next|latest> --ignore-scripts.
+      - run: exit 1

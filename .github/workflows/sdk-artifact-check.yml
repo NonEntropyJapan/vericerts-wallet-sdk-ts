@@ -1,0 +1,35 @@
+name: SDK Artifact Check
+
+on:
+  workflow_run:
+    workflows: [SDK CI]
+    types: [completed]
+    branches: [main, develop]
+
+permissions: {}
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.private &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success'
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    steps:
+      # workflow_run uses the repository's default-branch context.
+      # Only check out the verifier from that trusted context.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/sdk-ci-artifact.mjs verify
+        env:
+          GH_TOKEN: ${{ github.token }}
