@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanEnvironment, execute } from '../ci/environment.mjs';
 import { CONFORMANCE_SUITES, runProfile } from '../ci/run.mjs';
@@ -40,7 +40,7 @@ describe('SDK CI profile contracts', () => {
     );
     expect(commands.some((args) => args.includes('scripts/check-skipped-tests.mjs'))).toBe(true);
   });
-  test('normal SDK runner can share source/package manifest without running Interop in source coverage', () => {
+  test('source coverage leaves package Interop and required Node tests to their own CI steps', () => {
     const isolated = fixture();
     try {
       isolated.write('src/core.test.ts', "import {test} from 'bun:test'; test('runs',()=>{});\n");
@@ -65,7 +65,35 @@ describe('SDK CI profile contracts', () => {
       });
       expect(args).toContain('./src/core.test.ts');
       expect(args).not.toContain('./test/interop/package.test.mjs');
-      expect(args).not.toContain('./scripts/ci/first-release-publish.test.mjs');
+      const workflow = readFileSync(
+        new URL('../../.github/workflows/ci.yml', import.meta.url),
+        'utf8',
+      );
+      const { jobs } = Bun.YAML.parse(workflow) as {
+        jobs: {
+          verify: {
+            steps: {
+              run?: string;
+              if?: string;
+              'continue-on-error'?: boolean;
+            }[];
+          };
+        };
+      };
+      const nodeStep = jobs.verify.steps.find(({ run }) => run?.startsWith('node --test '));
+      expect(nodeStep?.if).toBeUndefined();
+      expect(nodeStep?.['continue-on-error']).toBeUndefined();
+      const nodeArgs = nodeStep?.run?.split(/\s+/) ?? [];
+      for (const file of [
+        'scripts/ci/first-release-publish.test.mjs',
+        'scripts/ci/hosted-release-rehearsal.test.mjs',
+        'scripts/ci/continuous-release.test.mjs',
+      ]) {
+        expect(isolated.git('ls-files', '--', file)).toBe(file);
+        expect(nodeArgs.filter((arg) => arg === file)).toHaveLength(1);
+        expect(args).not.toContain(`./${file}`);
+        expect(result.manifest.files).not.toContain(file);
+      }
       expect(result.fragment.source).toEqual(manifest.source);
       expect(result.manifest.files).toHaveLength(2);
       isolated.write('src/core.test.ts', '// dirty\n');

@@ -62,9 +62,13 @@ export function checkTestResults(results, { expectedFiles, allowance = {}, label
   }
   return problems;
 }
-// This release entry exercises Node subprocess behavior and runs in SDK CI's
-// required Node verification job. It is outside the Bun JUnit contract.
-const nodeVerificationTests = new Set(['scripts/ci/first-release-publish.test.mjs']);
+// These release tests exercise Node subprocess behavior in the required
+// Node verification job. They are outside the Bun JUnit contract.
+const nodeVerificationTests = new Set([
+  'scripts/ci/continuous-release.test.mjs',
+  'scripts/ci/first-release-publish.test.mjs',
+  'scripts/ci/hosted-release-rehearsal.test.mjs',
+]);
 
 export function expectedTestFiles(files, directory, excludedDirectories = []) {
   const prefix = directory === '' ? '' : `${directory}/`;
