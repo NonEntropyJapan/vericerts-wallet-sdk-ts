@@ -1,0 +1,101 @@
+name: SDK Release Proof Rehearsal
+on:
+  push:
+    branches: [sdk-release-proof-rehearsal]
+permissions: {}
+
+jobs:
+  fixture-jobs:
+    name: ${{ matrix.job }}
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.id == 1481929386 &&
+      github.event.repository.private == true &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/sdk-release-proof-rehearsal' &&
+      github.run_attempt == '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        job:
+          - verify
+          - SDK (Bun)
+          - SDK (Bun static checks)
+          - SDK (Bun build)
+          - SDK (Node 20 LTS)
+          - SDK (Node 22)
+          - SDK (validated candidate)
+          - Prepare continuous SDK plan
+          - Produce continuous SDK evidence
+    runs-on: ubuntu-24.04
+    steps:
+      - run: 'true'
+
+  readback:
+    name: Verify continuous SDK evidence
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.id == 1481929386 &&
+      github.event.repository.private == true &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/sdk-release-proof-rehearsal' &&
+      github.run_attempt == '1'
+    needs: fixture-jobs
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check real Actions job names while readback is in progress
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { ordinaryCiJobs, sdkJobsByName } from './scripts/ci/artifact-ci-jobs.mjs';
+          import { canonical, repository } from './scripts/ci/continuous-release.mjs';
+          import { readPages } from './scripts/ci/rehearsal-actions-pages.mjs';
+          import { githubArtifactTransport } from './scripts/sdk-ci-artifact.mjs';
+          const { GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA } = process.env;
+          const run = { runId: Number(GITHUB_RUN_ID), attempt: Number(GITHUB_RUN_ATTEMPT), sha: GITHUB_SHA };
+          assert.equal(GITHUB_REPOSITORY, repository);
+          assert.equal(run.attempt, 1);
+          const base = `https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${run.runId}/attempts/${run.attempt}`;
+          const transport = githubArtifactTransport(process.env.GH_TOKEN);
+          const actual = await transport.getJson(base);
+          assert.equal(actual.id, run.runId);
+          assert.equal(actual.run_attempt, run.attempt);
+          assert.equal(actual.head_sha, run.sha);
+          assert.equal(actual.status, 'in_progress');
+          assert.equal(actual.event, 'push');
+          assert.equal(actual.head_branch, 'sdk-release-proof-rehearsal');
+          assert.equal(actual.path, '.github/workflows/sdk-release-proof-rehearsal.yml');
+          assert.ok(canonical(actual.repository) && canonical(actual.head_repository));
+          const jobs = sdkJobsByName(await readPages(transport, `${base}/jobs`, 'jobs', { perPage: 5 }), run);
+          assert.equal(jobs.get('Verify continuous SDK evidence').status, 'in_progress');
+          for (const name of [...ordinaryCiJobs, 'Prepare continuous SDK plan', 'Produce continuous SDK evidence']) {
+            assert.equal(jobs.get(name).status, 'completed');
+            assert.equal(jobs.get(name).conclusion, 'success');
+          }
+          const publish = jobs.get('Publish continuous SDK');
+          assert.ok(!publish || ['queued', 'pending', 'waiting', 'requested'].includes(publish.status) ||
+            (publish.status === 'completed' && publish.conclusion === 'skipped'));
+          JS
+      - name: Exercise exact archives and checkpoint transitions with local fixtures
+        run: >-
+          node --test scripts/sdk-ci-artifact.test.mjs scripts/release-with-readers.test.mjs
+          scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs
+
+  continuous-publish:
+    name: Publish continuous SDK
+    needs: readback
+    if: ${{ false }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: 'exit 1'

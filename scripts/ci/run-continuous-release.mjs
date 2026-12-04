@@ -6,6 +6,7 @@ import { digest } from '../packed-consumer/archive.mjs';
 import { githubArtifactTransport } from '../sdk-ci-artifact.mjs';
 import {
   openContinuousPlan,
+  readCompletedContinuousPublish,
   readContinuousArtifact,
   saveContinuousArtifact,
 } from './continuous-artifact.mjs';
@@ -52,7 +53,14 @@ if (mode === 'save') {
   const checkpoint = JSON.parse(env.SDK_CONTINUOUS_RELEASE_CHECKPOINT);
   requireCheckpoint(checkpoint, source);
   const transport = githubArtifactTransport(token);
-  const history = createActionsHistory({ transport, checkpoint, source, run });
+  const history = createActionsHistory({
+    transport,
+    checkpoint,
+    source,
+    run,
+    readCompletedPublish: (row, retained) =>
+      readCompletedContinuousPublish({ row, transport, source, retained }),
+  });
   const readRegistry = (name, version, options) =>
     createRegistryReader(registryHttpRead, options)(name, version);
   let result;

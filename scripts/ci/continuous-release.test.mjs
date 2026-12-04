@@ -8,6 +8,7 @@ import { fixture } from '../packed-consumer/artifact-fixtures.mjs';
 import { packageName } from '../release-plan.mjs';
 import {
   openContinuousPlan,
+  readCompletedContinuousPublish,
   readContinuousArtifact,
   saveContinuousArtifact,
 } from './continuous-artifact.mjs';
@@ -24,6 +25,7 @@ import {
 } from './continuous-release.mjs';
 import { execute } from './environment.mjs';
 import { snapshot } from './git-projection.mjs';
+import { prepareHostedReleaseCheckpoint } from './hosted-release-rehearsal.mjs';
 import { prepareWorkspace } from './prepare-workspace.mjs';
 import { hostedReleaseBootstrap as baseline } from './release-bootstrap.mjs';
 
@@ -128,6 +130,115 @@ test('normal develop and main pushes, verified minor and major tags, no-change a
     ).reason,
     'manual-provenance-mismatch',
   );
+});
+
+test('a reconciled stable or prerelease advances the next cycle without resending', async () => {
+  const prior = 'b'.repeat(40);
+  for (const [priorChannel, priorVersion, kind, candidate] of [
+    ['latest', '0.1.3', 'main', '0.1.4'],
+    ['latest', '0.1.3', 'develop', '0.1.4-next.1'],
+    ['next', '0.1.3-next.1', 'develop', '0.1.3-next.2'],
+    ['latest', '0.1.3', 'tag', '0.2.0'],
+    ['latest', '0.1.3', 'tag', '1.0.0'],
+  ]) {
+    const f = planFixture({ kind, ...(kind === 'tag' && { version: candidate }) });
+    const history = await f.readHistory();
+    const priorKind = priorChannel === 'latest' ? 'main' : 'develop';
+    const priorRun = {
+      ...history.runs[0],
+      number: 3,
+      runId: 22,
+      createdAt: before - 1_000,
+      send: 'attempted',
+      intent: { kind: priorKind, ref: `refs/heads/${priorKind}`, sha: prior },
+      receipt: {
+        runId: 22,
+        attempt: 1,
+        sha: prior,
+        packageName,
+        channel: priorChannel,
+        version: priorVersion,
+        integrity: `sha512-${'A'.repeat(86)}==`,
+        fingerprint: 'c'.repeat(64),
+      },
+    };
+    history.runs[1].number = f.run.number = history.newestNumber = 4;
+    history.runs.splice(1, 0, priorRun);
+    const registryAfter = {
+      versions: [...versions, priorVersion],
+      distTags: { ...registry.distTags, [priorChannel]: priorVersion },
+    };
+    const readRegistry = (_name, version) => ({
+      ...registryAfter,
+      package:
+        version === priorVersion
+          ? { version, integrity: priorRun.receipt.integrity }
+          : version === baseline.version
+            ? observed.package
+            : null,
+    });
+    const compare = (source, desired) => {
+      assert.equal(source, prior);
+      assert.equal(desired, sha);
+      return f.compare();
+    };
+    const prepared = await createContinuousPlan({ ...f, readRegistry, compare });
+    assert.equal(prepared.plan.version, candidate);
+    assert.equal(prepared.input.source.comparison.version, priorVersion);
+    const final = await finalizeContinuousPlan({
+      ...f,
+      prepared,
+      readRegistry,
+      readHandoff: () => ({ action: 'verified', evidence: prepared.plan }),
+    });
+    assert.equal(final.action, 'eligible-for-review');
+    const unchanged = await createContinuousPlan({
+      ...f,
+      readRegistry,
+      compare: () => ({
+        baseline: { fingerprint: 'f'.repeat(64) },
+        candidate: { fingerprint: 'f'.repeat(64) },
+      }),
+    });
+    assert.deepEqual(unchanged, { action: 'noop', reason: 'unchanged-distribution' });
+    if (kind === priorKind) {
+      const duplicate = {
+        ...f,
+        run: { ...f.run, sha: prior },
+        fingerprint: priorRun.receipt.fingerprint,
+        readHistory: () => {
+          const copied = structuredClone(history);
+          copied.runs.at(-1).intent.sha = prior;
+          return copied;
+        },
+        readRef: () => prior,
+        readRegistry,
+        compare: () => assert.fail('Already published SHA must not be repacked'),
+      };
+      assert.deepEqual(await createContinuousPlan(duplicate), {
+        action: 'noop',
+        reason: 'already-released',
+      });
+    }
+    const unresolved = await createContinuousPlan({
+      ...f,
+      readRegistry: (_name, version) => ({
+        ...readRegistry(_name, version),
+        ...(version === priorVersion && {
+          package: { version, integrity: `sha512-${'B'.repeat(85)}A==` },
+        }),
+      }),
+      compare: () => assert.fail('Unconfirmed prior bytes cannot authorize a new pack'),
+    });
+    assert.deepEqual(unresolved, { action: 'manual-review', reason: 'unconfirmed-prior-send' });
+    const delayed = await createContinuousPlan({
+      ...f,
+      readRegistry: (_name, version) =>
+        version === baseline.version ? observed : { ...registry, package: null },
+      compare: () => assert.fail('Pending registry observation cannot authorize a new pack'),
+    });
+    assert.deepEqual(delayed, { action: 'manual-review', reason: 'unconfirmed-prior-send' });
+  }
 });
 
 test('an explicit release tag stops if main moves after its prepared plan', async () => {
@@ -353,6 +464,40 @@ test('the actual Actions history adapter proves a contiguous interval and identi
   });
   assert.equal(tagged.plan.version, '0.2.0');
   assert.ok(requests.every((url) => !url.endsWith('/47348026043')));
+  writeFileSync(join(source, workflow), 'jobs:\n  continuous-publish:\n    if: false\n');
+  const reviewedPublisher = snapshot(source, 'Reviewed sender shape');
+  const nextConfig = { ...config, policyDigest: approvedPolicyDigest(source, reviewedPublisher) };
+  const publicationRow = { ...anchor, head_sha: reviewedPublisher };
+  const nextCurrent = { ...current, head_sha: reviewedPublisher };
+  const fetchHistory = (readCompletedPublish) =>
+    createActionsHistory({
+      source,
+      checkpoint: nextConfig,
+      run: { ...run, sha: reviewedPublisher },
+      readCompletedPublish,
+      transport: {
+        getJson: async (url) =>
+          url.endsWith('ci.yml')
+            ? { id: 8, path: workflow, state: 'active' }
+            : { ref: run.ref, object: { type: 'commit', sha: reviewedPublisher } },
+        getPage: async (url) =>
+          url.includes('/workflows/8/runs?')
+            ? { data: { total_count: 2, workflow_runs: [publicationRow, nextCurrent] }, link: null }
+            : { data: [{ ref: run.ref }], link: null },
+      },
+    });
+  assert.throws(() => fetchHistory(undefined), /Unrecognized SDK publishing policy/);
+  const withProof = await fetchHistory((row) => {
+    assert.deepEqual(row, publicationRow);
+    return { send: 'not-started' };
+  }).readHistory();
+  assert.equal(withProof.runs.length, 2);
+  await assert.rejects(
+    fetchHistory(() => {
+      throw new Error('Attempt evidence missing');
+    }).readHistory(),
+    /Attempt evidence missing/,
+  );
   await assert.rejects(adapter([current]).readHistory(), /Incomplete or stale/);
   await assert.rejects(
     adapter([{ ...current, run_attempt: 2 }, anchor]).readHistory(),
@@ -375,10 +520,17 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
     sbom.metadata.component.version = '0.1.3';
   });
   f.repack();
-  const fixturePlan = planFixture();
+  const source = join(f.root, 'producer');
+  mkdirSync(source);
+  execute('git', ['init', '-q', '--initial-branch=main'], source);
+  mkdirSync(join(source, '.github/workflows'), { recursive: true });
+  writeFileSync(join(source, workflow), 'jobs:\n  continuous-publish:\n    if: false\n');
+  writeFileSync(join(source, 'package.json'), '{}');
+  const producerSha = snapshot(source, 'Approved publication policy');
+  const fixturePlan = planFixture({ target: producerSha });
   const prepared = await createContinuousPlan(fixturePlan);
   const subject = {
-    sha,
+    sha: producerSha,
     scope: 'production',
     platform: 'linux',
     arch: 'x64',
@@ -402,6 +554,13 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
     changedSubject = {},
     checkedAt = before + 4000,
     wrongAttempt = false,
+    priorSend = false,
+    sendConclusion = 'failure',
+    wrongArchive = false,
+    expired = false,
+    retained,
+    publisherState,
+    wrongName,
   } = {}) {
     const output = join(f.root, `bundle-${index++}`);
     const reportText = JSON.stringify(report);
@@ -429,10 +588,11 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       path: workflow,
       repository: repo,
       head_repository: repo,
-      head_sha: sha,
+      head_sha: producerSha,
       head_branch: 'main',
       event: 'push',
-      status: 'in_progress',
+      status: priorSend ? 'completed' : 'in_progress',
+      ...(priorSend && { conclusion: 'failure', workflow_id: 8 }),
       run_started_at: iso(0),
     };
     const names = [
@@ -446,14 +606,20 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       'SDK (validated candidate)',
       'Produce continuous SDK evidence',
       'Verify continuous SDK evidence',
+      ...(priorSend || publisherState ? ['Publish continuous SDK'] : []),
     ];
     const jobs = names.map((name, i) => ({
       id: i + 1,
-      name,
+      name: wrongName && name === 'SDK (Bun)' ? wrongName : name,
       run_id: 21,
-      head_sha: sha,
-      status: 'completed',
-      conclusion: 'success',
+      head_sha: producerSha,
+      status:
+        !priorSend && name === 'Verify continuous SDK evidence'
+          ? 'in_progress'
+          : name === 'Publish continuous SDK' && publisherState
+            ? publisherState
+            : 'completed',
+      conclusion: name === 'Publish continuous SDK' ? sendConclusion : 'success',
       steps: (name === 'SDK (validated candidate)'
         ? [['Require successful jobs and evidence for one SDK tarball', 1, 2]]
         : name === 'Produce continuous SDK evidence'
@@ -461,64 +627,74 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
               ['Write continuous SDK receipt', 3, 5],
               ['Save continuous SDK artifact', 6, 9],
             ]
-          : []
+          : name === 'Verify continuous SDK evidence'
+            ? [['Verify same-attempt artifact and registry state', 9, 10]]
+            : name === 'Publish continuous SDK'
+              ? [['Publish verified SDK tarball', 11, 13]]
+              : []
       ).map(([name, start, end]) => ({
         name,
         started_at: iso(start),
         completed_at: iso(end),
         status: 'completed',
-        conclusion: 'success',
+        conclusion: name === 'Publish verified SDK tarball' ? sendConclusion : 'success',
       })),
     }));
+    const now = () => before + 15_000;
+    const transport = {
+      getJson: async (url) => ({
+        ...attempt,
+        ...(wrongAttempt && url === path && { run_attempt: 2 }),
+      }),
+      getPage: async (url) => {
+        if (url.includes('/jobs?')) {
+          const page = Number(new URL(url).searchParams.get('page'));
+          const size = Number(new URL(url).searchParams.get('per_page'));
+          const next = new URL(url);
+          next.searchParams.set('page', String(page + 1));
+          return {
+            data: {
+              total_count: jobs.length,
+              jobs: jobs.slice((page - 1) * size, page * size),
+            },
+            link: page * size < jobs.length ? `<${next}>; rel="next"` : null,
+          };
+        }
+        if (retained) assert.fail('Kept receipt must survive Action archive expiration');
+        return {
+          data: {
+            total_count: 1,
+            artifacts: [
+              {
+                id: 33,
+                name: 'sdk-continuous-artifact-21-1',
+                expired,
+                expires_at: iso(86400),
+                created_at: iso(7),
+                size_in_bytes: zip.length,
+                digest: `sha256:${archiveSha}`,
+                workflow_run: {
+                  id: 21,
+                  head_sha: producerSha,
+                  head_branch: 'main',
+                  repository_id: repositoryId,
+                  head_repository_id: repositoryId,
+                },
+              },
+            ],
+          },
+          link: null,
+        };
+      },
+      getBytes: async () => (wrongArchive ? Buffer.alloc(zip.length) : zip),
+    };
+    if (priorSend)
+      return readCompletedContinuousPublish({ row: attempt, transport, source, retained, now });
     return readContinuousArtifact({
       prepared,
       expected: { id: 33, zip: archiveSha, receipt: hash, lock: subject.lockSha256, bun: '1.4.4' },
-      now: () => before + 15_000,
-      transport: {
-        getJson: async (url) => ({
-          ...attempt,
-          ...(wrongAttempt && url === path && { run_attempt: 2 }),
-        }),
-        getPage: async (url) => {
-          if (url.includes('/jobs?')) {
-            const page = Number(new URL(url).searchParams.get('page'));
-            const next = new URL(url);
-            next.searchParams.set('page', '2');
-            return {
-              data: {
-                total_count: jobs.length,
-                jobs: page === 1 ? jobs.slice(0, 5) : jobs.slice(5),
-              },
-              link: page === 1 ? `<${next}>; rel="next"` : null,
-            };
-          }
-          return {
-            data: {
-              total_count: 1,
-              artifacts: [
-                {
-                  id: 33,
-                  name: 'sdk-continuous-artifact-21-1',
-                  expired: false,
-                  expires_at: iso(86400),
-                  created_at: iso(7),
-                  size_in_bytes: zip.length,
-                  digest: `sha256:${archiveSha}`,
-                  workflow_run: {
-                    id: 21,
-                    head_sha: sha,
-                    head_branch: 'main',
-                    repository_id: repositoryId,
-                    head_repository_id: repositoryId,
-                  },
-                },
-              ],
-            },
-            link: null,
-          };
-        },
-        getBytes: async () => zip,
-      },
+      now,
+      transport,
     });
   }
   const unavailable = join(f.root, 'unavailable-audit');
@@ -539,6 +715,10 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   const evidence = await read();
   assert.equal(evidence.action, 'verified');
   assert.equal(evidence.evidence.version, '0.1.3');
+  assert.equal((await read({ publisherState: 'queued' })).action, 'verified');
+  await assert.rejects(read({ publisherState: 'in_progress' }), /Required SDK validation/);
+  await assert.rejects(read({ wrongName: 'verify' }), /mixes jobs or attempts/);
+  await assert.rejects(read({ wrongName: 'unexpected' }), /unreviewed job/);
   const finish = await finalizeContinuousPlan({
     ...fixturePlan,
     prepared,
@@ -562,4 +742,169 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   );
   await assert.rejects(read({ checkedAt: before - 86400001 }), /wrong production dependency audit/);
   await assert.rejects(read({ wrongAttempt: true }), /Wrong active SDK CI attempt/);
+  const previous = await read({ priorSend: true });
+  assert.equal(previous.send, 'attempted');
+  assert.equal(previous.receipt.integrity, evidence.evidence.integrity);
+  assert.equal(previous.receipt.sha, producerSha);
+  assert.deepEqual(
+    await read({ priorSend: true, expired: true, retained: previous.receipt }),
+    previous,
+  );
+  await assert.rejects(
+    read({ priorSend: true, expired: true, retained: { ...previous.receipt, sha } }),
+    /belongs to another send/,
+  );
+  await assert.rejects(
+    read({ priorSend: true, retained: previous.receipt, sendConclusion: 'skipped' }),
+    /no longer in Actions/,
+  );
+  const initialHistory = await fixturePlan.readHistory();
+  const rows = [
+    initialHistory.runs[0],
+    { ...initialHistory.runs[1], status: 'completed', ...previous },
+  ];
+  const history = { ...initialHistory, runs: rows };
+  const published = {
+    versions: [...versions, previous.receipt.version],
+    distTags: { latest: previous.receipt.version, next: null },
+  };
+  const readRegistry = (_name, version) => ({
+    ...published,
+    package:
+      version === previous.receipt.version
+        ? { version, integrity: previous.receipt.integrity }
+        : version === baseline.version
+          ? observed.package
+          : null,
+  });
+  const checkpointPorts = {
+    checkpoint: fixturePlan.checkpoint,
+    readHistory: () => history,
+    readRegistry,
+  };
+  const rotated = await prepareHostedReleaseCheckpoint(checkpointPorts);
+  assert.equal(rotated.action, 'checkpoint-candidate');
+  assert.equal(rotated.checkpoint.runId, 21);
+  assert.deepEqual(rotated.checkpoint.confirmed, [previous.receipt]);
+  const reviewedTag = 'refs/tags/v0.2.0';
+  const proofOfTag = {
+    ...previous.receipt,
+    ref: reviewedTag,
+    kind: 'tag',
+    tagRef: reviewedTag,
+    version: '0.2.0',
+  };
+  const tagHistory = {
+    ...history,
+    tags: { [reviewedTag]: producerSha },
+    runs: [
+      rows[0],
+      {
+        ...rows[1],
+        receipt: proofOfTag,
+        intent: { kind: 'tag', ref: reviewedTag, sha: producerSha },
+      },
+    ],
+  };
+  const readTagRegistry = (_name, version) => ({
+    versions: [...versions, proofOfTag.version],
+    distTags: { latest: proofOfTag.version, next: null },
+    package:
+      version === proofOfTag.version
+        ? { version, integrity: proofOfTag.integrity }
+        : observed.package,
+  });
+  const tagged = await prepareHostedReleaseCheckpoint({
+    ...checkpointPorts,
+    readHistory: () => tagHistory,
+    readRegistry: readTagRegistry,
+  });
+  assert.equal(tagged.action, 'checkpoint-candidate');
+  assert.equal(tagged.checkpoint.confirmed[0].tagRef, reviewedTag);
+  const moved = await prepareHostedReleaseCheckpoint({
+    ...checkpointPorts,
+    readHistory: () => ({ ...tagHistory, tags: { [reviewedTag]: sha } }),
+    readRegistry: readTagRegistry,
+  });
+  assert.equal(moved.reason, 'unreconciled-semver-tags');
+  assert.equal(
+    (
+      await prepareHostedReleaseCheckpoint({
+        ...checkpointPorts,
+        readHistory: () => ({ ...history, runs: [rows[0], { ...rows[1], receipt: null }] }),
+      })
+    ).reason,
+    'unconfirmed-prior-send',
+  );
+  assert.equal(
+    (
+      await prepareHostedReleaseCheckpoint({
+        ...checkpointPorts,
+        readHistory: () => ({ ...history, runs: rows.slice(0, 1) }),
+      })
+    ).reason,
+    'history-unavailable-or-incomplete',
+  );
+  assert.equal(
+    (
+      await prepareHostedReleaseCheckpoint({
+        ...checkpointPorts,
+        readHistory: () => ({
+          ...history,
+          runs: [rows[0], { ...rows[1], status: 'queued', send: 'not-started' }],
+        }),
+      })
+    ).reason,
+    'concurrent-release-run',
+  );
+  assert.equal(
+    (
+      await prepareHostedReleaseCheckpoint({
+        ...checkpointPorts,
+        readRegistry: fixturePlan.readRegistry,
+      })
+    ).reason,
+    'unconfirmed-prior-send',
+  );
+  const nextFixture = planFixture();
+  const nextHistory = await nextFixture.readHistory();
+  const retained = await read({ priorSend: true, expired: true, retained: previous.receipt });
+  const nextCandidate = {
+    ...nextFixture,
+    run: { ...nextFixture.run, runId: 23, number: 4 },
+    checkpoint: rotated.checkpoint,
+    readHistory: () => ({
+      ...nextHistory,
+      retainedFrom: rotated.checkpoint.createdAt,
+      newestNumber: 4,
+      runs: [
+        { ...rows[1], ...retained },
+        { ...nextHistory.runs[1], runId: 23, number: 4 },
+      ],
+    }),
+    readRegistry,
+  };
+  assert.equal((await createContinuousPlan(nextCandidate)).plan.version, '0.1.4');
+  assert.equal(
+    (
+      await createContinuousPlan({
+        ...nextCandidate,
+        run: { ...nextCandidate.run, sha: producerSha },
+        fingerprint: previous.receipt.fingerprint,
+        readRef: () => producerSha,
+        readHistory: async () => {
+          const result = structuredClone(await nextCandidate.readHistory());
+          result.runs[1].intent.sha = producerSha;
+          return result;
+        },
+      })
+    ).reason,
+    'already-released',
+  );
+  assert.deepEqual(await read({ priorSend: true, sendConclusion: 'skipped' }), {
+    send: 'not-started',
+  });
+  await assert.rejects(read({ priorSend: true, wrongArchive: true }), /ZIP does not match CI/);
+  await assert.rejects(read({ priorSend: true, expired: true }), /artifact or upload window/);
+  await assert.rejects(read({ priorSend: true, wrongAttempt: true }), /attempt changed/);
 });
