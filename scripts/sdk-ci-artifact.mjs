@@ -7,7 +7,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { captureProductionAudit } from './ci/production-audit.mjs';
 import { inspectArtifact } from './packed-consumer/archive.mjs';
 import { githubReleaseReader } from './release-readers.mjs';
 
@@ -16,7 +17,15 @@ const workflow = '.github/workflows/ci.yml';
 const branches = ['main', 'develop'];
 const gitSha = /^[a-f0-9]{40}$/;
 
-export function prepareCiArtifact({ inputDirectory, outputDirectory, ref, sha, runId, attempt }) {
+export function prepareCiArtifact({
+  inputDirectory,
+  outputDirectory,
+  ref,
+  sha,
+  runId,
+  attempt,
+  productionAudit,
+}) {
   if (
     !branches.some((branch) => ref === `refs/heads/${branch}`) ||
     !gitSha.test(sha) ||
@@ -34,6 +43,12 @@ export function prepareCiArtifact({ inputDirectory, outputDirectory, ref, sha, r
   const { artifact } = inspectArtifact(target);
   const { version, integrity, sha256 } = artifact;
   const receipt = { repository, workflow, ref, sha, runId, attempt, version, integrity, sha256 };
+  if (productionAudit) {
+    const audit = { ...productionAudit, runId, attempt };
+    if (Buffer.byteLength(JSON.stringify({ ...receipt, productionAudit: audit })) <= 16 * 1024) {
+      receipt.productionAudit = audit;
+    }
+  }
   writeFileSync(join(outputDirectory, 'receipt.json'), JSON.stringify(receipt), {
     flag: 'wx',
     mode: 0o600,
@@ -93,11 +108,15 @@ export function githubArtifactTransport(token, request = fetch) {
       headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
     });
   }
+  async function getPage(url) {
+    const response = await requestApi(url);
+    if (!response.ok) throw new Error(`GitHub API failed with status ${response.status}`);
+    return { data: await response.json(), link: response.headers.get('link') };
+  }
   return {
+    getPage,
     async getJson(url) {
-      const response = await requestApi(url);
-      if (!response.ok) throw new Error(`GitHub API failed with status ${response.status}`);
-      return response.json();
+      return (await getPage(url)).data;
     },
     async getBytes(url, limit) {
       const redirect = await requestApi(url);
@@ -135,21 +154,44 @@ export function githubArtifactTransport(token, request = fetch) {
 async function main([mode, inputDirectory, outputDirectory], env) {
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   if (
-    mode === 'prepare' &&
+    ['prepare', 'prepare-with-production-audit'].includes(mode) &&
     env.GITHUB_EVENT_NAME === 'push' &&
     canonicalPrivateRepository(event.repository) &&
     env.GITHUB_REPOSITORY === repository &&
     env.GITHUB_REF === event.ref &&
     env.GITHUB_SHA === event.after
   ) {
-    return prepareCiArtifact({
+    let productionAudit;
+    if (mode === 'prepare-with-production-audit') {
+      if (
+        env.GITHUB_WORKFLOW_REF !== `${repository}/${workflow}@${env.GITHUB_REF}` ||
+        env.GITHUB_WORKFLOW_SHA !== env.GITHUB_SHA ||
+        !branches.some((branch) => env.GITHUB_REF === `refs/heads/${branch}`) ||
+        event.deleted !== false
+      )
+        throw new Error('Unexpected canonical SDK audit context');
+      try {
+        productionAudit = captureProductionAudit({
+          source: fileURLToPath(new URL('../', import.meta.url)),
+          sha: env.GITHUB_SHA,
+        });
+      } catch {
+        console.warn('SDK production audit unavailable; release evidence will omit it');
+      }
+    }
+    const receipt = prepareCiArtifact({
       inputDirectory,
       outputDirectory,
       ref: env.GITHUB_REF,
       sha: env.GITHUB_SHA,
       runId: Number(env.GITHUB_RUN_ID),
       attempt: Number(env.GITHUB_RUN_ATTEMPT),
+      productionAudit,
     });
+    const { productionAudit: checked, ...metadata } = receipt;
+    return mode === 'prepare-with-production-audit'
+      ? { ...metadata, productionAuditCaptured: Boolean(checked) }
+      : metadata;
   }
   if (
     mode === 'verify' &&

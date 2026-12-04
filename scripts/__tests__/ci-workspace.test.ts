@@ -4,7 +4,10 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { audit } from '../ci/audit.mjs';
+import { cleanEnvironment } from '../ci/environment.mjs';
 import { projectSdk } from '../ci/git-projection.mjs';
+import { preparePlannedReleaseWorkspace } from '../ci/prepare-workspace.mjs';
+import { packageName } from '../release-plan.mjs';
 import { fixture } from './gates-fixture';
 
 const f = fixture();
@@ -114,5 +117,146 @@ describe('SDK Critical-only audit policy', () => {
     expect(() => audit('.', spawn('invalid'))).toThrow();
     expect(() => audit('.', spawn('{"pkg":[{}]}'))).toThrow('severity');
     expect(() => audit('.', spawn('{}', 2))).toThrow('failed');
+  });
+});
+
+describe('SDK offline version projection before packing', () => {
+  test('packs the planned patch, preview or manual version from the exact approved source', () => {
+    for (const [kind, declared, version] of [
+      ['main', '0.1.1', '0.1.3'],
+      ['develop', '0.1.1', '0.1.3-next.1'],
+      ['tag', '0.2.0', '0.2.0'],
+    ] as const) {
+      const release = fixture();
+      try {
+        release.write('package.json', JSON.stringify({ name: packageName, version: declared }));
+        release.write('src/index.ts', `export const SDK_VERSION = '${declared}' as const;\n`);
+        release.write(
+          'schemas/conformance-vectors.json',
+          JSON.stringify({ generatedFrom: `${packageName}@${declared}`, cases: ['fixture'] }),
+        );
+        const sha = release.commit();
+        const baseline = {
+          version: '0.1.1',
+          sha: '96e2e297cce2b3c5f810d73de566eb0e8290a249',
+          fingerprint: 'a'.repeat(64),
+        };
+        const stable = {
+          version: '0.1.2',
+          sha: 'b'.repeat(40),
+          fingerprint: 'b'.repeat(64),
+          channel: 'latest',
+        };
+        const event =
+          kind === 'tag'
+            ? {
+                kind,
+                tag: `v${version}`,
+                targetSha: sha,
+                verifiedMainSha: sha,
+                passedCiSha: sha,
+                orderProof: {
+                  sourceSha: sha,
+                  mainSha: sha,
+                  latestVersion: stable.version,
+                  latestSha: stable.sha,
+                  relativeToLatest: 'strict-descendant',
+                  onMainHistory: true,
+                },
+              }
+            : { kind };
+        const input = {
+          event,
+          source: { name: packageName, version: declared, sha, fingerprint: 'f'.repeat(64) },
+          state: {
+            name: packageName,
+            heads: { main: sha, develop: kind === 'develop' ? sha : null },
+            verifiedBaseline: baseline,
+            latest: stable.version,
+            latestSha: stable.sha,
+            latestFingerprint: stable.fingerprint,
+            versions: [baseline.version, stable.version],
+            distTags: { latest: stable.version, next: null },
+            next: null,
+            reservations: [],
+            releases: [stable],
+            manualIntent: kind === 'tag' ? { version, sha } : null,
+          },
+        };
+        const approval = {
+          repository: 'NonEntropyJapan/vericerts-wallet-sdk-ts',
+          ref: kind === 'tag' ? `refs/tags/v${version}` : `refs/heads/${kind}`,
+          sha,
+          runId: 42,
+          attempt: 2,
+        };
+        const output = out();
+        const args = { source: release.root, output, input, approval };
+        expect(() =>
+          preparePlannedReleaseWorkspace({
+            ...args,
+            approval: { ...approval, sha: 'c'.repeat(40) },
+          }),
+        ).toThrow('exact approved SDK producer');
+        expect(() =>
+          preparePlannedReleaseWorkspace({ ...args, approval: { ...approval, attempt: 0 } }),
+        ).toThrow('exact approved SDK producer');
+        expect(
+          preparePlannedReleaseWorkspace({
+            ...args,
+            input: { ...input, source: { ...input.source, fingerprint: stable.fingerprint } },
+          }),
+        ).toEqual({ plan: { action: 'noop', reason: 'unchanged-distribution' } });
+        const projected = preparePlannedReleaseWorkspace(args);
+        if (!('workspace' in projected)) throw new Error('Release candidate was not projected');
+        expect(projected.releasePlan).toMatchObject({
+          producer: approval,
+          plan: { sha, version, channel: kind === 'develop' ? 'next' : 'latest' },
+        });
+        expect(projected.producerRevision).toBe(sha);
+        const receipt = JSON.parse(readFileSync(path.join(output, 'projection.qa.json'), 'utf8'));
+        expect(receipt.releasePlan).toEqual(projected.releasePlan);
+        expect(readFileSync(path.join(projected.workspace, 'src/index.ts'), 'utf8')).toContain(
+          `SDK_VERSION = '${version}'`,
+        );
+        const vectors = JSON.parse(
+          readFileSync(path.join(projected.workspace, 'schemas/conformance-vectors.json'), 'utf8'),
+        );
+        expect(vectors.generatedFrom).toBe(`${packageName}@${version}`);
+        expect(JSON.parse(release.read('package.json')).version).toBe(declared);
+        if (kind === 'tag') expect(projected.sdkTree).toBe(release.git('rev-parse', 'HEAD^{tree}'));
+        const changed = release.run(
+          'git',
+          ['diff', '--name-only', 'HEAD^', 'HEAD'],
+          projected.workspace,
+        );
+        expect(changed.status).toBe(0);
+        expect(changed.output.trim().split('\n').filter(Boolean)).toEqual(
+          kind === 'tag'
+            ? []
+            : ['package.json', 'schemas/conformance-vectors.json', 'src/index.ts'],
+        );
+        const packed = spawnSync(
+          'npm',
+          [
+            'pack',
+            '--offline',
+            '--ignore-scripts',
+            '--no-update-notifier',
+            '--logs-max=0',
+            '--json',
+            '--pack-destination',
+            output,
+            '--cache',
+            path.join(output, 'npm-cache'),
+          ],
+          { cwd: projected.workspace, encoding: 'utf8', env: cleanEnvironment() },
+        );
+        expect(packed.status).toBe(0);
+        expect(JSON.parse(packed.stdout)[0]).toMatchObject({ name: packageName, version });
+      } finally {
+        release.close();
+      }
+    }
   });
 });

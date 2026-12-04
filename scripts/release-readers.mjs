@@ -3,13 +3,14 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest, inspectArtifact } from './packed-consumer/archive.mjs';
-import { packageName } from './release-plan.mjs';
+import { comparisonPackVersion, packageName } from './release-plan.mjs';
 
 const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 const workflow = '.github/workflows/ci.yml';
 const api = `https://api.github.com/repos/${repository}`;
 const registry = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
-const maxArtifactSize = 32 * 1024 * 1024;
+export const maxArtifactSize = 32 * 1024 * 1024;
+const maxProductionAuditAgeMs = 24 * 60 * 60 * 1000;
 const shaPattern = /^[a-f0-9]{40}$/;
 const releaseRef = /^refs\/(?:heads\/(?:main|develop)|tags\/v\d+\.\d+\.\d+)$/;
 
@@ -21,7 +22,7 @@ function isId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function decodeArtifact(zipBytes) {
+export function decodeArtifact(zipBytes) {
   const directory = mkdtempSync(join(tmpdir(), 'sdk-ci-archive-'));
   try {
     const zipPath = join(directory, 'artifact.zip');
@@ -34,19 +35,70 @@ function decodeArtifact(zipBytes) {
       'Unexpected CI artifact archive entries',
     );
     // Stream the two named entries to memory. No ZIP member is extracted to a path.
-    const receipt = JSON.parse(readZip(['-p', zipPath, 'receipt.json'], 16 * 1024));
+    const receiptBytes = readZip(['-p', zipPath, 'receipt.json'], 16 * 1024);
+    const receipt = JSON.parse(receiptBytes);
     const bytes = readZip(['-p', zipPath, 'sdk.tgz']);
     const tarball = join(directory, 'sdk.tgz');
     writeFileSync(tarball, bytes, { flag: 'wx', mode: 0o600 });
-    return { receipt, bytes, packageArtifact: inspectArtifact(tarball).artifact };
+    const { artifact: packageArtifact, pkg } = inspectArtifact(tarball);
+    requireEvidence(
+      pkg.private !== true && pkg.version !== comparisonPackVersion,
+      'Private comparison tarball cannot be release evidence',
+    );
+    return { receipt, receiptBytes, bytes, packageArtifact };
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }
 }
 
+function verifyProductionAudit({ request, receipt, entry, run, now }) {
+  const audit = receipt.productionAudit;
+  const { id, run_attempt: attempt } = run;
+  const approved = request.productionAudit;
+  const startedAt = Date.parse(run.run_started_at);
+  const uploadedAt = Date.parse(entry.created_at);
+  requireEvidence(
+    approved.runId === id &&
+      approved.attempt === attempt &&
+      approved.artifactId === entry.id &&
+      `sha256:${approved.archiveSha256}` === entry.digest &&
+      approved.tarballSha256 === receipt.sha256 &&
+      approved.integrity === receipt.integrity,
+    'SDK production audit artifact differs from its approval',
+  );
+  requireEvidence(
+    audit?.status === 'completed' &&
+      audit.runId === id &&
+      audit.attempt === attempt &&
+      audit.subject?.sha === receipt.sha &&
+      audit.subject.scope === 'production' &&
+      typeof audit.report === 'string' &&
+      digest(audit.report) === audit.reportSha256,
+    'Missing or incomplete SDK production audit',
+  );
+  requireEvidence(
+    [audit.checkedAt, startedAt, uploadedAt, now].every(
+      (time) => Number.isSafeInteger(time) && time > 0,
+    ) &&
+      audit.checkedAt >= startedAt &&
+      audit.checkedAt <= uploadedAt &&
+      uploadedAt <= now,
+    'Stale or inconsistent SDK production audit',
+  );
+  requireEvidence(now - audit.checkedAt <= maxProductionAuditAgeMs, 'Expired SDK production audit');
+  requireEvidence(
+    approved.freshAfter === undefined ||
+      (Number.isSafeInteger(approved.freshAfter) &&
+        approved.freshAfter > 0 &&
+        audit.checkedAt >= approved.freshAfter),
+    'Stale or inconsistent SDK production audit',
+  );
+  return audit;
+}
+
 // Transports are supplied by the caller. Only the official repository's
 // structured ref/run endpoints and the fixed artifact download endpoint are used.
-export function githubReleaseReader({ getJson, getBytes, selectRun }) {
+export function githubReleaseReader({ getJson, getBytes, selectRun, now = Date.now }) {
   return {
     async readRef(ref) {
       requireEvidence(releaseRef.test(ref), 'Unexpected SDK release ref');
@@ -88,6 +140,8 @@ export function githubReleaseReader({ getJson, getBytes, selectRun }) {
           run.run_attempt === attempt &&
           run.repository?.full_name === repository &&
           run.head_repository?.full_name === repository &&
+          (!(request.requirePrivate || request.productionAudit) ||
+            (run.repository?.private === true && run.head_repository?.private === true)) &&
           run.path === workflow &&
           run.event === 'push' &&
           run.head_sha === sha &&
@@ -134,6 +188,9 @@ export function githubReleaseReader({ getJson, getBytes, selectRun }) {
           receipt.integrity === packageArtifact.integrity,
         'CI receipt and verified tarball mismatch',
       );
+      const productionAudit = request.productionAudit
+        ? verifyProductionAudit({ request, receipt, entry, run, now: now() })
+        : undefined;
       return {
         ci: {
           repository,
@@ -155,6 +212,7 @@ export function githubReleaseReader({ getJson, getBytes, selectRun }) {
           id: entry.id,
           bytes,
           archiveSha256: entry.digest.slice('sha256:'.length),
+          ...(productionAudit && { productionAudit }),
         },
       };
     },

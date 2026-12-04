@@ -16,14 +16,51 @@ env:
         github.ref == 'refs/heads/main' &&
         github.sha == vars.SDK_FIRST_RELEASE_APPROVED_SHA && github.sha || '' }}
 
-# Keep main, develop and tag rehearsals in the same group. A durable release
-# ledger and a publish-capable executor are separate from this read-only CI.
+# Use the same package-wide group as the fixed first publisher. The
+# continuous path only generates and reads evidence.
 concurrency:
-  group: ${{ github.event_name == 'push' && 'sdk-release-rehearsal' || github.ref }}
+  group: ${{ github.event_name == 'push' && 'sdk-publish-vericerts-wallet' || github.ref }}
+  cancel-in-progress: false
   queue: max
 
 jobs:
+  continuous-plan:
+    name: Prepare continuous SDK plan
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.private && github.event_name == 'push' &&
+      github.ref_protected && vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
+      (github.ref != 'refs/heads/main' || github.sha != vars.SDK_FIRST_RELEASE_APPROVED_SHA)
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      plan: ${{ steps.plan.outputs.plan }}
+      plan_sha256: ${{ steps.plan.outputs.plan_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Plan without publication
+        id: plan
+        run: node scripts/ci/run-continuous-release.mjs plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
+
   verify:
+    needs: continuous-plan
+    if: ${{ !cancelled() && (needs.continuous-plan.result == 'success' || needs.continuous-plan.result == 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -32,7 +69,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs scripts/ci/first-release-publish.test.mjs
+      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs scripts/ci/first-release-publish.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         if: ${{ github.ref_protected && env.SDK_FIRST_RELEASE_APPROVED_SHA != '' }}
         with:
@@ -41,6 +78,8 @@ jobs:
         id: first_release
         run: node scripts/ci/first-release-plan.mjs
     outputs:
+      continuous_plan: ${{ needs.continuous-plan.outputs.plan }}
+      continuous_plan_sha256: ${{ needs.continuous-plan.outputs.plan_sha256 }}
       first_release_plan: ${{ steps.first_release.outputs.plan }}
       first_release_plan_sha256: ${{ steps.first_release.outputs.sha256 }}
   ci-bun:
@@ -48,6 +87,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -98,6 +139,8 @@ jobs:
     timeout-minutes: 30
     needs: verify
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -123,6 +166,8 @@ jobs:
     timeout-minutes: 30
     needs: verify
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -179,6 +224,8 @@ jobs:
     timeout-minutes: 30
     needs: verify
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -204,6 +251,8 @@ jobs:
     timeout-minutes: 30
     needs: verify
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -225,6 +274,10 @@ jobs:
         run: node scripts/ci/run-isolated.mjs --profile=node
   sdk-candidate:
     name: SDK (validated candidate)
+    outputs:
+      continuous_artifact: ${{ steps.continuous_artifact.outputs.artifact-id }}
+      continuous_archive_digest: ${{ steps.continuous_artifact.outputs.artifact-digest }}
+      continuous_receipt_digest: ${{ steps.continuous_receipt.outputs.receipt }}
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -236,6 +289,8 @@ jobs:
       - ci-node-20-lts
       - ci-node-22
     env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -302,3 +357,50 @@ jobs:
           path: |
             ${{ runner.temp }}/sdk-ci-artifact/sdk.tgz
             ${{ runner.temp }}/sdk-ci-artifact/receipt.json
+      - name: Write continuous SDK receipt
+        id: continuous_receipt
+        if: ${{ env.SDK_CONTINUOUS_PLAN != '' }}
+        run: node scripts/ci/run-continuous-release.mjs save
+        env:
+          SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
+      - name: Save continuous SDK artifact
+        id: continuous_artifact
+        if: ${{ env.SDK_CONTINUOUS_PLAN != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-continuous-artifact-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/sdk-continuous-artifact/sdk.tgz
+            ${{ runner.temp }}/sdk-continuous-artifact/receipt.json
+
+  continuous-readback:
+    name: Verify continuous SDK evidence
+    needs: [verify, sdk-candidate]
+    if: ${{ needs.verify.outputs.continuous_plan != '' }}
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify same-attempt artifact and registry state
+        run: node scripts/ci/run-continuous-release.mjs readback
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
+          SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
+          SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+          SDK_CONTINUOUS_ARTIFACT_ID: ${{ needs.sdk-candidate.outputs.continuous_artifact }}
+          SDK_CONTINUOUS_ARCHIVE_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_archive_digest }}
+          SDK_CONTINUOUS_RECEIPT_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_receipt_digest }}

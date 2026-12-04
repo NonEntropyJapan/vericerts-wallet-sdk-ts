@@ -1,0 +1,129 @@
+import { appendFileSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { git } from '../lib/repo-files.mjs';
+import { digest } from '../packed-consumer/archive.mjs';
+import { githubArtifactTransport } from '../sdk-ci-artifact.mjs';
+import {
+  openContinuousPlan,
+  readContinuousArtifact,
+  saveContinuousArtifact,
+} from './continuous-artifact.mjs';
+import {
+  classifyRef,
+  createActionsHistory,
+  createContinuousPlan,
+  createRegistryReader,
+  finalizeContinuousPlan,
+  registryHttpRead,
+  requireCheckpoint,
+  requireContinuousRun,
+} from './continuous-release.mjs';
+import { execute } from './environment.mjs';
+import { captureProductionAudit } from './production-audit.mjs';
+import {
+  compareReleaseDependencyUpdate,
+  compareReleaseDistribution,
+} from './release-comparison.mjs';
+
+const source = fileURLToPath(new URL('../../', import.meta.url));
+const env = process.env;
+const [mode] = process.argv.slice(2);
+const token = env.GH_TOKEN;
+delete env.GH_TOKEN;
+if (mode === 'plan' && env.GITHUB_REF?.startsWith('refs/tags/') && !classifyRef(env.GITHUB_REF)) {
+  console.log(JSON.stringify({ action: 'noop', reason: 'not-a-semantic-release-tag' }));
+  process.exit(0);
+}
+const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
+const run = requireContinuousRun({ env, event, source });
+const output = (name, value) => appendFileSync(env.GITHUB_OUTPUT, `${name}=${value}\n`);
+
+if (mode === 'save') {
+  const prepared = openContinuousPlan(env.SDK_CONTINUOUS_PLAN, env.SDK_CONTINUOUS_PLAN_SHA256, run);
+  const receipt = saveContinuousArtifact({
+    source,
+    prepared,
+    inputDirectory: env.SDK_CI_ARTIFACT_DIR,
+    outputDirectory: resolve(env.RUNNER_TEMP, 'sdk-continuous-artifact'),
+  });
+  output('receipt', receipt);
+} else if (mode === 'plan' || mode === 'readback') {
+  const checkpoint = JSON.parse(env.SDK_CONTINUOUS_RELEASE_CHECKPOINT);
+  requireCheckpoint(checkpoint, source);
+  const transport = githubArtifactTransport(token);
+  const history = createActionsHistory({ transport, checkpoint, source, run });
+  const readRegistry = (name, version, options) =>
+    createRegistryReader(registryHttpRead, options)(name, version);
+  let result;
+  if (mode === 'plan') {
+    result = await createContinuousPlan({
+      run,
+      checkpoint,
+      ...history,
+      readRegistry,
+      manifest: JSON.parse(git(source, ['show', `${run.sha}:package.json`])),
+      fingerprint: digest(git(source, ['rev-parse', `${run.sha}^{tree}`]).trim()),
+      isAncestor: (low, high) => git(source, ['merge-base', low, high]).trim() === low,
+      compare(baselineSha, candidateSha) {
+        const args = { source, baselineSha, candidateSha };
+        if (
+          git(source, ['show', `${baselineSha}:bun.lock`]) ===
+          git(source, ['show', `${candidateSha}:bun.lock`])
+        )
+          return compareReleaseDistribution(args);
+        const expectedToolchain = Object.fromEntries(
+          ['node', 'npm', 'bun'].map((tool) => [tool, execute(tool, ['--version'], source).trim()]),
+        );
+        return compareReleaseDependencyUpdate(args, {
+          expectedToolchain,
+          readProductionAudit: () => captureProductionAudit({ source, sha: candidateSha }),
+        });
+      },
+    });
+    if (result.plan) {
+      const text = JSON.stringify(result);
+      output('plan', text);
+      output('plan_sha256', digest(text));
+      console.log(
+        JSON.stringify({
+          action: 'planned',
+          version: result.plan.version,
+          channel: result.plan.channel,
+        }),
+      );
+    } else {
+      console.log(JSON.stringify(result));
+      if (result.action !== 'noop' && result.reason !== 'manual-release-pending')
+        process.exitCode = 1;
+    }
+  } else {
+    const prepared = openContinuousPlan(
+      env.SDK_CONTINUOUS_PLAN,
+      env.SDK_CONTINUOUS_PLAN_SHA256,
+      run,
+    );
+    result = await finalizeContinuousPlan({
+      prepared,
+      checkpoint,
+      ...history,
+      readRegistry,
+      readHandoff: () =>
+        readContinuousArtifact({
+          prepared,
+          transport,
+          expected: {
+            id: Number(env.SDK_CONTINUOUS_ARTIFACT_ID),
+            zip: env.SDK_CONTINUOUS_ARCHIVE_DIGEST,
+            receipt: env.SDK_CONTINUOUS_RECEIPT_DIGEST,
+            lock: digest(git(source, ['show', `${run.sha}:bun.lock`])),
+            bun: git(source, ['show', `${run.sha}:.bun-version`]).trim(),
+          },
+        }),
+    });
+    console.log(JSON.stringify(result));
+    if (result.action !== 'eligible-for-review') process.exitCode = 1;
+  }
+} else {
+  throw new Error('Unknown read-only SDK CI entry');
+}

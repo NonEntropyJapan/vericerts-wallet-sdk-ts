@@ -131,3 +131,42 @@ The candidate's schema v2 receipt requires `committed-projection` origin and
 records `publicRevision: null`. Workflow uploads retain validation artifacts in
 Actions. Package validation and publish dry-run leave the registry unchanged.
 See [packed consumer](../packed-consumer/README.md) for artifact and receipt commands.
+
+## Continuous SDK evidence
+
+The SDK CI path is read-only. An unset
+`SDK_CONTINUOUS_RELEASE_CHECKPOINT` skips continuous planning and readback.
+The existing first-release projection takes precedence for its approved SHA.
+Protected main/develop pushes or an exact protected semantic Git tag can
+produce a plan. An explicitly tagged minor or major needs a prior successful
+main run for the exact same commit, the live main/tag and ancestry evidence.
+
+The first read-only operating window begins at already-published `0.1.2`.
+Use the official npm package, the pinned 0.1.2 integrity and producer proof,
+and a retained completed run of the reviewed no-send CI as the anchor.
+The historical outcome of the fixed initial publishing job is independent
+of the package that the registry serves. Configuration carries `runId`,
+`number`, epoch-millisecond `createdAt`, `baseline` from
+`hostedReleaseBootstrap`, the verified `registry` inventory (`versions`,
+`distTags`) and `tags` mapping of existing semantic refs to peeled SHAs.
+Use `approvedPolicyDigest` for the reviewed workflow and script tree and
+package commands at the anchor. Incomplete history or a changed policy
+halts the check. A registry change beyond that anchor requires independently
+verified send records before any expanded operating window.
+
+`run-continuous-release.mjs plan` only supplies a plan bound to the event and
+attempt. The normal CI steps build and verify the projected tarball, including
+the existing consumer/suite aggregate. `save` adds the production dependency
+audit to the same tarball, and `readback` checks the actual Actions job and
+step timings, artifact ID, digests and current registry/ref. All jobs share
+the package-wide concurrency group for pushes. An unresolved npm result
+permits only bounded GET observations. A missing semantic tag run requires
+review of that exact tag and SHA.
+
+High or Critical findings hold the candidate. The next-patch ws record is
+available only after SHA, version, attempt, artifact and the exact advisory
+are confirmed. It is a review record with no effect on the gate. A successful
+readback produces `eligible-for-review` metadata. This workflow has no active
+publishing endpoint. Production handoff still needs an authoritative
+pre-send/attempted-send record that survives incomplete or expired history
+and a reviewed activation of the single authorized publisher.
