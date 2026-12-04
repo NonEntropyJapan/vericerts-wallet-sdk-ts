@@ -235,6 +235,40 @@ test('protected push context and workspace bind source, plan and projection to a
   t.after(() => rmSync(eventDir, { recursive: true, force: true }));
   const eventPath = join(eventDir, 'event.json');
   writeFileSync(eventPath, JSON.stringify(event));
+  const refused = await createContinuousPlan({
+    ...desired,
+    readRegistry: () => {
+      throw new Error('npm history unavailable');
+    },
+    compare: () => assert.fail('An unreadable registry cannot authorize a release'),
+  });
+  assert.deepEqual(refused, { action: 'manual-review', reason: 'registry-unconfirmed' });
+  await assert.rejects(
+    createContinuousPlan({
+      ...desired,
+      readHistory: () => {
+        throw new Error('GitHub history is incomplete');
+      },
+      compare: () => assert.fail('Missing history cannot authorize a release'),
+    }),
+    /history is incomplete/,
+  );
+  const unprojected = prepareWorkspace({
+    source: root,
+    env: {
+      ...env,
+      GITHUB_EVENT_PATH: eventPath,
+      SDK_CONTINUOUS_PLAN: '',
+      SDK_CONTINUOUS_PLAN_SHA256: '',
+    },
+  });
+  t.after(() => rmSync(join(unprojected.workspace, '..'), { recursive: true, force: true }));
+  assert.equal(unprojected.releasePlan, undefined);
+  assert.equal(
+    JSON.parse(readFileSync(join(unprojected.workspace, 'package.json'))).version,
+    '0.1.1',
+  );
+
   const plan = JSON.stringify(prepared);
   const result = prepareWorkspace({
     source: root,

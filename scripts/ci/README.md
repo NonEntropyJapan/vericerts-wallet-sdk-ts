@@ -137,6 +137,9 @@ See [packed consumer](../packed-consumer/README.md) for artifact and receipt com
 The SDK CI path is read-only. An unset
 `SDK_CONTINUOUS_RELEASE_CHECKPOINT` skips continuous planning and readback.
 The existing first-release projection takes precedence for its approved SHA.
+The standard verify job can start independently of continuous planning.
+If planning fails or produces no complete plan, the ordinary checks use the
+unprojected source and the continuous receipt, artifact and readback are skipped.
 Protected main/develop pushes or an exact protected semantic Git tag can
 produce a plan. An explicitly tagged minor or major needs a prior successful
 main run for the exact same commit, the live main/tag and ancestry evidence.

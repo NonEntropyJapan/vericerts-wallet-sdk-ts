@@ -59,8 +59,6 @@ jobs:
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
 
   verify:
-    needs: continuous-plan
-    if: ${{ !cancelled() && (needs.continuous-plan.result == 'success' || needs.continuous-plan.result == 'skipped') }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -78,17 +76,16 @@ jobs:
         id: first_release
         run: node scripts/ci/first-release-plan.mjs
     outputs:
-      continuous_plan: ${{ needs.continuous-plan.outputs.plan }}
-      continuous_plan_sha256: ${{ needs.continuous-plan.outputs.plan_sha256 }}
       first_release_plan: ${{ steps.first_release.outputs.plan }}
       first_release_plan_sha256: ${{ steps.first_release.outputs.sha256 }}
   ci-bun:
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.ci-bun-build.result == 'success' }}
     name: SDK (Bun)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -137,10 +134,17 @@ jobs:
     name: SDK (Bun static checks)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: verify
+    needs: [verify, continuous-plan]
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan_sha256 != '' &&
+            needs.continuous-plan.outputs.plan || '' }}
+      SDK_CONTINUOUS_PLAN_SHA256: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan != '' &&
+            needs.continuous-plan.outputs.plan_sha256 || '' }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -164,10 +168,17 @@ jobs:
     name: SDK (Bun build)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: verify
+    needs: [verify, continuous-plan]
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan_sha256 != '' &&
+            needs.continuous-plan.outputs.plan || '' }}
+      SDK_CONTINUOUS_PLAN_SHA256: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan != '' &&
+            needs.continuous-plan.outputs.plan_sha256 || '' }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -216,16 +227,25 @@ jobs:
           if-no-files-found: error
           retention-days: 1
     outputs:
+      continuous_plan: ${{ env.SDK_CONTINUOUS_PLAN }}
+      continuous_plan_sha256: ${{ env.SDK_CONTINUOUS_PLAN_SHA256 }}
       artifact_id: ${{ steps.package_output.outputs['artifact-id'] }}
       artifact_digest: ${{ steps.package_output.outputs['artifact-digest'] }}
   ci-node-20-lts:
     name: SDK (Node 20 LTS)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: verify
+    needs: [verify, continuous-plan]
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan_sha256 != '' &&
+            needs.continuous-plan.outputs.plan || '' }}
+      SDK_CONTINUOUS_PLAN_SHA256: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan != '' &&
+            needs.continuous-plan.outputs.plan_sha256 || '' }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -249,10 +269,17 @@ jobs:
     name: SDK (Node 22)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    needs: verify
+    needs: [verify, continuous-plan]
+    if: ${{ !cancelled() && needs.verify.result == 'success' }}
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan_sha256 != '' &&
+            needs.continuous-plan.outputs.plan || '' }}
+      SDK_CONTINUOUS_PLAN_SHA256: >-
+        ${{ needs.continuous-plan.result == 'success' &&
+            needs.continuous-plan.outputs.plan != '' &&
+            needs.continuous-plan.outputs.plan_sha256 || '' }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
@@ -289,8 +316,8 @@ jobs:
       - ci-node-20-lts
       - ci-node-22
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+      SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -378,8 +405,13 @@ jobs:
 
   continuous-readback:
     name: Verify continuous SDK evidence
-    needs: [verify, sdk-candidate]
-    if: ${{ needs.verify.outputs.continuous_plan != '' }}
+    needs: [ci-bun-build, sdk-candidate]
+    if: >-
+      needs.ci-bun-build.outputs.continuous_plan != '' &&
+      needs.ci-bun-build.outputs.continuous_plan_sha256 != '' &&
+      needs.sdk-candidate.outputs.continuous_artifact != '' &&
+      needs.sdk-candidate.outputs.continuous_archive_digest != '' &&
+      needs.sdk-candidate.outputs.continuous_receipt_digest != ''
     permissions:
       actions: read
       contents: read
@@ -399,8 +431,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
-          SDK_CONTINUOUS_PLAN: ${{ needs.verify.outputs.continuous_plan }}
-          SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.verify.outputs.continuous_plan_sha256 }}
+          SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+          SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
           SDK_CONTINUOUS_ARTIFACT_ID: ${{ needs.sdk-candidate.outputs.continuous_artifact }}
           SDK_CONTINUOUS_ARCHIVE_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_archive_digest }}
           SDK_CONTINUOUS_RECEIPT_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_receipt_digest }}
