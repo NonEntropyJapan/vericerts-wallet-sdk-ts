@@ -9,8 +9,13 @@ permissions:
 
 jobs:
   verify:
+    name: Prepare SDK audit evidence
+    outputs:
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
+      archive_digest: ${{ steps.archive.outputs.artifact-digest }}
+      receipt_digest: ${{ steps.audit.outputs.receipt }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Validate verification target
         env:
@@ -19,6 +24,7 @@ jobs:
           test "$GITHUB_REPOSITORY" = NonEntropyJapan/vericerts-wallet-sdk-ts
           test "$SDK_PRIVATE_REPOSITORY" = true
           test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
           test "$GITHUB_REF" = refs/heads/sdk-release-linux-rehearsal
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -34,5 +40,43 @@ jobs:
       - name: Verify release planning and same-attempt package evidence
         run: |
           bun test scripts/__tests__/ci-release-linux-workflow.test.ts
-          node --test scripts/release-plan.test.mjs
+          node --test scripts/release-plan.test.mjs scripts/ci/release-linux-audit.test.mjs
           node scripts/ci/release-linux-verify.mjs
+      - name: Prepare actual SDK and production audit
+        id: audit
+        run: node scripts/ci/release-linux-audit.mjs prepare
+      - name: Save audited rehearsal artifact
+        id: archive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-branch-audit-rehearsal-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/sdk-branch-audit/sdk.tgz
+            ${{ runner.temp }}/sdk-branch-audit/receipt.json
+
+  readback:
+    name: Read same-attempt SDK audit evidence
+    needs: verify
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.15.0'
+      - name: Read artifact and assert audit controls
+        run: node scripts/ci/release-linux-audit.mjs read
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_ARTIFACT_ID: ${{ needs.verify.outputs.artifact_id }}
+          SDK_ARCHIVE_DIGEST: ${{ needs.verify.outputs.archive_digest }}
+          SDK_RECEIPT_DIGEST: ${{ needs.verify.outputs.receipt_digest }}

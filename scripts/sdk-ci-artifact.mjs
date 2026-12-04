@@ -93,11 +93,15 @@ export function githubArtifactTransport(token, request = fetch) {
       headers: { authorization: `Bearer ${token}`, accept: 'application/vnd.github+json' },
     });
   }
+  async function getPage(url) {
+    const response = await requestApi(url);
+    if (!response.ok) throw new Error(`GitHub API failed with status ${response.status}`);
+    return { data: await response.json(), link: response.headers.get('link') };
+  }
   return {
+    getPage,
     async getJson(url) {
-      const response = await requestApi(url);
-      if (!response.ok) throw new Error(`GitHub API failed with status ${response.status}`);
-      return response.json();
+      return (await getPage(url)).data;
     },
     async getBytes(url, limit) {
       const redirect = await requestApi(url);

@@ -9,7 +9,7 @@ const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 const workflow = '.github/workflows/ci.yml';
 const api = `https://api.github.com/repos/${repository}`;
 const registry = `https://registry.npmjs.org/${encodeURIComponent(packageName)}`;
-const maxArtifactSize = 32 * 1024 * 1024;
+export const maxArtifactSize = 32 * 1024 * 1024;
 const shaPattern = /^[a-f0-9]{40}$/;
 const releaseRef = /^refs\/(?:heads\/(?:main|develop)|tags\/v\d+\.\d+\.\d+)$/;
 
@@ -21,7 +21,7 @@ function isId(value) {
   return Number.isSafeInteger(value) && value > 0;
 }
 
-function decodeArtifact(zipBytes) {
+export function decodeArtifact(zipBytes) {
   const directory = mkdtempSync(join(tmpdir(), 'sdk-ci-archive-'));
   try {
     const zipPath = join(directory, 'artifact.zip');
@@ -34,11 +34,12 @@ function decodeArtifact(zipBytes) {
       'Unexpected CI artifact archive entries',
     );
     // Stream the two named entries to memory. No ZIP member is extracted to a path.
-    const receipt = JSON.parse(readZip(['-p', zipPath, 'receipt.json'], 16 * 1024));
+    const receiptBytes = readZip(['-p', zipPath, 'receipt.json'], 16 * 1024);
+    const receipt = JSON.parse(receiptBytes);
     const bytes = readZip(['-p', zipPath, 'sdk.tgz']);
     const tarball = join(directory, 'sdk.tgz');
     writeFileSync(tarball, bytes, { flag: 'wx', mode: 0o600 });
-    return { receipt, bytes, packageArtifact: inspectArtifact(tarball).artifact };
+    return { receipt, receiptBytes, bytes, packageArtifact: inspectArtifact(tarball).artifact };
   } finally {
     rmSync(directory, { force: true, recursive: true });
   }
