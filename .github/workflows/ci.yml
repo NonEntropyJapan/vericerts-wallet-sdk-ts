@@ -3,7 +3,7 @@ name: SDK CI
 on:
   pull_request:
   push:
-    branches: [main, develop]
+    branches: [main, develop, sdk-migration-verify]
     tags: ["v*"]
 
 permissions:
