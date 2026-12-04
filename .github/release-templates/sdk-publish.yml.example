@@ -3,11 +3,22 @@
 name: SDK Publish
 
 on:
-  workflow_run:
-    workflows: [SDK CI]
-    types: [completed]
+  workflow_dispatch:
+    inputs:
+      approved-sha:
+        description: Exact approved canonical main SHA
+        required: true
+        type: string
+      producer-run-id:
+        description: Completed SDK CI run with the aggregated versioned tarball
+        required: true
+        type: string
 
 permissions: {}
+
+concurrency:
+  group: sdk-publish-vericerts-wallet
+  cancel-in-progress: false
 
 jobs:
   publish:
@@ -16,7 +27,24 @@ jobs:
     if: ${{ false }}
     runs-on: ubuntu-24.04
     steps:
-      # On enablement, require canonical repository and a successful push run.
+      # On enablement, require protected refs/heads/main in the canonical
+      # repository. Parse workflow inputs as data and require a successful
+      # SDK CI push of the same approved SHA. For first-release validation,
+      # set the SDK_FIRST_RELEASE_APPROVED_SHA repository variable to the
+      # exact SHA before its ordinary protected main push is queued.
+      # The approval only matches that push. SDK CI verifies the published
+      # tarball against npm integrity and compares a normal pack of the same
+      # commit before projecting the new version. The plan and comparison
+      # are bound to the run/attempt in the verify job's outputs. All jobs must
+      # rerun together when a new attempt is necessary.
+      # The aggregate verifies the same projected 0.1.2 archive before saving
+      # the receipt. Remove the one-off approval variable after verification.
+      # The publisher takes a durable CAS lease on refs/heads/sdk-release-ledger
+      # with the exact publisher run/attempt, approved SHA, version and integrity.
+      # An interrupted lease is cleared only after the canonical run attempt is
+      # terminal and npm read-back confirms absence or the matching reserved
+      # digest. Recover with the expected ref OID, preserving all other state.
+      # The next run performs regular reconciliation; recovery never publishes.
       # Resolve branch/tag and SHA via trusted Git metadata. Verify the exact
       # CI run attempt and tarball before connecting scripts/release-executor.mjs.
       # Execute trusted workflow code from protected main, never from a pull

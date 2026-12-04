@@ -9,6 +9,13 @@ on:
 permissions:
   contents: read
 
+env:
+  SDK_FIRST_RELEASE_APPROVED_SHA: >-
+    ${{ github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+        github.event.repository.private && github.event_name == 'push' &&
+        github.ref == 'refs/heads/main' &&
+        github.sha == vars.SDK_FIRST_RELEASE_APPROVED_SHA && github.sha || '' }}
+
 # Keep main, develop and tag rehearsals in the same group. A durable release
 # ledger and a publish-capable executor are separate from this read-only CI.
 concurrency:
@@ -25,12 +32,24 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs
+      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        if: ${{ github.ref_protected && env.SDK_FIRST_RELEASE_APPROVED_SHA != '' }}
+        with:
+          bun-version-file: .bun-version
+      - name: Prepare approved first-release plan
+        id: first_release
+        run: node scripts/ci/first-release-plan.mjs
+    outputs:
+      first_release_plan: ${{ steps.first_release.outputs.plan }}
+      first_release_plan_sha256: ${{ steps.first_release.outputs.sha256 }}
   ci-bun:
     name: SDK (Bun)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -71,12 +90,16 @@ jobs:
     outputs:
       suite_artifact_id: ${{ steps.suite_proof.outputs['artifact-id'] }}
     needs:
+      - verify
       - ci-bun-build
   ci-bun-static:
     name: SDK (Bun static checks)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: verify
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -98,7 +121,10 @@ jobs:
     name: SDK (Bun build)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: verify
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -151,7 +177,10 @@ jobs:
     name: SDK (Node 20 LTS)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: verify
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -173,7 +202,10 @@ jobs:
     name: SDK (Node 22)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    needs: verify
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -204,6 +236,8 @@ jobs:
       - ci-node-20-lts
       - ci-node-22
     env:
+      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
+      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
       SDK_JOB_RESULTS: ${{ toJSON(needs) }}
@@ -238,7 +272,11 @@ jobs:
         env:
           SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
           SDK_SUITE_RESULTS_DIR: ${{ runner.temp }}/sdk-suite-proof
-        run: node scripts/ci/candidate.mjs aggregate
+        run: |
+          node scripts/ci/candidate.mjs aggregate
+          if [ -n "$SDK_FIRST_RELEASE_APPROVED_SHA$SDK_FIRST_RELEASE_PLAN$SDK_FIRST_RELEASE_PLAN_SHA256" ]; then
+            node scripts/ci/prepare-workspace.mjs verify-first-release
+          fi
       - name: Verify the packed SDK and write its CI receipt
         if: >-
           github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&

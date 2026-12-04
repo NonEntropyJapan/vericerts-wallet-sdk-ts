@@ -13,6 +13,7 @@ import { inspectArtifact } from './archive.mjs';
 import { fixture } from './artifact-fixtures.mjs';
 import { parseArgs } from './cli.mjs';
 import { isolatedEnv, run } from './process.mjs';
+import { checkPublishResult } from './publish-result.mjs';
 import { readReceipt, requireReleaseChecks, saveReceipt } from './receipt.mjs';
 import { dryRunRelease, plannedReleaseTag } from './release.mjs';
 
@@ -111,8 +112,8 @@ test('dirty, failed, incomplete or public-provenance receipts cannot pass privat
 test('actual npm dry-run uses the verified tgz without executing build/publish lifecycle hooks', () => {
   const f = setup();
   const before = readFileSync(f.tarball);
-  const output = JSON.parse(dryRunRelease(f.options));
-  expect(output['@vericerts/vericerts-wallet-sdk'].name).toBe('@vericerts/vericerts-wallet-sdk');
+  const { artifact } = inspectArtifact(f.tarball);
+  checkPublishResult(dryRunRelease(f.options), artifact);
   expect(readFileSync(f.tarball)).toEqual(before);
 });
 

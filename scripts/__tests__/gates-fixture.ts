@@ -30,6 +30,17 @@ export function fixture() {
   mkdirSync(path.join(root, 'scripts'));
   for (const name of ['lib', 'ci'])
     cpSync(path.join(sdk, 'scripts', name), path.join(root, 'scripts', name), { recursive: true });
+  for (const name of [
+    'sdk-first-release',
+    'release-plan',
+    'release-readers',
+    'release-with-readers',
+    'release-executor',
+    'release-local-ledger',
+    'release-reservation',
+    'release-rehearsal',
+  ])
+    cpSync(path.join(sdk, 'scripts', `${name}.mjs`), path.join(root, 'scripts', `${name}.mjs`));
   for (const name of ['coverage', 'diff-coverage', 'skipped-tests', 'test-results'])
     cpSync(
       path.join(sdk, 'scripts', `check-${name}.mjs`),
