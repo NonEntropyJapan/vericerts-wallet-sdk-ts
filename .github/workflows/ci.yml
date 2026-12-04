@@ -24,5 +24,6 @@ jobs:
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run check
       - run: bun run typecheck
+      - run: node --test scripts/release-plan.test.mjs
       - run: npm pack --pack-destination "$RUNNER_TEMP"
       - run: bun test src test/regression
