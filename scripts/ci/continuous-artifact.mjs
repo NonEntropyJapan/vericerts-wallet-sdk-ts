@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { digest, inspectArtifact } from '../packed-consumer/archive.mjs';
 import { packageName, planRelease } from '../release-plan.mjs';
 import { decodeArtifact, maxArtifactSize } from '../release-readers.mjs';
+import { ordinaryCiJobs, successfulCiStep } from './artifact-ci-jobs.mjs';
 import {
   actionsApi,
   canonical,
@@ -18,20 +19,10 @@ import { readPages } from './rehearsal-actions-pages.mjs';
 
 const maxAgeMs = 24 * 60 * 60 * 1000;
 const purpose = 'sdk-continuous-release-audit-only';
-const proofSteps = [
-  'Require successful jobs and evidence for one SDK tarball',
-  'Write continuous SDK receipt',
-  'Save continuous SDK artifact',
-];
 const requiredJobs = [
   'Prepare continuous SDK plan',
-  'verify',
-  'SDK (Bun)',
-  'SDK (Bun static checks)',
-  'SDK (Bun build)',
-  'SDK (Node 20 LTS)',
-  'SDK (Node 22)',
-  'SDK (validated candidate)',
+  ...ordinaryCiJobs,
+  'Produce continuous SDK evidence',
 ];
 const within = (value, from, to) =>
   [value, from, to].every(positive) && from <= value && value <= to;
@@ -115,28 +106,6 @@ function attemptIdentity(actual, run) {
   );
 }
 
-function proofTimes(job) {
-  const times = proofSteps.map((name) => {
-    const matches = job.steps?.filter((step) => step.name === name) ?? [];
-    const [step] = matches;
-    const from = Date.parse(step?.started_at);
-    const to = Date.parse(step?.completed_at);
-    requireEvidence(
-      matches.length === 1 &&
-        step.status === 'completed' &&
-        step.conclusion === 'success' &&
-        within(from, 1, to),
-      'Missing successful SDK artifact proof step',
-    );
-    return { from, to };
-  });
-  requireEvidence(
-    times[0].to <= times[1].from && times[1].to <= times[2].from,
-    'Unordered CI proof steps',
-  );
-  return times;
-}
-
 export async function readContinuousArtifact({ prepared, expected, transport, now = Date.now }) {
   const { run, plan } = prepared;
   requireEvidence(
@@ -169,7 +138,14 @@ export async function readContinuousArtifact({ prepared, expected, transport, no
       ),
     'Required SDK validation did not pass for the same run and attempt',
   );
-  const [, scan, upload] = proofTimes(jobs.find((job) => job.name === 'SDK (validated candidate)'));
+  const aggregate = successfulCiStep(
+    jobs.find((job) => job.name === 'SDK (validated candidate)'),
+    'Require successful jobs and evidence for one SDK tarball',
+  );
+  const producer = jobs.find((job) => job.name === 'Produce continuous SDK evidence');
+  const scan = successfulCiStep(producer, 'Write continuous SDK receipt');
+  const upload = successfulCiStep(producer, 'Save continuous SDK artifact');
+  requireEvidence(aggregate.to <= scan.from && scan.to <= upload.from, 'Unordered CI proof steps');
   const name = artifactName(run);
   const [entry] = await readPages(transport, `${path}/artifacts`, 'artifacts', {
     filters: { name },

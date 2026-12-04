@@ -8,6 +8,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { verifyOrdinaryCiEvidence } from './ci/artifact-ci-jobs.mjs';
 import { captureProductionAudit } from './ci/production-audit.mjs';
 import { inspectArtifact } from './packed-consumer/archive.mjs';
 import { githubReleaseReader } from './release-readers.mjs';
@@ -60,7 +61,7 @@ function canonicalPrivateRepository(repo) {
   return repo?.full_name === repository && repo.private === true;
 }
 
-export async function verifyCompletedCiArtifact(event, { getJson, getBytes }) {
+export async function verifyCompletedCiArtifact(event, transport) {
   const run = event?.workflow_run;
   if (
     event?.action !== 'completed' ||
@@ -70,14 +71,15 @@ export async function verifyCompletedCiArtifact(event, { getJson, getBytes }) {
     run.path !== workflow ||
     !branches.includes(run.head_branch) ||
     run.status !== 'completed' ||
-    run.conclusion !== 'success' ||
+    !['success', 'failure'].includes(run.conclusion) ||
     !gitSha.test(run.head_sha)
   ) {
-    throw new Error('Not a successful private SDK branch run');
+    throw new Error('Not a completed private SDK branch run');
   }
+  if (run.conclusion === 'failure') return verifyOrdinaryCiEvidence(event, transport);
   const reader = githubReleaseReader({
-    getJson,
-    getBytes,
+    getJson: transport.getJson,
+    getBytes: transport.getBytes,
     selectRun: () => ({ runId: run.id, attempt: run.run_attempt }),
   });
   const { ci, artifact } = await reader.readVerifiedArtifact({
@@ -198,7 +200,9 @@ async function main([mode, inputDirectory, outputDirectory], env) {
     env.GITHUB_EVENT_NAME === 'workflow_run' &&
     env.GITHUB_REPOSITORY === repository
   ) {
-    return verifyCompletedCiArtifact(event, githubArtifactTransport(env.GH_TOKEN));
+    const token = env.GH_TOKEN;
+    delete env.GH_TOKEN;
+    return verifyCompletedCiArtifact(event, githubArtifactTransport(token));
   }
   throw new Error('Unexpected SDK CI artifact command or GitHub context');
 }

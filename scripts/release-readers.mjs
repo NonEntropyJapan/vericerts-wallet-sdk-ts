@@ -51,6 +51,44 @@ export function decodeArtifact(zipBytes) {
   }
 }
 
+// Callers verify the producer attempt before reading a declared CI bundle.
+export async function readSdkCiArchive({ entry, getBytes, ref, sha, runId, attempt, version }) {
+  const name = `sdk-release-${runId}-${attempt}`;
+  requireEvidence(
+    entry?.name === name &&
+      isId(entry.id) &&
+      entry.expired === false &&
+      Number.isSafeInteger(entry.size_in_bytes) &&
+      entry.size_in_bytes > 0 &&
+      entry.size_in_bytes <= maxArtifactSize &&
+      /^sha256:[a-f0-9]{64}$/.test(entry.digest),
+    'Missing or ambiguous SDK CI artifact',
+  );
+  const archive = await getBytes(`${api}/actions/artifacts/${entry.id}/zip`, maxArtifactSize);
+  requireEvidence(
+    Buffer.isBuffer(archive) &&
+      archive.length === entry.size_in_bytes &&
+      entry.digest === `sha256:${digest(archive)}`,
+    'CI artifact archive digest mismatch',
+  );
+  const { receipt, bytes, packageArtifact } = decodeArtifact(archive);
+  requireEvidence(
+    receipt?.repository === repository &&
+      receipt.workflow === workflow &&
+      receipt.ref === ref &&
+      receipt.sha === sha &&
+      receipt.runId === runId &&
+      receipt.attempt === attempt &&
+      packageArtifact.name === packageName &&
+      receipt.version === packageArtifact.version &&
+      (version === undefined || packageArtifact.version === version) &&
+      receipt.sha256 === packageArtifact.sha256 &&
+      receipt.integrity === packageArtifact.integrity,
+    'CI receipt and verified tarball mismatch',
+  );
+  return { receipt, bytes, packageArtifact };
+}
+
 function verifyProductionAudit({ request, receipt, entry, run, now }) {
   const audit = receipt.productionAudit;
   const { id, run_attempt: attempt } = run;
@@ -155,39 +193,18 @@ export function githubReleaseReader({ getJson, getBytes, selectRun, now = Date.n
       const list = await getJson(`${runPath}/artifacts?name=${name}&per_page=100`);
       const [entry] = list?.artifacts ?? [];
       requireEvidence(
-        list?.total_count === 1 &&
-          list.artifacts.length === 1 &&
-          entry.name === name &&
-          isId(entry.id) &&
-          entry.expired === false &&
-          Number.isSafeInteger(entry.size_in_bytes) &&
-          entry.size_in_bytes > 0 &&
-          entry.size_in_bytes <= maxArtifactSize &&
-          /^sha256:[a-f0-9]{64}$/.test(entry.digest),
+        list?.total_count === 1 && list.artifacts.length === 1,
         'Missing or ambiguous SDK CI artifact',
       );
-      const archive = await getBytes(`${api}/actions/artifacts/${entry.id}/zip`, maxArtifactSize);
-      requireEvidence(
-        Buffer.isBuffer(archive) &&
-          archive.length === entry.size_in_bytes &&
-          entry.digest === `sha256:${digest(archive)}`,
-        'CI artifact archive digest mismatch',
-      );
-      const { receipt, bytes, packageArtifact } = decodeArtifact(archive);
-      requireEvidence(
-        receipt?.repository === repository &&
-          receipt.workflow === workflow &&
-          receipt.ref === ref &&
-          receipt.sha === sha &&
-          receipt.runId === runId &&
-          receipt.attempt === attempt &&
-          packageArtifact.name === packageName &&
-          receipt.version === packageArtifact.version &&
-          (version === undefined || packageArtifact.version === version) &&
-          receipt.sha256 === packageArtifact.sha256 &&
-          receipt.integrity === packageArtifact.integrity,
-        'CI receipt and verified tarball mismatch',
-      );
+      const { receipt, bytes, packageArtifact } = await readSdkCiArchive({
+        entry,
+        getBytes,
+        ref,
+        sha,
+        runId,
+        attempt,
+        version,
+      });
       const productionAudit = request.productionAudit
         ? verifyProductionAudit({ request, receipt, entry, run, now: now() })
         : undefined;

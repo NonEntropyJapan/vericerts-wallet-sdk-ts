@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -444,6 +444,7 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       'SDK (Node 20 LTS)',
       'SDK (Node 22)',
       'SDK (validated candidate)',
+      'Produce continuous SDK evidence',
       'Verify continuous SDK evidence',
     ];
     const jobs = names.map((name, i) => ({
@@ -453,11 +454,15 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       head_sha: sha,
       status: 'completed',
       conclusion: 'success',
-      steps: [
-        ['Require successful jobs and evidence for one SDK tarball', 1, 2],
-        ['Write continuous SDK receipt', 3, 5],
-        ['Save continuous SDK artifact', 6, 9],
-      ].map(([name, start, end]) => ({
+      steps: (name === 'SDK (validated candidate)'
+        ? [['Require successful jobs and evidence for one SDK tarball', 1, 2]]
+        : name === 'Produce continuous SDK evidence'
+          ? [
+              ['Write continuous SDK receipt', 3, 5],
+              ['Save continuous SDK artifact', 6, 9],
+            ]
+          : []
+      ).map(([name, start, end]) => ({
         name,
         started_at: iso(start),
         completed_at: iso(end),
@@ -516,6 +521,21 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       },
     });
   }
+  const unavailable = join(f.root, 'unavailable-audit');
+  assert.throws(
+    () =>
+      saveContinuousArtifact({
+        source: f.root,
+        prepared,
+        inputDirectory: f.root,
+        outputDirectory: unavailable,
+        captureAudit() {
+          throw new Error('SDK production audit unavailable');
+        },
+      }),
+    /SDK production audit unavailable/,
+  );
+  assert.equal(existsSync(unavailable), false);
   const evidence = await read();
   assert.equal(evidence.action, 'verified');
   assert.equal(evidence.evidence.version, '0.1.3');

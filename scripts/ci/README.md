@@ -140,6 +140,14 @@ The existing first-release projection takes precedence for its approved SHA.
 The standard verify job can start independently of continuous planning.
 If planning fails or produces no complete plan, the ordinary checks use the
 unprojected source and the continuous receipt, artifact and readback are skipped.
+The continuous audit and archive live in a separate job. Their failure is
+retained on the workflow and does not change the ordinary candidate job.
+For a failed branch run, SDK Artifact Check requires all seven ordinary
+jobs and the ordinary aggregate/receipt/upload steps to have succeeded in
+the same completed attempt. It reports the actual failed release jobs, and
+matches the ordinary archive to that upload and to the tarball receipt.
+This result provides no release authority. The publisher's canonical
+reader still requires a successful whole workflow.
 Protected main/develop pushes or an exact protected semantic Git tag can
 produce a plan. An explicitly tagged minor or major needs a prior successful
 main run for the exact same commit, the live main/tag and ancestry evidence.

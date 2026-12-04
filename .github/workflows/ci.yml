@@ -301,10 +301,6 @@ jobs:
         run: node scripts/ci/run-isolated.mjs --profile=node
   sdk-candidate:
     name: SDK (validated candidate)
-    outputs:
-      continuous_artifact: ${{ steps.continuous_artifact.outputs.artifact-id }}
-      continuous_archive_digest: ${{ steps.continuous_artifact.outputs.artifact-digest }}
-      continuous_receipt_digest: ${{ steps.continuous_receipt.outputs.receipt }}
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -316,8 +312,6 @@ jobs:
       - ci-node-20-lts
       - ci-node-22
     env:
-      SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
-      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
       SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
       SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -384,15 +378,47 @@ jobs:
           path: |
             ${{ runner.temp }}/sdk-ci-artifact/sdk.tgz
             ${{ runner.temp }}/sdk-ci-artifact/receipt.json
+
+  continuous-artifact:
+    name: Produce continuous SDK evidence
+    needs: [ci-bun-build, sdk-candidate]
+    if: >-
+      needs.ci-bun-build.outputs.continuous_plan != '' &&
+      needs.ci-bun-build.outputs.continuous_plan_sha256 != '' &&
+      needs.ci-bun-build.outputs.artifact_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      continuous_artifact: ${{ steps.continuous_artifact.outputs.artifact-id }}
+      continuous_archive_digest: ${{ steps.continuous_artifact.outputs.artifact-digest }}
+      continuous_receipt_digest: ${{ steps.continuous_receipt.outputs.receipt }}
+    env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Download the package validated by SDK CI
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.ci-bun-build.outputs.artifact_id }}
+          path: ${{ runner.temp }}/sdk-continuous-input
+          merge-multiple: true
       - name: Write continuous SDK receipt
         id: continuous_receipt
-        if: ${{ env.SDK_CONTINUOUS_PLAN != '' }}
         run: node scripts/ci/run-continuous-release.mjs save
         env:
-          SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
+          SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-continuous-input
       - name: Save continuous SDK artifact
         id: continuous_artifact
-        if: ${{ env.SDK_CONTINUOUS_PLAN != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: sdk-continuous-artifact-${{ github.run_id }}-${{ github.run_attempt }}
@@ -405,13 +431,13 @@ jobs:
 
   continuous-readback:
     name: Verify continuous SDK evidence
-    needs: [ci-bun-build, sdk-candidate]
+    needs: [ci-bun-build, continuous-artifact]
     if: >-
       needs.ci-bun-build.outputs.continuous_plan != '' &&
       needs.ci-bun-build.outputs.continuous_plan_sha256 != '' &&
-      needs.sdk-candidate.outputs.continuous_artifact != '' &&
-      needs.sdk-candidate.outputs.continuous_archive_digest != '' &&
-      needs.sdk-candidate.outputs.continuous_receipt_digest != ''
+      needs.continuous-artifact.outputs.continuous_artifact != '' &&
+      needs.continuous-artifact.outputs.continuous_archive_digest != '' &&
+      needs.continuous-artifact.outputs.continuous_receipt_digest != ''
     permissions:
       actions: read
       contents: read
@@ -433,6 +459,6 @@ jobs:
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
           SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
           SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
-          SDK_CONTINUOUS_ARTIFACT_ID: ${{ needs.sdk-candidate.outputs.continuous_artifact }}
-          SDK_CONTINUOUS_ARCHIVE_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_archive_digest }}
-          SDK_CONTINUOUS_RECEIPT_DIGEST: ${{ needs.sdk-candidate.outputs.continuous_receipt_digest }}
+          SDK_CONTINUOUS_ARTIFACT_ID: ${{ needs.continuous-artifact.outputs.continuous_artifact }}
+          SDK_CONTINUOUS_ARCHIVE_DIGEST: ${{ needs.continuous-artifact.outputs.continuous_archive_digest }}
+          SDK_CONTINUOUS_RECEIPT_DIGEST: ${{ needs.continuous-artifact.outputs.continuous_receipt_digest }}

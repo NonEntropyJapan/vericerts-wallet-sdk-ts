@@ -70,7 +70,7 @@ test('a blocked plan cannot skip normal validation or supply release evidence', 
     'ci-node-20-lts',
     'ci-node-22',
   ]);
-  for (const job of ['ci-bun', 'sdk-candidate']) {
+  for (const job of ['ci-bun', 'continuous-artifact']) {
     expect(jobs[job].env?.SDK_CONTINUOUS_PLAN).toBe(
       expression('needs.ci-bun-build.outputs.continuous_plan'),
     );
@@ -78,19 +78,46 @@ test('a blocked plan cannot skip normal validation or supply release evidence', 
       expression('needs.ci-bun-build.outputs.continuous_plan_sha256'),
     );
   }
+  expect(jobs['continuous-artifact'].needs).toEqual(['ci-bun-build', 'sdk-candidate']);
+  expect(jobs['continuous-artifact'].if).toBe(
+    "needs.ci-bun-build.outputs.continuous_plan != '' && needs.ci-bun-build.outputs.continuous_plan_sha256 != '' && needs.ci-bun-build.outputs.artifact_id != ''",
+  );
+  expect(jobs['continuous-artifact'].steps.map(({ name }) => name)).toContain(
+    'Download the package validated by SDK CI',
+  );
   for (const step of ['Write continuous SDK receipt', 'Save continuous SDK artifact']) {
-    expect(jobs['sdk-candidate'].steps.find(({ name }) => name === step)?.if).toBe(
-      expression("env.SDK_CONTINUOUS_PLAN != ''"),
-    );
+    expect(jobs['sdk-candidate'].steps.some(({ name }) => name === step)).toBe(false);
+    expect(jobs['continuous-artifact'].steps.some(({ name }) => name === step)).toBe(true);
   }
-  expect(jobs['continuous-readback'].needs).toEqual(['ci-bun-build', 'sdk-candidate']);
+  expect(jobs['continuous-readback'].needs).toEqual(['ci-bun-build', 'continuous-artifact']);
   expect(jobs['continuous-readback'].if).toBe(
     [
       "needs.ci-bun-build.outputs.continuous_plan != ''",
       "needs.ci-bun-build.outputs.continuous_plan_sha256 != ''",
-      "needs.sdk-candidate.outputs.continuous_artifact != ''",
-      "needs.sdk-candidate.outputs.continuous_archive_digest != ''",
-      "needs.sdk-candidate.outputs.continuous_receipt_digest != ''",
+      "needs.continuous-artifact.outputs.continuous_artifact != ''",
+      "needs.continuous-artifact.outputs.continuous_archive_digest != ''",
+      "needs.continuous-artifact.outputs.continuous_receipt_digest != ''",
     ].join(' && '),
   );
+});
+
+test('Artifact Check reads completed success or failure with the default-branch verifier', () => {
+  const text = readFileSync(
+    new URL('../../.github/workflows/sdk-artifact-check.yml', import.meta.url),
+    'utf8',
+  );
+  const config = Bun.YAML.parse(text) as {
+    on: unknown;
+    permissions: unknown;
+    jobs: Record<string, { if: string; permissions: unknown; steps: { with?: { ref: string } }[] }>;
+  };
+  expect(config.on).toEqual({
+    workflow_run: { workflows: ['SDK CI'], types: ['completed'], branches: ['main', 'develop'] },
+  });
+  expect(config.permissions).toEqual({});
+  expect(config.jobs.verify.permissions).toEqual({ actions: 'read', contents: 'read' });
+  expect(config.jobs.verify.if).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(config.jobs.verify.if).toContain("github.event.workflow_run.conclusion == 'success'");
+  expect(config.jobs.verify.steps[0].with?.ref).toBe(`\${{ github.sha }}`);
+  expect(text).not.toMatch(/\b(?:secrets|id-token)\b|(?:actions|contents):\s*write|npm\s+publish/);
 });

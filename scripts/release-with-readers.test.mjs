@@ -254,7 +254,7 @@ test('the completed-run reader recalls the exact inner and outer hashes without 
   event.workflow_run.event = 'pull_request';
   await assert.rejects(
     verifyCompletedCiArtifact(event, f.githubTransport),
-    /Not a successful private SDK branch run/,
+    /Not a completed private SDK branch run/,
   );
   assert.equal(f.controls.downloads, 1);
   event.workflow_run.event = 'push';
