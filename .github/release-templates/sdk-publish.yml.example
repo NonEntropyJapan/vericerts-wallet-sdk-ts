@@ -1,55 +1,60 @@
-# Review-only template. Future workflow filename for npm Trusted Publishing:
-# .github/workflows/sdk-publish.yml
-name: SDK Publish
-
+# Disabled review template. The eventual Trusted Publisher filename is sdk-publish.yml.
+name: SDK Publish 0.1.2
 on:
   workflow_dispatch:
     inputs:
       approved-sha:
-        description: Exact approved canonical main SHA
+        description: Exact approved 0.1.2 artifact source SHA
         required: true
         type: string
-      producer-run-id:
-        description: Completed SDK CI run with the aggregated versioned tarball
-        required: true
-        type: string
-
-permissions: {}
-
+permissions:
+  actions: read
+  contents: read
 concurrency:
   group: sdk-publish-vericerts-wallet
   cancel-in-progress: false
 
 jobs:
-  publish:
-    # Keep disabled until the trusted CI artifact, authoritative Git/ref reads,
-    # registry reads and durable package-wide reservation are connected.
+  verify:
+    # This read-only job also runs for later dispatches and reruns once enabled.
     if: ${{ false }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      # On enablement, require protected refs/heads/main in the canonical
-      # repository. Parse workflow inputs as data and require a successful
-      # SDK CI push of the same approved SHA. For first-release validation,
-      # set the SDK_FIRST_RELEASE_APPROVED_SHA repository variable to the
-      # exact SHA before its ordinary protected main push is queued.
-      # The approval only matches that push. SDK CI verifies the published
-      # tarball against npm integrity and compares a normal pack of the same
-      # commit before projecting the new version. The plan and comparison
-      # are bound to the run/attempt in the verify job's outputs. All jobs must
-      # rerun together when a new attempt is necessary.
-      # The aggregate verifies the same projected 0.1.2 archive before saving
-      # the receipt. Remove the one-off approval variable after verification.
-      # The publisher takes a durable CAS lease on refs/heads/sdk-release-ledger
-      # with the exact publisher run/attempt, approved SHA, version and integrity.
-      # An interrupted lease is cleared only after the canonical run attempt is
-      # terminal and npm read-back confirms absence or the matching reserved
-      # digest. Recover with the expected ref OID, preserving all other state.
-      # The next run performs regular reconciliation; recovery never publishes.
-      # Resolve branch/tag and SHA via trusted Git metadata. Verify the exact
-      # CI run attempt and tarball before connecting scripts/release-executor.mjs.
-      # Execute trusted workflow code from protected main, never from a pull
-      # request or an artifact. Match the npm trusted publisher to sdk-publish.yml.
-      # Use Node 24 and npm >= 11.5.1, with OIDC only after separate approval.
-      # The publisher adapter supplies the same validated archive to
-      # npm publish <archive> --tag <next|latest> --ignore-scripts.
-      - run: exit 1
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/ci/first-release-publish.mjs verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    # Enable only after confirming a single publisher for this package.
+    # The first dispatch and first attempt are the sole upload opportunity.
+    if: ${{ false && github.run_number == 1 && github.run_attempt == 1 }}
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: sdk-first-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/ci/first-release-publish.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_FIRST_RELEASE_ENABLE_WRITES: 'false'

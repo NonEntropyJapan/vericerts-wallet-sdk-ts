@@ -1,0 +1,61 @@
+name: SDK Publish 0.1.2
+on:
+  workflow_dispatch:
+    inputs:
+      approved-sha:
+        description: Exact approved 0.1.2 artifact source SHA
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: sdk-publish-vericerts-wallet
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: >-
+      github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
+      github.event.repository.private && github.ref == 'refs/heads/main' &&
+      github.ref_protected &&
+      inputs.approved-sha == '3f86c08af294c59c8e80215400c9a87901fe21f7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/ci/first-release-publish.mjs verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    # The first dispatch and first attempt are the sole upload opportunity.
+    if: ${{ github.run_number == 1 && github.run_attempt == 1 }}
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: sdk-first-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node scripts/ci/first-release-publish.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SDK_FIRST_RELEASE_ENABLE_WRITES: 'true'
