@@ -65,6 +65,7 @@ describe('SDK CI profile contracts', () => {
       });
       expect(args).toContain('./src/core.test.ts');
       expect(args).not.toContain('./test/interop/package.test.mjs');
+      expect(args).not.toContain('./scripts/ci/first-release-publish.test.mjs');
       expect(result.fragment.source).toEqual(manifest.source);
       expect(result.manifest.files).toHaveLength(2);
       isolated.write('src/core.test.ts', '// dirty\n');
