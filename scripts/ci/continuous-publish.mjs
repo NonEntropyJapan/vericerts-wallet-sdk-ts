@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { digest } from '../packed-consumer/archive.mjs';
 import { packageName, releaseTagAtOrAfter } from '../release-plan.mjs';
-import { finalizeContinuousPlan } from './continuous-release.mjs';
+import { continuousPublishChannel, finalizeContinuousPlan } from './continuous-release.mjs';
 import { waitForHostedReleaseObservation } from './hosted-release-rehearsal.mjs';
 
 export async function publishContinuousRelease({ readHandoff, publish, observation, ...ports }) {
@@ -49,8 +49,9 @@ export async function publishContinuousRelease({ readHandoff, publish, observati
 }
 
 export function continuousNpmPublisher(env, execute = execFileSync) {
+  const channel = continuousPublishChannel(env);
   if (
-    env.SDK_CONTINUOUS_PUBLISH_ENABLED !== 'true' ||
+    !channel ||
     env.GITHUB_ACTIONS !== 'true' ||
     env.RUNNER_ENVIRONMENT !== 'github-hosted' ||
     env.GITHUB_JOB !== 'continuous-publish' ||
@@ -70,6 +71,7 @@ export function continuousNpmPublisher(env, execute = execFileSync) {
     if (
       used ||
       name !== packageName ||
+      tag !== channel ||
       !releaseTagAtOrAfter(tag, version, version) ||
       !Buffer.isBuffer(bytes) ||
       bytes.length === 0

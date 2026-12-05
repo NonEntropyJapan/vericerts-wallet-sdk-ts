@@ -32,6 +32,40 @@ export function classifyRef(ref) {
   return stableTag.test(ref) ? 'tag' : null;
 }
 
+export function continuousPublishChannel(env) {
+  if (env.SDK_CONTINUOUS_PUBLISH_ENABLED !== 'true') return null;
+  const kind = classifyRef(env.GITHUB_REF);
+  if (kind === 'develop') return 'next';
+  if (
+    (kind === 'main' && env.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED === 'true') ||
+    (kind === 'tag' && env.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED === 'true')
+  )
+    return 'latest';
+  return null;
+}
+
+export async function continuousEnvironmentAllowsRef(transport, ref) {
+  const kind = classifyRef(ref);
+  if (!kind) return false;
+  const type = kind === 'tag' ? 'tag' : 'branch';
+  const name = ref.split('/').at(-1);
+  try {
+    const policies = await readPages(
+      transport,
+      `https://api.github.com/repos/${repository}/environments/sdk-continuous-publish/deployment-branch-policies`,
+      'branch_policies',
+      {},
+    );
+    return policies.some(
+      (policy) =>
+        policy.type === type && (policy.name === name || (type === 'tag' && policy.name === 'v*')),
+    );
+  } catch {
+    // Without a complete allowlist, leave the publication jobs skipped.
+    return false;
+  }
+}
+
 export function requireContinuousRun({ env, event, source }) {
   const ref = env.GITHUB_REF;
   const kind = classifyRef(ref);

@@ -16,6 +16,8 @@ import { continuousNpmPublisher, publishContinuousRelease } from './continuous-p
 import {
   actionsApi,
   approvedPolicyDigest,
+  continuousEnvironmentAllowsRef,
+  continuousPublishChannel,
   createActionsHistory,
   createContinuousPlan,
   finalizeContinuousPlan,
@@ -1002,8 +1004,96 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   await assert.rejects(read({ priorSend: true, wrongAttempt: true }), /attempt changed/);
 });
 
+test('continuous channels require independent flags on the exact supported refs', () => {
+  const settings = [undefined, '', 'false', 'true'];
+  for (const global of settings) {
+    for (const main of settings) {
+      for (const tag of settings) {
+        const env = {
+          SDK_CONTINUOUS_PUBLISH_ENABLED: global,
+          SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: main,
+          SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: tag,
+        };
+        for (const [ref, expected] of [
+          ['refs/heads/develop', 'next'],
+          ['refs/heads/main', main === 'true' ? 'latest' : null],
+          ['refs/tags/v0.2.0', tag === 'true' ? 'latest' : null],
+          ['refs/heads/release', null],
+          ['refs/pull/1/merge', null],
+          ['refs/tags/v0.2.0-next.1', null],
+        ]) {
+          assert.equal(
+            continuousPublishChannel({ ...env, GITHUB_REF: ref }),
+            global === 'true' ? expected : null,
+          );
+        }
+      }
+    }
+  }
+});
+
+test('continuous Environment preflight requires a matching typed, complete allowlist', async () => {
+  const transport = (entries, link = null) => ({
+    async getPage(url) {
+      assert.ok(url.includes('/environments/sdk-continuous-publish/deployment-branch-policies?'));
+      return {
+        data: {
+          total_count: entries.length,
+          branch_policies: entries.map((rule, index) => ({ ...rule, id: index + 1 })),
+        },
+        link,
+      };
+    },
+  });
+  const main = { type: 'branch', name: 'main' };
+  const develop = { type: 'branch', name: 'develop' };
+  const tag = { type: 'tag', name: 'v0.2.0' };
+  assert.equal(await continuousEnvironmentAllowsRef(transport([main]), 'refs/heads/main'), true);
+  assert.equal(
+    await continuousEnvironmentAllowsRef(transport([main]), 'refs/heads/develop'),
+    false,
+  );
+  assert.equal(
+    await continuousEnvironmentAllowsRef(transport([main, develop]), 'refs/heads/develop'),
+    true,
+  );
+  assert.equal(
+    await continuousEnvironmentAllowsRef(transport([main, develop]), 'refs/tags/v0.2.0'),
+    false,
+  );
+  assert.equal(await continuousEnvironmentAllowsRef(transport([tag]), 'refs/tags/v0.2.0'), true);
+  assert.equal(
+    await continuousEnvironmentAllowsRef(transport([{ ...tag, name: 'v*' }]), 'refs/tags/v0.2.0'),
+    true,
+  );
+  assert.equal(
+    await continuousEnvironmentAllowsRef(
+      transport([{ ...tag, type: 'branch' }]),
+      'refs/tags/v0.2.0',
+    ),
+    false,
+  );
+  assert.equal(await continuousEnvironmentAllowsRef(transport([]), 'refs/heads/develop'), false);
+  assert.equal(
+    await continuousEnvironmentAllowsRef(transport([develop], 'invalid'), 'refs/heads/develop'),
+    false,
+  );
+  assert.equal(
+    await continuousEnvironmentAllowsRef(
+      {
+        getPage: async () => {
+          throw new Error('unavailable');
+        },
+      },
+      'refs/heads/develop',
+    ),
+    false,
+  );
+});
+
 test('the continuous OIDC adapter uses exact bytes, no write token and one npm subprocess', () => {
   const env = {
+    GITHUB_REF: 'refs/heads/develop',
     SDK_CONTINUOUS_PUBLISH_ENABLED: 'true',
     GITHUB_ACTIONS: 'true',
     RUNNER_ENVIRONMENT: 'github-hosted',
@@ -1018,6 +1108,11 @@ test('the continuous OIDC adapter uses exact bytes, no write token and one npm s
   const blocked = () => assert.fail('Forbidden environment opened npm');
   for (const alteration of [
     { SDK_CONTINUOUS_PUBLISH_ENABLED: 'false' },
+    { SDK_CONTINUOUS_PUBLISH_ENABLED: undefined },
+    { GITHUB_REF: 'refs/heads/main', SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: 'false' },
+    { GITHUB_REF: 'refs/heads/main' },
+    { GITHUB_REF: 'refs/tags/v0.2.0', SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: 'false' },
+    { GITHUB_REF: 'refs/tags/v0.2.0' },
     { RUNNER_ENVIRONMENT: 'self-hosted' },
     { GITHUB_JOB: 'verify' },
     { GITHUB_RUN_ATTEMPT: '2' },
@@ -1029,12 +1124,13 @@ test('the continuous OIDC adapter uses exact bytes, no write token and one npm s
     );
   }
   const bytes = Buffer.from('mock exact tgz');
-  for (const [tag, version] of [
-    ['latest', '0.1.3'],
-    ['next', '0.1.3-next.1'],
+  for (const [ref, flag, tag, version] of [
+    ['refs/heads/main', 'SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED', 'latest', '0.1.3'],
+    ['refs/tags/v0.2.0', 'SDK_CONTINUOUS_PUBLISH_TAG_ENABLED', 'latest', '0.2.0'],
+    ['refs/heads/develop', null, 'next', '0.1.3-next.1'],
   ]) {
     let sends = 0;
-    const processEnv = { ...env };
+    const processEnv = { ...env, GITHUB_REF: ref, ...(flag && { [flag]: 'true' }) };
     const submit = continuousNpmPublisher(processEnv, (command, args, options) => {
       assert.equal(command, 'npm');
       assert.equal(options.env.GH_TOKEN, undefined);
@@ -1057,6 +1153,11 @@ test('the continuous OIDC adapter uses exact bytes, no write token and one npm s
     delete processEnv.ACTIONS_ID_TOKEN_REQUEST_URL;
     delete processEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
     const payload = { name: packageName, version, tag, bytes };
+    assert.throws(
+      () => submit({ ...payload, tag: tag === 'next' ? 'latest' : 'next' }),
+      /Unexpected or repeated continuous SDK submission/,
+    );
+    assert.equal(sends, 0);
     assert.throws(() => submit(payload), /npm did not confirm/);
     assert.throws(() => submit(payload), /repeated continuous SDK submission/);
     assert.equal(sends, 1);

@@ -12,7 +12,8 @@ import {
 } from './continuous-artifact.mjs';
 import { continuousNpmPublisher, publishContinuousRelease } from './continuous-publish.mjs';
 import {
-  classifyRef,
+  continuousEnvironmentAllowsRef,
+  continuousPublishChannel,
   createActionsHistory,
   createContinuousPlan,
   createRegistryReader,
@@ -33,8 +34,8 @@ const env = process.env;
 const [mode] = process.argv.slice(2);
 const token = env.GH_TOKEN;
 delete env.GH_TOKEN;
-if (mode === 'plan' && env.GITHUB_REF?.startsWith('refs/tags/') && !classifyRef(env.GITHUB_REF)) {
-  console.log(JSON.stringify({ action: 'noop', reason: 'not-a-semantic-release-tag' }));
+if (mode === 'plan' && !continuousPublishChannel(env)) {
+  console.log(JSON.stringify({ action: 'noop', reason: 'release-channel-disabled' }));
   process.exit(0);
 }
 const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
@@ -51,8 +52,6 @@ if (mode === 'save') {
   });
   output('receipt', receipt);
 } else if (['plan', 'readback', 'publish'].includes(mode)) {
-  const checkpoint = JSON.parse(env.SDK_CONTINUOUS_RELEASE_CHECKPOINT);
-  requireCheckpoint(checkpoint, source);
   const publishing = mode === 'publish';
   const publish = publishing ? continuousNpmPublisher(env) : undefined;
   // Evidence decoding invokes local tools. Only the eventual npm subprocess
@@ -60,6 +59,14 @@ if (mode === 'save') {
   delete env.ACTIONS_ID_TOKEN_REQUEST_URL;
   delete env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
   const transport = githubArtifactTransport(token);
+  if (!publishing && !(await continuousEnvironmentAllowsRef(transport, run.ref))) {
+    console.log(
+      JSON.stringify({ action: 'noop', reason: 'release-environment-denied-or-unavailable' }),
+    );
+    process.exit(0);
+  }
+  const checkpoint = JSON.parse(env.SDK_CONTINUOUS_RELEASE_CHECKPOINT);
+  requireCheckpoint(checkpoint, source);
   const history = createActionsHistory({
     transport,
     checkpoint,
@@ -143,6 +150,7 @@ if (mode === 'save') {
     console.log(JSON.stringify(result));
     if (result.action !== (publishing ? 'published-and-verified' : 'eligible-for-review'))
       process.exitCode = 1;
+    else if (!publishing) output('publish_ready', 'true');
   }
 } else {
   throw new Error('Unknown continuous SDK CI entry');

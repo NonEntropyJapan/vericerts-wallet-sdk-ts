@@ -27,8 +27,14 @@ jobs:
     name: Prepare continuous SDK plan
     if: >-
       github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-      github.event.repository.private && github.event_name == 'push' &&
-      github.ref_protected && vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
+      github.event.repository.id == 1481929386 &&
+      github.event.repository.private == true && github.event_name == 'push' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true' &&
+      vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
+      (github.ref == 'refs/heads/develop' ||
+       (github.ref == 'refs/heads/main' && vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED == 'true') ||
+       (startsWith(github.ref, 'refs/tags/v') && vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED == 'true')) &&
       (github.ref != 'refs/heads/main' || github.sha != vars.SDK_FIRST_RELEASE_APPROVED_SHA)
     permissions:
       actions: read
@@ -55,6 +61,9 @@ jobs:
         run: node scripts/ci/run-continuous-release.mjs plan
         env:
           GH_TOKEN: ${{ github.token }}
+          SDK_CONTINUOUS_PUBLISH_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_ENABLED }}
+          SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED }}
+          SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED }}
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
 
   verify:
@@ -442,6 +451,8 @@ jobs:
       contents: read
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      publish_ready: ${{ steps.readback.outputs.publish_ready }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -452,6 +463,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify same-attempt artifact and registry state
+        id: readback
         run: node scripts/ci/run-continuous-release.mjs readback
         env:
           GH_TOKEN: ${{ github.token }}
@@ -472,7 +484,11 @@ jobs:
       github.ref_protected && github.run_attempt == '1' &&
       vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true' &&
       vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
-      needs.continuous-readback.result == 'success'
+      (github.ref == 'refs/heads/develop' ||
+       (github.ref == 'refs/heads/main' && vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED == 'true') ||
+       (startsWith(github.ref, 'refs/tags/v') && vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED == 'true')) &&
+      needs.continuous-readback.result == 'success' &&
+      needs.continuous-readback.outputs.publish_ready == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: sdk-continuous-publish
@@ -494,6 +510,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SDK_CONTINUOUS_PUBLISH_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_ENABLED }}
+          SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED }}
+          SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: ${{ vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED }}
           SDK_CONTINUOUS_RELEASE_CHECKPOINT: ${{ vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT }}
           SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
           SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
