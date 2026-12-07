@@ -16,6 +16,34 @@ The package exposes typed entry points for common utilities, identity, credentia
 import { ErrorCodes } from '@vericerts/vericerts-wallet-sdk/common';
 ```
 
+### `ethers` (optional peer dependency)
+
+`ethers` is an optional peer dependency. Install it alongside the SDK when you import the ESM entry points that load it: `.` (the main entry), `./identity` and `./asset`.
+
+```sh
+npm install @vericerts/vericerts-wallet-sdk ethers@^6.17.0
+```
+
+Without `ethers`, importing those ESM entry points fails with `ERR_MODULE_NOT_FOUND` naming `ethers`. These entry points do not need it:
+
+- `./aa`
+- `./bitstring-status-list`
+- `./common`
+- `./credential`
+- `./eudi`
+- `./gdpr`
+- `./keymanager`
+- `./oid4vci`
+- `./oid4vp`
+- `./persona`
+- `./trust`
+- `./experimental`, `./experimental/eudi`, `./experimental/oid4vci`
+- `./otel` (needs the OpenTelemetry peers instead)
+
+The CommonJS build bundles `ethers`, so `require` of every entry point except `./otel` works without it.
+
+npm does not install optional peer dependencies on its own, so a plain `npm install @vericerts/vericerts-wallet-sdk` leaves `ethers` out. To verify credential signatures and read Bitstring Status Lists, import only `./credential` and `./bitstring-status-list`. That install takes about 27 MB in `node_modules` (8 packages), instead of about 167 MB before `ethers` became a peer.
+
 ## Develop
 
 Use Node.js 24 and the Bun version pinned in `.bun-version`.

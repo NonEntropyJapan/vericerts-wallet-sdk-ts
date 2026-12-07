@@ -5,8 +5,9 @@
  * UserOperation 署名の面だけを公開する。`index.ts` には本バレルを載せない。
  * 内部バレル `internal/aa/index.ts` を経由せず定義元を直接指すのは、そちらが引く
  * `viem/account-abstraction` / `permissionless`（UserOpHash 計算・Bundler 送信）を、ESM 出力
- * （`--splitting`）で本 entry のチャンクへ入れないためである。CJS は全サーフェス共有の
- * `_shared.cjs` を読むので、この分離は効かない。
+ * （`--splitting`）で本 entry のチャンクへ入れないためである。CJS も本 entry を専用に出力し
+ * （`scripts/build-cjs-shared.mjs`）、`VericertsError` は共有の `_errors.cjs` から取得する。
+ * `_shared.cjs` は読まないので、ethers / viem / permissionless に到達しない。
  */
 
 export {

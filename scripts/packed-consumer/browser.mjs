@@ -43,7 +43,9 @@ export function checkBrowser(root, tarball, pkg, tooling) {
     ],
     consumer,
   );
-  run('npm', [...installArgs, '--no-save', tarball], consumer);
+  // The browser bundle resolves `ethers` (optional peer) from the consumer.
+  const ethers = `ethers@${pkg.peerDependencies.ethers}`;
+  run('npm', [...installArgs, '--no-save', tarball, ethers], consumer);
   const outputs = [run(process.execPath, ['run.mjs'], consumer)];
   run(
     'npm',

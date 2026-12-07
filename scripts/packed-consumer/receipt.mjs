@@ -106,6 +106,7 @@ export function requireReleaseChecks(receipt) {
     assert.deepEqual(check.formats, ['esm', 'cjs']);
     assert.equal(check.strictTypeModes, 5);
     assert.deepEqual(check.optionalPeers, ['absent', 'installed']);
+    assert.equal(check.lightConsumer?.status, 'passed', 'Light consumer was not verified');
   }
   assert.equal(receipt.checks.bun?.status, 'passed', 'Bun consumers were not verified');
   assert.equal(receipt.checks.bun.version, receipt.tooling.bun);
