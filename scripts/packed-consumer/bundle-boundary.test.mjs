@@ -51,6 +51,7 @@ test('a bare import of ethers, a subpath import and a bundled viem input each fa
     ['import { Interface } from "ethers";', 'ethers'],
     ['export { x } from "viem/accounts";', 'viem'],
     ['const p = await import("permissionless");', 'permissionless'],
+    ['const v = __require("viem");', 'viem'],
     ['// node_modules/viem/_esm/utils.js\nexport const u = 1;', 'viem'],
   ]) {
     layout({ aa: source });
