@@ -24,7 +24,9 @@ function isAnchorDid(value: unknown): value is string {
     typeof value === 'string' &&
     isValidDidFormat(value) &&
     isDidWithinLengthLimit(value) &&
-    !/[\s#]/.test(value)
+    // DID URL ではなく DID そのもの（fragment・query・path・空白・制御文字を含まない）。
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: 制御文字を明示的に拒否する
+    !/[\s#?/\u0000-\u001f\u007f]/.test(value)
   );
 }
 

@@ -49,6 +49,11 @@ export interface OperatorVcOptions {
   readonly signingKey?: Uint8Array;
   /** VC の `type`（既定は `['VerifiableCredential', OPERATOR_VC_TYPE]`）。 */
   readonly types?: readonly string[];
+  /**
+   * `true` で VC-JOSE-COSE（VC 2.0）の flat 形（`vc` で包まず payload 自体が VC 本体。日付は `validFrom` / `validUntil`）にする。
+   * envelope クレーム（`iss` / `sub` / `jti` / `nbf` / `exp`）は VC 本体と一致させる。
+   */
+  readonly flat?: boolean;
   /** `credentialSubject` へ足す属性。 */
   readonly claims?: Readonly<Record<string, unknown>>;
 }
@@ -66,6 +71,22 @@ export function buildOperatorVc(options: OperatorVcOptions): string {
     expirationDate: new Date(now + 86_400_000).toISOString(),
   };
   const signer = createPrivateKeySigner(options.signingKey ?? ANCHOR_PRIVATE_KEY, 'ES256K');
+  if (options.flat === true) {
+    const { issuanceDate, expirationDate, ...body } = vc;
+    const flat = { ...body, validFrom: issuanceDate, validUntil: expirationDate };
+    return signCompactJws(
+      { alg: 'ES256K', typ: 'JWT' },
+      {
+        ...flat,
+        iss: vc.issuer,
+        sub: options.subjectDid,
+        jti: vc.id,
+        nbf: Math.floor(Date.parse(issuanceDate) / 1000),
+        exp: Math.floor(Date.parse(expirationDate) / 1000),
+      },
+      signer,
+    );
+  }
   const envelope = options.envelope;
   if (envelope === undefined) return issueCredential(vc, signer);
   // `issueCredential` と同じ写像で payload を組み、指定されたクレームだけ食い違わせて再署名する。

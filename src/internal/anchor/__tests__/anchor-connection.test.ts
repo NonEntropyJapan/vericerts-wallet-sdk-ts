@@ -34,6 +34,8 @@ const offerUri = preAuthorizedOfferURI();
 describe('createAnchorConnection: 作成時の検査', () => {
   test.each([
     ['anchorDid が DID 形式でない', { anchorDid: 'anchor', anchorOrigin: ANCHOR_ORIGIN }],
+    ['anchorDid に query が付く', { anchorDid: `${ANCHOR_DID}?a=b`, anchorOrigin: ANCHOR_ORIGIN }],
+    ['anchorDid に制御文字が付く', { anchorDid: `${ANCHOR_DID}\n`, anchorOrigin: ANCHOR_ORIGIN }],
     ['anchorDid に fragment が付く', { anchorDid: `${ANCHOR_DID}#k`, anchorOrigin: ANCHOR_ORIGIN }],
     ['anchorOrigin が http', { anchorDid: ANCHOR_DID, anchorOrigin: 'http://anchor.example.com' }],
     ['anchorOrigin にパスが付く', { anchorDid: ANCHOR_DID, anchorOrigin: `${ANCHOR_ORIGIN}/v1` }],
@@ -67,6 +69,15 @@ describe('receiveOperatorCredential: 運営 VC の受領', () => {
       fetchImpl: stubFor(buildOperatorVc({ subjectDid: holderDid })).fetchImpl,
     });
     expect(received.format).toBe('jwt');
+    expect(received.issuer).toBe(ANCHOR_DID);
+    expect(received.type).toContain('VeriCertsOperatorCredential');
+  });
+
+  test('flat 形（vc で包まない VC 2.0 の JWT-VC）の運営 VC も受領できる', async () => {
+    const { wallet, holderDid, stubFor } = await setupAnchorWallet();
+    const received = await connection.receiveOperatorCredential(wallet, offerUri, {
+      fetchImpl: stubFor(buildOperatorVc({ subjectDid: holderDid, flat: true })).fetchImpl,
+    });
     expect(received.issuer).toBe(ANCHOR_DID);
     expect(received.type).toContain('VeriCertsOperatorCredential');
   });

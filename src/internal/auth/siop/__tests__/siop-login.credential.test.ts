@@ -71,6 +71,17 @@ describe('anchor ログイン: dcql_query に合致する VC を Enveloped VC �
     ]);
   });
 
+  test('flat 形（vc で包まない VC 2.0 の JWT-VC）の運営 VC でも合致し、そのまま載る', async () => {
+    const flatVc = buildOperatorVc({ subjectDid: HOLDER_DID, flat: true });
+    const response = await processSIOPv2Request(loginWithDcql(), HOLDER_DID, signer, {
+      nowSeconds: NOW,
+      credential: flatVc,
+    });
+    if (response.vpToken === undefined) throw new Error('vp_token が返っていない');
+    const [envelope] = decodeJwt(response.vpToken).payload.verifiableCredential as { id: string }[];
+    expect(envelope?.id).toBe(`data:application/vc+jwt,${flatVc}`);
+  });
+
   test('holder / aud / nonce が id_token と束縛される', async () => {
     const response = await processSIOPv2Request(loginWithDcql(), HOLDER_DID, signer, {
       nowSeconds: NOW,

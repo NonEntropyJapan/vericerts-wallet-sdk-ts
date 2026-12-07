@@ -266,6 +266,15 @@ assert.deepEqual(
   [],
   'smoke failed: ./bitstring-status-list chunks include ethers / viem / permissionless',
 );
+const anchorDeps = heavyDependencies('exports/anchor.js');
+assert.deepEqual(
+  anchorDeps.heavy,
+  [],
+  'smoke failed: ./anchor chunks include ethers / viem / permissionless',
+);
+console.log(
+  `smoke: ./anchor reaches ${anchorDeps.reachable.size} chunk(s) with no ethers / viem / permissionless`,
+);
 // 対照: 検査が機能していること。メインの entry は同じ検査で 3 つとも検出する。ethers は external の
 // import 文として、viem / permissionless は bundle 済みとして現れる（metafile だけでは ethers が見えない）。
 const mainDeps = heavyDependencies('index.js');
