@@ -52,7 +52,8 @@ describe('purpose-built subpath contract: exports map and build wiring', () => {
         'utf8',
       );
       const surfaces = pickers.match(/const SUBPATH_SURFACES = \[([^\]]*)\]/)?.[1] ?? '';
-      if (name === 'bitstring-status-list') expect(surfaces).not.toContain(`'${name}',`);
+      if (name === 'bitstring-status-list' || name === 'aa')
+        expect(surfaces).not.toContain(`'${name}',`);
       else expect(surfaces).toContain(`'${name}',`);
       const tsconfig = readFileSync(
         new URL('../../../../tsconfig.build.json', import.meta.url),

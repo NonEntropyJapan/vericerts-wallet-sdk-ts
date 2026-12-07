@@ -5,8 +5,10 @@ import { semver } from '../../lib/load-semver.mjs';
 test('rejects ws releases affected by GHSA-96hv-2xvq-fx4p or GHSA-58qx-3vcg-4xpx in SDK and interop locks', () => {
   const sdkRoot = new URL('../../../', import.meta.url);
   const sdk = JSON.parse(readFileSync(new URL('package.json', sdkRoot), 'utf8'));
-  expect(semver.intersects(sdk.dependencies.ethers, '<6.17.0')).toBe(false);
-  expect(semver.intersects(sdk.dependencies.viem, '<2.54.2')).toBe(false);
+  // ethers is an optional peer (and a devDependency for the build); viem is bundled, so it is a devDependency.
+  expect(semver.intersects(sdk.peerDependencies.ethers, '<6.17.0')).toBe(false);
+  expect(semver.intersects(sdk.devDependencies.ethers, '<6.17.0')).toBe(false);
+  expect(semver.intersects(sdk.devDependencies.viem, '<2.54.2')).toBe(false);
   const bunLock = Bun.JSONC.parse(readFileSync(new URL('bun.lock', sdkRoot), 'utf8'));
   const versions = Object.values<[string, ...unknown[]]>(bunLock.packages)
     .map(([descriptor]) => descriptor)

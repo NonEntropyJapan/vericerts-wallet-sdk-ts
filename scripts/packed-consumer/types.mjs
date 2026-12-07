@@ -3,6 +3,14 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { didResourcesTypeFixture } from './did-resources-types.mjs';
 
+export const strictTypeModes = [
+  ['mts', 'Node16', 'Node16'],
+  ['mts', 'NodeNext', 'NodeNext'],
+  ['mts', 'ESNext', 'Bundler'],
+  ['cts', 'Node16', 'Node16'],
+  ['cts', 'NodeNext', 'NodeNext'],
+];
+
 export function checkTypes(pkg, consumer, run, withOtel) {
   const specifiers = Object.keys(pkg.exports).filter(
     (name) => name !== './package.json' && (withOtel || name !== './otel'),
@@ -50,13 +58,7 @@ export type { CredentialBody };
     didResourcesTypeFixture(pkg.name);
   for (const extension of ['mts', 'cts'])
     writeFileSync(join(consumer, `consumer.${extension}`), source);
-  for (const [extension, module, moduleResolution] of [
-    ['mts', 'Node16', 'Node16'],
-    ['mts', 'NodeNext', 'NodeNext'],
-    ['mts', 'ESNext', 'Bundler'],
-    ['cts', 'Node16', 'Node16'],
-    ['cts', 'NodeNext', 'NodeNext'],
-  ]) {
+  for (const [extension, module, moduleResolution] of strictTypeModes) {
     const config = {
       compilerOptions: {
         target: 'ES2022',

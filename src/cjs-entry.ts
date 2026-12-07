@@ -8,7 +8,8 @@
  * が**無警告で壊れる**（SDK のエラーハンドリング契約そのものが破れる）。
  *
  * そこで CJS のメインと用途別サーフェスはこのバンドルから同じ実装を参照する。
- * bitstring-status-list は専用出力を共有し、VericertsError は _errors.cjs から取得する。
+ * bitstring-status-list と aa は専用出力を共有し、VericertsError は _errors.cjs から取得する。
+ * `./aa` の専用出力（`dist/exports/aa.cjs`）は ethers / viem / permissionless を読まない。
  * `dist/index.cjs` と `dist/exports/<name>.cjs` は、そこから該当サーフェスを取り出すだけの
  * 薄い picker として `scripts/emit-cjs-pickers.mjs` が生成する。これで内部実体は 1 つに保たれ、
  * エラークラスの同一性がメインと各サブパスをまたいで成立する。`./otel` は optional peer
