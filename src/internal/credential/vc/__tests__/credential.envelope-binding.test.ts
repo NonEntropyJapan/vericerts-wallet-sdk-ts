@@ -31,12 +31,7 @@ const EXPIRATION = '2027-01-01T00:00:00Z';
 /** 非圧縮公開鍵（0x04 || x || y）から EC 公開鍵 JWK を構築する。 */
 function toJwk(pub: Uint8Array, crv: string): PublicKeyJwk {
   const enc = (b: Uint8Array): string => Buffer.from(b).toString('base64url');
-  return {
-    kty: 'EC',
-    crv,
-    x: enc(pub.subarray(1, 33)),
-    y: enc(pub.subarray(33, 65)),
-  };
+  return { kty: 'EC', crv, x: enc(pub.subarray(1, 33)), y: enc(pub.subarray(33, 65)) };
 }
 
 /** サンプル VC を作る。 */
