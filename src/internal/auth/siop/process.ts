@@ -50,13 +50,14 @@ export async function processSIOPv2Request(
   const parsedRequest = parseSIOPv2Request(request);
   const wantsVpToken = requestsVpToken(parsedRequest.responseType);
   if (wantsVpToken) assertVpTokenRequestSupported(parsedRequest);
+  // 提示する VC が要求に合うかは、RP メタデータの取得（通信）と ID Token の署名より前に確かめる
+  // （合わなければ通信も署名もしない）。`dcql_query` は解析済みの要求にある。
+  const credential = wantsVpToken
+    ? selectCredentialForRequest(parsedRequest, ownProperty<string>(opts, 'credential'))
+    : undefined;
   // `client_metadata_uri` は承認後のここで初めて取得する（パース時点では通信しない）。
   const parsed = await resolveClientMetadataUri(parsedRequest, opts);
   assertValidRPRegistration(parsed, signer.alg);
-  // 提示する VC が要求に合うかは、ID Token に署名する前に確かめる（合わなければ何にも署名しない）。
-  const credential = wantsVpToken
-    ? selectCredentialForRequest(parsed, ownProperty<string>(opts, 'credential'))
-    : undefined;
   const idToken = await generateIDToken(parsed, did, signer, opts);
   if (!wantsVpToken) {
     return { idToken, redirectUri: parsed.redirectUri };

@@ -12,15 +12,20 @@ import { comparableOrigin } from '../https-url.js';
 import { isNonBlankString } from '../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../prototype-safety/own-property.js';
 
-/** 要求（URI / JSON オブジェクト）から `response_uri` を読む。無い・空白のみは `undefined`。 */
-function responseUriOf(request: string | Readonly<Record<string, unknown>>): string | undefined {
-  if (typeof request === 'string') {
-    const query = request.slice(request.indexOf('?') + 1);
-    const value = new URLSearchParams(query).get('response_uri');
-    return isNonBlankString(value) ? value : undefined;
-  }
-  const value = ownProperty<unknown>(request, 'response_uri');
-  return isNonBlankString(value) ? value : undefined;
+/**
+ * 要求（URI / JSON オブジェクト）から `response_uri` を読む。載っていなければ `undefined`。
+ * 載っているのに文字列でない・空白のみのものは、検査を素通りさせないよう `null`（= 不正）で返す。
+ */
+function responseUriOf(
+  request: string | Readonly<Record<string, unknown>>,
+): string | null | undefined {
+  const value =
+    typeof request === 'string'
+      ? (new URLSearchParams(request.slice(request.indexOf('?') + 1)).get('response_uri') ??
+        undefined)
+      : ownProperty<unknown>(request, 'response_uri');
+  if (value === undefined || value === null) return undefined;
+  return isNonBlankString(value) ? value : null;
 }
 
 function mismatch(reason: string): VericertsError {
@@ -29,6 +34,9 @@ function mismatch(reason: string): VericertsError {
 
 /**
  * 要求の応答先（`redirect_uri`、あれば `response_uri`）と `client_id` の origin が `anchorOrigin` と一致することを確かめる。
+ *
+ * 検査と実際の処理（`processSIOPv2Request`）は要求を別々に読む。呼び出し側は、同じ（読むたびに値が変わらない）要求を
+ * 両方へ渡すこと。
  *
  * @param anchorOrigin 検査済みのアンカー origin（`createAnchorConnection` が正規化済みであることを確かめている）。
  * @throws 要求の解析失敗・origin 不一致（VericertsError、code `4001`。`context.reason` に不一致の項目名だけを載せる）。
@@ -45,6 +53,7 @@ export function assertAnchorLoginRequest(
     throw mismatch('anchor_client_id_origin_mismatch');
   }
   const responseUri = responseUriOf(request);
+  if (responseUri === null) throw mismatch('anchor_response_uri_invalid');
   if (responseUri !== undefined && comparableOrigin(responseUri) !== anchorOrigin) {
     throw mismatch('anchor_response_uri_origin_mismatch');
   }

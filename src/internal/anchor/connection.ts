@@ -64,6 +64,9 @@ export function createAnchorConnection(opts: AnchorConnectionOptions): AnchorCon
   return {
     async receiveOperatorCredential(wallet: AnchorWallet, offerUri: string, receiveOpts) {
       // 既定検証（署名・envelope・失効）を置き換える `verifyReceived` は受け付けない。
+      if (receiveOpts !== undefined && (typeof receiveOpts !== 'object' || receiveOpts === null)) {
+        throw invalidArgument('receive_options_invalid');
+      }
       if (receiveOpts !== undefined && 'verifyReceived' in receiveOpts) {
         throw invalidArgument('verify_received_override_unsupported');
       }

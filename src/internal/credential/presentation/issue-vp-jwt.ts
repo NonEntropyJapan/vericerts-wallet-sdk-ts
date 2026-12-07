@@ -1,5 +1,6 @@
 /**
- * VC を含まない VC Data Model 2.0 の VP を `vp+jwt`（JWS）として署名する。
+ * VC Data Model 2.0 の VP を `vp+jwt`（JWS）として署名する（VC なし: `issueVpJwtAsync`、Enveloped VC つき:
+ * `issueVpJwtWithCredentialAsync`）。
  *
  * `issue.ts` の `issuePresentation` は VP を `{ iss, iat, vp }` に包む JWT-VP（VC DM 1.1 形式・`typ=JWT`）で、
  * VC Data Model 2.0 の JOSE 表現（vc-jose-cose §3.1.2。`typ=vp+jwt`、ペイロードが VP そのもの）とは別物である。

@@ -169,6 +169,38 @@ describe('anchor ログイン: dcql_query があるのに合致する VC が無�
     ).rejects.toMatchObject({ code: ErrorCodes.VC_REQUIREMENT_MISMATCH });
   });
 
+  test('未対応 format の要件（mso_mdoc）に VC を渡すと 8050 で失敗する（現在の挙動を固定）', async () => {
+    const request = loginWithDcql({
+      dcql_query: { credentials: [{ id: 'mdl', format: 'mso_mdoc' }] },
+    });
+    await expect(
+      processSIOPv2Request(request, HOLDER_DID, signer, {
+        nowSeconds: NOW,
+        credential: operatorVc,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.FORMAT_NEGOTIATION_FAILED });
+  });
+
+  test('SD-JWT VC（~ を含む）は jwt_vc_json の要件に合致せず 3080', async () => {
+    await expect(
+      processSIOPv2Request(loginWithDcql(), HOLDER_DID, signer, {
+        nowSeconds: NOW,
+        credential: `${operatorVc}~`,
+      }),
+    ).rejects.toMatchObject({ code: ErrorCodes.VC_REQUIREMENT_MISMATCH });
+  });
+
+  test('空の dcql_query は「載っていない」扱いで、VC なしの vp+jwt を返す', async () => {
+    const response = await processSIOPv2Request(
+      loginWithDcql({ dcql_query: '' }),
+      HOLDER_DID,
+      signer,
+      { nowSeconds: NOW, credential: operatorVc },
+    );
+    if (response.vpToken === undefined) throw new Error('vp_token が返っていない');
+    expect(decodeJwt(response.vpToken).payload.verifiableCredential).toBeUndefined();
+  });
+
   test('要件が複数で、1 件でも満たせなければ 3080（1 つの VC で全要件を満たすことを求める）', async () => {
     const request = loginWithDcql({
       dcql_query: {

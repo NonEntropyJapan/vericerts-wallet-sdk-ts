@@ -164,6 +164,13 @@ describe('receiveOperatorCredential: 運営 VC の受領', () => {
     });
   });
 
+  test('opts が null だと TypeError ではなく 10201 で失敗する', async () => {
+    const { wallet } = await setupAnchorWallet();
+    await expect(
+      connection.receiveOperatorCredential(wallet, offerUri, null as never),
+    ).rejects.toMatchObject({ code: ErrorCodes.RP_IDENTIFIER_INVALID });
+  });
+
   test('verifyReceived で既定の受領検査を置き換えさせない（10201）', async () => {
     const { wallet, holderDid, stubFor } = await setupAnchorWallet();
     await expect(
@@ -261,6 +268,24 @@ describe('assertAnchorLoginRequest: ログイン要求の宛先', () => {
       expect.objectContaining({
         code: ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
         context: { reason: 'anchor_response_uri_origin_mismatch' },
+      }),
+    );
+  });
+
+  test.each([
+    ['数値', 42],
+    ['空白のみ', '   '],
+    ['オブジェクト', { a: 1 }],
+  ])('response_uri が %s だと検査を素通りさせず失敗する', (_name, responseUri) => {
+    expect(() =>
+      connection.assertAnchorLoginRequest({
+        ...anchorLoginRequest(ANCHOR_ORIGIN),
+        response_uri: responseUri,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        code: ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
+        context: { reason: 'anchor_response_uri_invalid' },
       }),
     );
   });

@@ -48,8 +48,9 @@ export interface AnchorConnection {
    * アンカーの Credential Offer を受領し、アンカー発行の運営 VC であることを確かめる。
    *
    * @throws 受領の失敗は `wallet.receiveCredential` のエラーのまま。受領できた VC が、運営 VC でない・発行者が `anchorDid`
-   *   でない（`3080`）、`credentialSubject.id` がアクティブな holder DID でない（`3012`）場合。アクティブペルソナが無い場合
-   *   （`2005`）。
+   *   でない（`3080`）、`credentialSubject.id` がアクティブな holder DID でない（`3012`。`credentialSubject` が配列の
+   *   VC も含む）場合。アクティブペルソナが無い場合（`2005`）。受領中にアクティブペルソナを切り替えないこと
+   *   （切り替わると `3012` になる）。
    */
   receiveOperatorCredential(
     wallet: AnchorWallet,
@@ -60,7 +61,9 @@ export interface AnchorConnection {
    * ログイン要求がこのアンカー宛てか（応答先と `client_id` の origin が `anchorOrigin` と一致するか）を確かめる。
    * `processSIOPv2Request` を呼ぶ前に使う。
    *
-   * @throws 要求の解析失敗（`4001`）、応答先または `client_id` の origin がアンカーと異なる場合（`4001`）。
+   * @throws 要求の解析失敗（`4001`。`vp_token` を要求する要求の `dcql_query` が DCQL として不正なら `8030`）、
+   *   応答先または `client_id` の origin がアンカーと異なる場合（`4001`）。検査と `processSIOPv2Request` は要求を別々に
+   *   読むので、読むたびに値が変わらない同じ要求を両方へ渡すこと。
    */
   assertAnchorLoginRequest(request: string | Readonly<Record<string, unknown>>): void;
 }
