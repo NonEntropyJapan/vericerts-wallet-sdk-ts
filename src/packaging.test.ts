@@ -231,3 +231,52 @@ describe('otel subpath contract', () => {
     expect(cjsEntry).not.toMatch(/^\s*import .* from '\.\/exports\/otel/m);
   });
 });
+
+/**
+ * 依存の宣言を、配布物が実際に読むものに合わせる回帰テスト。
+ *
+ * `bun build` が bundle する依存（viem・permissionless・@scure/*・@zxcvbn-ts/*・jsonpath-plus）は
+ * 実行時に読まれないので、利用者の `npm install` へ持ち込まない（devDependencies）。実行時に残る
+ * 外部参照は `cbor-x`（CJS の `_shared.cjs`）・`@noble/curves`（公開型）・`@noble/hashes`（その依存）と、
+ * ESM の `.` / `./identity` / `./asset` が import する `ethers`（optional peer）だけ。
+ * 実 tarball のサイズと到達性は `scripts/packed-consumer/light.mjs` が検査する。
+ */
+describe('dependency declarations', () => {
+  const bundled = [
+    'viem',
+    'permissionless',
+    '@scure/base',
+    '@scure/bip32',
+    '@scure/bip39',
+    'jsonpath-plus',
+    '@zxcvbn-ts/core',
+    '@zxcvbn-ts/language-en',
+    '@zxcvbn-ts/language-common',
+  ];
+
+  test('runtime dependencies are only the packages the shipped files still reference', () => {
+    expect(Object.keys(pkg.dependencies).sort()).toEqual([
+      '@noble/curves',
+      '@noble/hashes',
+      'cbor-x',
+    ]);
+  });
+
+  test('bundled packages are build-time only', () => {
+    const dependencies = pkg.dependencies as Record<string, string>;
+    const devDependencies = pkg.devDependencies as Record<string, string>;
+    for (const name of bundled) {
+      expect(dependencies[name]).toBeUndefined();
+      expect(devDependencies[name]).toBeDefined();
+    }
+  });
+
+  test('ethers is an optional peer that is also installed for the build', () => {
+    const peers = pkg.peerDependencies as Record<string, string>;
+    const devDependencies = pkg.devDependencies as Record<string, string>;
+    expect(peers.ethers).toBe('^6.17.0');
+    expect(pkg.peerDependenciesMeta.ethers).toEqual({ optional: true });
+    expect(devDependencies.ethers).toBe(peers.ethers);
+    expect(pkg.scripts['build:js']).toContain('--external ethers');
+  });
+});

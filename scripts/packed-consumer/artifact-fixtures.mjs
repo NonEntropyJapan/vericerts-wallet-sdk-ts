@@ -82,6 +82,7 @@ export function fixture() {
     formats: ['esm', 'cjs'],
     strictTypeModes: 5,
     optionalPeers: ['absent', 'installed'],
+    lightConsumer: { status: 'passed' },
   }));
   receipt.checks.browser = { status: 'passed', optionalPeers: ['absent', 'installed'] };
   receipt.checks.bun = {
