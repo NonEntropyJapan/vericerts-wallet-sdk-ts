@@ -10,6 +10,13 @@ import {
   type UserOperationV07,
   type WebAuthnAssertion,
 } from '@vericerts/vericerts-wallet-sdk/aa';
+import type {
+  AnchorConnection,
+  AnchorConnectionOptions,
+  AnchorReceiveOptions,
+  AnchorWallet,
+} from '@vericerts/vericerts-wallet-sdk/anchor';
+import * as anchor from '@vericerts/vericerts-wallet-sdk/anchor';
 import * as asset from '@vericerts/vericerts-wallet-sdk/asset';
 import {
   assertPersonalSignAllowed,
@@ -208,6 +215,21 @@ const narrowedAlg: CredentialAlg = assertAlg({ alg: 'ES256K-R' }, { allowEs256kR
 const supportedAlgs: ReadonlySet<string> = SUPPORTED_CREDENTIAL_ALGS;
 void [headerAlg, controllerAlg, narrowedAlg, supportedAlgs];
 
+// /anchor。公開型だけで接続を作り、`Wallet`（`createWallet` の戻り値）を `AnchorWallet` として渡せること。
+const anchorOptions: AnchorConnectionOptions = {
+  anchorDid: 'did:web:anchor.example.com',
+  anchorOrigin: 'https://anchor.example.com',
+};
+const anchorConnection: AnchorConnection = anchor.createAnchorConnection(anchorOptions);
+const anchorReceive: (
+  wallet: AnchorWallet,
+  offerUri: string,
+  opts?: AnchorReceiveOptions,
+) => ReturnType<AnchorConnection['receiveOperatorCredential']> =
+  anchorConnection.receiveOperatorCredential;
+const walletAsAnchorWallet: (wallet: main.Wallet) => AnchorWallet = (wallet) => wallet;
+void [anchorReceive, walletAsAnchorWallet];
+
 // /bitstring-status-list。エントリ型定数のリテラル型と、失効確認の戻り値型が `.d.ts` に残ること。
 const bitstringEntryType: 'BitstringStatusListEntry' = BITSTRING_STATUS_LIST_ENTRY_TYPE;
 const bitstringCheck: (...args: Parameters<typeof checkBitstringStatus>) => BitstringStatusResult =
@@ -217,6 +239,7 @@ void [bitstringEntryType, bitstringCheck];
 export const entries = {
   main,
   aa,
+  anchor,
   asset,
   bitstringStatusList,
   common,

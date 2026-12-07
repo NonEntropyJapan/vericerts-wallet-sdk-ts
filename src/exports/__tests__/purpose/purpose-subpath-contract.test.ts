@@ -4,12 +4,12 @@ import pkg from '../../../../package.json' with { type: 'json' };
 import { PURPOSE_ENTRIES, toSurfaceName } from './purpose-entries.fixtures';
 
 /**
- * 用途別 entry（`./aa` … `./trust` の 13 本）の exports マップと build 配線の契約を固定する回帰テスト。
+ * 用途別 entry（`./aa` … `./trust` の 14 本）の exports マップと build 配線の契約を固定する回帰テスト。
  * 公開シンボルの検査は `purpose-subpath-surface.test.ts` が担う。
  * 実成果物での解決・クラス同一性は `scripts/smoke-node.{mjs,cjs}` が検証する。
  */
 describe('purpose-built subpath contract: exports map and build wiring', () => {
-  test('exports map declares exactly the main, experimental, otel, 13 entries and package.json', () => {
+  test('exports map declares exactly the main, experimental, otel, 14 entries and package.json', () => {
     expect(Object.keys(pkg.exports).sort()).toEqual(
       [
         '.',

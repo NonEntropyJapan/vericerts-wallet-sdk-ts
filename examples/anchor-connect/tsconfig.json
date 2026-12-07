@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "paths": {
+      "@vericerts/vericerts-wallet-sdk": ["../../src/index.ts"],
+      "@vericerts/vericerts-wallet-sdk/*": ["../../src/exports/*.ts"]
+    }
+  },
+  "include": ["./*.ts"]
+}

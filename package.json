@@ -36,6 +36,16 @@
       "require": "./dist/exports/aa.cjs",
       "default": "./dist/exports/aa.js"
     },
+    "./anchor": {
+      "types": {
+        "import": "./dist/exports/anchor.d.ts",
+        "require": "./dist/cjs-types/exports/anchor.d.ts",
+        "default": "./dist/exports/anchor.d.ts"
+      },
+      "import": "./dist/exports/anchor.js",
+      "require": "./dist/exports/anchor.cjs",
+      "default": "./dist/exports/anchor.js"
+    },
     "./asset": {
       "types": {
         "import": "./dist/exports/asset.d.ts",
@@ -214,7 +224,7 @@
   "scripts": {
     "build": "bun run build:clean && bun run build:js && bun run build:cjs && bun run build:types",
     "build:clean": "rm -rf ./dist",
-    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
+    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/anchor.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
     "build:cjs": "bun scripts/build-cjs-shared.mjs && bun build ./src/exports/otel.ts --outfile ./dist/exports/otel.cjs --target node --format cjs --external @opentelemetry/api --external @opentelemetry/api-logs --metafile=./.build-meta-otel.json && node scripts/emit-cjs-pickers.mjs",
     "build:types": "tsc -p tsconfig.build.json && node scripts/emit-cjs-types.mjs",
     "check": "biome check --config-path=./biome.json .",
@@ -240,7 +250,7 @@
     "gen:conformance-vectors": "bun run scripts/gen-conformance-vectors.ts",
     "check:conformance-vectors": "bun run scripts/gen-conformance-vectors.ts --check",
     "jwk-monitor": "node scripts/jwk-registry/monitor.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p examples/anchor-connect/tsconfig.json",
     "prepack": "bun run build && node scripts/gen-notice.mjs && bun run gen:sbom",
     "gen:sbom": "bun scripts/gen-sbom.mjs",
     "publish:dry-run": "npm publish --dry-run",

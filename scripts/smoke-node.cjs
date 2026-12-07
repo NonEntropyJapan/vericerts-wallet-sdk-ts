@@ -204,6 +204,34 @@ for (const name of ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey']) {
   assert.equal(sdk[name], undefined, `./aa ${name} leaked into the main barrel`);
 }
 
+// サブパス専用の ./anchor。公開値が引けて、メインバレルへ流れていないこと。実際に接続を作り、
+// アンカー宛てでないログイン要求を拒否する（CJS の共有バンドル越しでも `VericertsError` が同一クラス）。
+const anchorEntry = require('@vericerts/vericerts-wallet-sdk/anchor');
+assert.deepEqual(Object.keys(anchorEntry), ['createAnchorConnection']);
+assert.equal(
+  sdk.createAnchorConnection,
+  undefined,
+  './anchor createAnchorConnection leaked into the main barrel',
+);
+const anchorConnection = anchorEntry.createAnchorConnection({
+  anchorDid: 'did:web:anchor.example.com',
+  anchorOrigin: 'https://anchor.example.com',
+});
+assert.equal(typeof anchorConnection.receiveOperatorCredential, 'function');
+assert.throws(
+  () =>
+    anchorConnection.assertAnchorLoginRequest({
+      response_type: 'vp_token id_token',
+      scope: 'openid',
+      client_id: 'https://other.example.com/login',
+      redirect_uri: 'https://other.example.com/login',
+      nonce: 'n',
+    }),
+  (error) =>
+    error instanceof sdk.VericertsError &&
+    error.code === sdk.ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
+);
+
 // exports マップの全 target が dist に実在し、npm pack の実配布にも含まれること。
 function checkExportTargets() {
   const pkgJson = require('../package.json');

@@ -22,6 +22,7 @@
  */
 
 import * as aaNs from './exports/aa.js';
+import * as anchorNs from './exports/anchor.js';
 import * as assetNs from './exports/asset.js';
 import * as bitstringStatusListNs from './exports/bitstring-status-list.js';
 import * as commonNs from './exports/common.js';
@@ -49,6 +50,7 @@ export const experimental = { ...experimentalNs };
 export const experimentalEudi = { ...experimentalEudiNs };
 export const experimentalOid4vci = { ...experimentalOid4vciNs };
 export const aa = { ...aaNs };
+export const anchor = { ...anchorNs };
 export const asset = { ...assetNs };
 export const bitstringStatusList = { ...bitstringStatusListNs };
 export const common = { ...commonNs };
