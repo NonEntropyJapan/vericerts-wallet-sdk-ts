@@ -40,7 +40,7 @@ Without `ethers`, importing those ESM entry points fails with `ERR_MODULE_NOT_FO
 - `./experimental`, `./experimental/eudi`, `./experimental/oid4vci`
 - `./otel` (needs the OpenTelemetry peers instead)
 
-The CommonJS build bundles `ethers`, so `require` of any entry point works without it.
+The CommonJS build bundles `ethers`, so `require` of every entry point except `./otel` works without it.
 
 npm does not install optional peer dependencies on its own, so a plain `npm install @vericerts/vericerts-wallet-sdk` leaves `ethers` out. To verify credential signatures and read Bitstring Status Lists, import only `./credential` and `./bitstring-status-list`. That install takes about 27 MB in `node_modules` (8 packages), instead of about 167 MB before `ethers` became a peer.
 

@@ -17,6 +17,8 @@ import { strictTypeModes } from './types.mjs';
 export const LIGHT_INSTALL_LIMIT_BYTES = 35 * 1024 * 1024;
 const ABSENT = [/^ethers$/, /^viem$/, /^permissionless$/, /^ox$/, /^@zxcvbn-ts\//, /^@scure\//];
 const subpaths = ['credential', 'bitstring-status-list'];
+/** ESM で ethers を import する entry。README の一覧と同じで、light-runtime.mjs が過不足を検査する。 */
+export const ESM_ENTRIES_NEEDING_ETHERS = ['.', './identity', './asset'];
 
 /** node_modules 配下（入れ子を含む）の全パッケージ名。 */
 function installedNames(modules, names = []) {
@@ -118,20 +120,29 @@ export function checkLight(root, tarball, pkg, typescript) {
   );
   const execute = (command, args) => run(command, args, consumer);
   for (const format of ['esm', 'cjs']) {
-    console.log(execute(process.execPath, ['light-runtime.mjs', format]).trim());
+    console.log(
+      execute(process.execPath, [
+        'light-runtime.mjs',
+        format,
+        JSON.stringify(ESM_ENTRIES_NEEDING_ETHERS),
+      ]).trim(),
+    );
   }
   run('npm', [...installArgs, `typescript@${typescript}`], consumer);
   const typeModes = checkLightTypes(pkg, consumer, execute);
   const importIdentity = ['--input-type=module', '-e', `await import('${pkg.name}/identity')`];
   assert.throws(
     () => execute(process.execPath, importIdentity),
-    /ERR_MODULE_NOT_FOUND[\s\S]*ethers|Cannot find package 'ethers'/,
+    /Cannot find package 'ethers'/,
     'ESM ./identity must fail naming ethers when ethers is absent',
   );
   run('npm', [...installArgs, `ethers@${pkg.peerDependencies.ethers}`], consumer);
-  execute(process.execPath, importIdentity);
+  for (const name of ESM_ENTRIES_NEEDING_ETHERS) {
+    const specifier = name === '.' ? pkg.name : `${pkg.name}/${name.slice(2)}`;
+    execute(process.execPath, ['--input-type=module', '-e', `await import('${specifier}')`]);
+  }
   console.log(
-    `packed light consumer: node_modules ${(bytes / 1024 / 1024).toFixed(1)} MiB / ${names.length} packages, ${bundles.join(', ')} free of ethers / viem / permissionless, ${subpaths.length} subpaths x ${typeModes} strict type modes; ESM ./identity needs ethers`,
+    `packed light consumer: node_modules ${(bytes / 1024 / 1024).toFixed(1)} MiB / ${names.length} packages, ${bundles.join(', ')} free of ethers / viem / permissionless, ${subpaths.length} subpaths x ${typeModes} strict type modes; ESM ${ESM_ENTRIES_NEEDING_ETHERS.join(', ')} need ethers`,
   );
   return {
     status: 'passed',
@@ -139,6 +150,6 @@ export function checkLight(root, tarball, pkg, typescript) {
     installedPackages: names.length,
     bundleBoundary: bundles,
     strictTypeModes: typeModes,
-    identityWithoutEthers: 'ERR_MODULE_NOT_FOUND',
+    esmEntriesNeedingEthers: ESM_ENTRIES_NEEDING_ETHERS,
   };
 }

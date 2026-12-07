@@ -51,3 +51,41 @@ assert.deepEqual([active.valid, active.value], [true, 0]);
 console.log(
   `light consumer: ${cjs ? 'CJS' : 'ESM'} verifyWithJwk true/false/false; BitstringStatusList create/encode/decode/checkBitstringStatus passed`,
 );
+
+// README の一覧を実行で裏づける。CJS は ethers を bundle しているので、`./otel`（OpenTelemetry peer が要る）
+// 以外のすべての entry が ethers なしで読める。ESM は、ethers を import する entry だけが
+// `Cannot find package 'ethers'` で失敗し、それ以外はすべて読める。一覧の過不足はどちらの向きでも落ちる。
+const pkg = require('@vericerts/vericerts-wallet-sdk/package.json');
+const needsEthers = JSON.parse(process.argv[3] ?? '[]');
+const isEthersFailure = (error) => /Cannot find package 'ethers'/.test(String(error?.message));
+const loaded = [];
+const entries = Object.keys(pkg.exports).filter(
+  (name) => name !== './package.json' && name !== './otel',
+);
+for (const name of entries) {
+  let attempt;
+  if (name === '.') {
+    attempt = cjs
+      ? async () => require('@vericerts/vericerts-wallet-sdk')
+      : () => import('@vericerts/vericerts-wallet-sdk');
+  } else {
+    const subpath = name.slice(2);
+    attempt = cjs
+      ? async () => require(`@vericerts/vericerts-wallet-sdk/${subpath}`)
+      : () => import(`@vericerts/vericerts-wallet-sdk/${subpath}`);
+  }
+  if (!cjs && needsEthers.includes(name)) {
+    await assert.rejects(
+      attempt,
+      isEthersFailure,
+      `ESM ${name} must name ethers when it is absent`,
+    );
+  } else {
+    assert.ok(Object.keys(await attempt()).length > 0, `${name} loads without ethers`);
+    loaded.push(name);
+  }
+}
+for (const name of needsEthers) assert.ok(entries.includes(name), `${name} is not an entry`);
+console.log(
+  `light consumer: ${cjs ? 'CJS' : 'ESM'} ${loaded.length}/${entries.length} entries load without ethers${cjs ? '' : `; ${needsEthers.join(', ')} need it`}`,
+);

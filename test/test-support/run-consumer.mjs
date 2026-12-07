@@ -4,6 +4,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { peerRequirement } from '../../scripts/packed-consumer/peer-requirement.mjs';
 import { verifyMaterials } from './verify.mjs';
 
 const args = process.argv.slice(2);
@@ -35,6 +36,8 @@ try {
     '--no-audit',
     '--no-fund',
     tgz,
+    // ethers is an optional peer; the consumer imports the ESM main entry, which needs it.
+    peerRequirement(tgz, 'ethers'),
     'typescript@5.9.3',
   ]);
   const require = createRequire(join(root, 'package.json'));
