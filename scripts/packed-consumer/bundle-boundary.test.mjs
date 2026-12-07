@@ -16,7 +16,7 @@ function write(name, source) {
 const manifest = {
   exports: {
     '.': { import: './dist/index.js', require: './dist/index.cjs' },
-    './aa': { import: './dist/exports/aa.js' },
+    './aa': { import: './dist/exports/aa.js', require: './dist/exports/aa.cjs' },
     './bitstring-status-list': {
       import: './dist/exports/bitstring-status-list.js',
       require: './dist/exports/bitstring-status-list.cjs',
@@ -24,8 +24,9 @@ const manifest = {
   },
 };
 
-function layout({ aa = 'export const aa = 1;' } = {}) {
+function layout({ aa = 'export const aa = 1;', aaCjs = 'exports.aa = 1;' } = {}) {
   write('dist/exports/aa.js', aa);
+  write('dist/exports/aa.cjs', aaCjs);
   write('dist/exports/bitstring-status-list.js', 'export const list = 1;');
   write('dist/exports/bitstring-status-list.cjs', 'exports.list = 1;');
   // The main entry shows all three: ethers as an import, permissionless as a require, viem as bundled code.
@@ -41,6 +42,7 @@ test('light entries pass and the main entry reveals all three heavy packages', (
   layout();
   expect(checkBundleBoundary(root, manifest)).toEqual([
     'esm ./aa',
+    'cjs ./aa',
     'esm ./bitstring-status-list',
     'cjs ./bitstring-status-list',
   ]);
@@ -55,6 +57,21 @@ test('a bare import of ethers, a subpath import and a bundled viem input each fa
     ['// node_modules/viem/_esm/utils.js\nexport const u = 1;', 'viem'],
   ]) {
     layout({ aa: source });
+    expect(() => checkBundleBoundary(root, manifest)).toThrow(heavy);
+  }
+});
+
+test('a require of a heavy package or a bundled input fails the CJS ./aa entry', () => {
+  for (const [source, heavy] of [
+    ['const e = require("ethers");', 'ethers'],
+    ['const v = __require("viem/accounts");', 'viem'],
+    ['require("./shared.cjs");', 'permissionless'],
+  ]) {
+    layout({ aaCjs: source });
+    write(
+      'dist/exports/shared.cjs',
+      '// node_modules/permissionless/_esm/index.js\nexports.x = 1;',
+    );
     expect(() => checkBundleBoundary(root, manifest)).toThrow(heavy);
   }
 });

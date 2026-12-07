@@ -10,6 +10,9 @@ const credentialModule = cjs
 const statusListModule = cjs
   ? require('@vericerts/vericerts-wallet-sdk/bitstring-status-list')
   : await import('@vericerts/vericerts-wallet-sdk/bitstring-status-list');
+const aaModule = cjs
+  ? require('@vericerts/vericerts-wallet-sdk/aa')
+  : await import('@vericerts/vericerts-wallet-sdk/aa');
 const { decodeCompactJws, verifyWithJwk } = credentialModule;
 const { BitstringStatusList, checkBitstringStatus, createBitstringStatusListEntry } =
   statusListModule;
@@ -50,6 +53,36 @@ assert.deepEqual([revoked.valid, revoked.value], [false, 1]);
 assert.deepEqual([active.valid, active.value], [true, 0]);
 console.log(
   `light consumer: ${cjs ? 'CJS' : 'ESM'} verifyWithJwk true/false/false; BitstringStatusList create/encode/decode/checkBitstringStatus passed`,
+);
+
+// ./aa（ESM・CJS とも ethers なしで読める専用出力）が実際に動く: 正しい WebAuthn assertion の DER 署名から
+// UserOperation の署名を組み立て、検証者アドレスの封筒に入ること。不正入力は VericertsError で拒否する。
+const validator = '0x0000000071727De22E5E9d8BAf0edAc6f37da032';
+const clientDataJSON = new TextEncoder().encode(
+  '{"type":"webauthn.get","challenge":"AAAA","origin":"https://example.org"}',
+);
+const authenticatorData = new Uint8Array(37).fill(1);
+const assertion = {
+  authenticatorData,
+  clientDataJSON,
+  signature: new Uint8Array(sign('sha256', Buffer.from(clientDataJSON), privateKey)),
+};
+const userOp = { sender: '0x0000000000000000000000000000000000000001', nonce: '0x0' };
+const signed = aaModule.signUserOpWithPasskey(userOp, assertion, validator);
+assert.equal(signed.sender, userOp.sender);
+assert.match(signed.signature, /^0x[0-9a-f]+$/);
+assert.equal(signed.signature.slice(2, 66), validator.slice(2).toLowerCase().padStart(64, '0'));
+assert.throws(
+  () =>
+    aaModule.signUserOpWithPasskey(
+      userOp,
+      { ...assertion, clientDataJSON: new Uint8Array(0) },
+      validator,
+    ),
+  (error) => error?.name === 'VericertsError' || error?.constructor?.name === 'VericertsError',
+);
+console.log(
+  `light consumer: ${cjs ? 'CJS' : 'ESM'} ./aa signUserOpWithPasskey builds the validator envelope and rejects a bad assertion`,
 );
 
 // README の一覧を実行で裏づける。CJS は ethers を bundle しているので、`./otel`（OpenTelemetry peer が要る）

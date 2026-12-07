@@ -231,6 +231,20 @@ assert.equal(aaEntry.ENTRY_POINT_V07_ADDRESS, '0x0000000071727De22E5E9d8BAf0edAc
 for (const name of ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey']) {
   assert.equal(sdk[name], undefined, `./aa ${name} leaked into the main barrel`);
 }
+// ./aa は専用の CJS 出力（`dist/exports/aa.cjs`）で、`_shared.cjs` を経由せず ethers / viem / permissionless に
+// 到達しない。ESM の ./aa と同じ検査をかける（メイン entry が 3 つとも検出される対照は上で済み）。
+const aaDeps = reachableHeavyPackages(
+  require.cache[require.resolve('@vericerts/vericerts-wallet-sdk/aa')],
+);
+assert.deepEqual(aaDeps.heavy, [], 'smoke failed: CJS ./aa reaches ethers / viem / permissionless');
+// 専用出力でも VericertsError はメインと同じクラスで、`instanceof` が成立する。
+assert.throws(
+  () => aaEntry.signUserOpWithPasskey({}, { clientDataJSON: new Uint8Array(0) }, ''),
+  (error) => error instanceof sdk.VericertsError,
+);
+console.log(
+  `cjs smoke: ./aa reaches ${aaDeps.files} file(s) with no ethers / viem / permissionless`,
+);
 
 // exports マップの全 target が dist に実在し、npm pack の実配布にも含まれること。
 function checkExportTargets() {

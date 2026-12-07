@@ -137,6 +137,24 @@ describe('experimental subpath contract', () => {
   });
 
   /**
+   * `./aa` と `./bitstring-status-list` は専用の CJS 出力にする。`_shared.cjs` には ethers・viem・permissionless が
+   * bundle されているので、picker にすると CJS の `require('…/aa')` が 3 つを読み込む。
+   * 到達性は `scripts/smoke-node.cjs` と `scripts/packed-consumer/bundle-boundary.mjs` が実成果物で検査する。
+   */
+  test('the CJS build emits ./aa as its own bundle and no picker for it', () => {
+    const builder = readFileSync(
+      new URL('../scripts/build-cjs-shared.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(builder).toContain("bundle('src/exports/aa.ts', 'dist/exports/aa.cjs')");
+    const pickers = readFileSync(
+      new URL('../scripts/emit-cjs-pickers.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(pickers).not.toMatch(/^\s*'aa',$/m);
+  });
+
+  /**
    * ESM は `--splitting` で共有チャンクを切り出すため、チャンク名に内容ハッシュが入る
    * （`dist/index-<hash>.js`）。`dist` を消さずに再ビルドすると**古いハッシュのチャンクが残り**、
    * `files` の `dist` がそれを公開 tarball に同梱してしまう。build の先頭で必ず消すこと。

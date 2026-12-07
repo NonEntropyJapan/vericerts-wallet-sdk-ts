@@ -57,14 +57,14 @@ function exportTarget(pkg, subpath, condition) {
 }
 
 /**
- * 実 tarball の配布物で、軽い入口（`./bitstring-status-list`・ESM の `./aa`）から ethers / viem /
+ * 実 tarball の配布物で、軽い入口（`./aa`・`./bitstring-status-list`。いずれも ESM と CJS）から ethers / viem /
  * permissionless に到達しないこと、メインの入口（`.`）は 3 つとも検出されること（検査が機能している
- * ことの対照）を確かめる。CJS の `./aa` は全サーフェス共有の `_shared.cjs` を読む（`src/exports/aa.ts`）ため、
- * ここでは検査しない。
+ * ことの対照）を確かめる。CJS の `./aa` と `./bitstring-status-list` は `_shared.cjs` を経由しない専用出力。
  */
 export function checkBundleBoundary(sdkRoot, pkg) {
   const light = [
     ['esm', 'import', './aa'],
+    ['cjs', 'require', './aa'],
     ['esm', 'import', './bitstring-status-list'],
     ['cjs', 'require', './bitstring-status-list'],
   ];
