@@ -77,6 +77,8 @@ describe('issueFlatCredentialAsync', () => {
       [{ validFrom: undefined }],
       [{ credentialSubject: undefined }],
       [{ credentialSubject: null }],
+      [{ credentialSubject: [] }],
+      [{ issuer: '' }],
       [{ '@context': 'https://www.w3.org/ns/credentials/v2' }],
       [{ type: undefined }],
       [{}, -1],

@@ -139,6 +139,7 @@ function buildSigningInput(
   // （既存挙動）。ただし走査対象は直列化後の文字列なので、Art.9 の不変条件は保たれる。
   //
   // ガードは `signer.sign` より前に走るため、拒否時に署名鍵は一切使われない（fail-closed）。
+  // 直列化・Art.9 走査・signing-input の組み立て（上記の「一度だけ直列化」）は `signingInputFromPayload` が行う。
   return signingInputFromPayload(header, payload);
 }
 
@@ -194,11 +195,13 @@ function buildFlatSigningInput(
   const iat = ownProperty<number>(opts, 'nowSeconds') ?? Math.floor(Date.now() / 1000);
   if (
     typeof issuer !== 'string' ||
+    issuer === '' ||
     typeof validFrom !== 'string' ||
     !Array.isArray(context) ||
     !Array.isArray(type) ||
     typeof credentialSubject !== 'object' ||
     credentialSubject === null ||
+    Array.isArray(credentialSubject) ||
     !isEpochSeconds(iat)
   ) {
     throw new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);

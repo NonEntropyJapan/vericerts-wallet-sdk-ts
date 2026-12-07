@@ -152,6 +152,7 @@ export async function verifyBitstringStatusListCredential(
   // `verifyCredential` が 2 つの形（`vc` claim / VC 2.0 の flat）の構造と envelope 突合を済ませている。
   // VC 本体の所在は own 限定の `jwtVcBodyOf` で決める。以降の読み取りも own 限定で行う。
   const vc = jwtVcBodyOf(payload).body;
+  // `verifyCredential` が本体の構造を保証済みのため到達しない。`unknown` を絞り込むための検査（fail-closed）。
   if (typeof vc !== 'object' || vc === null) {
     throw new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);
   }
