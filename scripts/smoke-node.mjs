@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import checkBitstringFlatForm from './smoke/bitstring-flat.cjs';
 import checkAssetWarning from './smoke-asset-warning.cjs';
 
 const readDist = (relativePath) =>
@@ -175,6 +176,12 @@ for (const name of PURPOSE_ENTRIES) {
 }
 
 await checkAssetWarning(sdk, 'esm');
+
+// 失効リスト VC の発行（flat 形 vc+jwt）→ 検証。
+await checkBitstringFlatForm(
+  sdk,
+  await import('@vericerts/vericerts-wallet-sdk/bitstring-status-list'),
+);
 
 // サブパス専用の ./aa。公開値が引けて、メインバレルへ流れていないこと。
 const aaEntry = await import('@vericerts/vericerts-wallet-sdk/aa');
