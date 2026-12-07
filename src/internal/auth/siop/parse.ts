@@ -21,6 +21,7 @@ import { isPublicHttpsUrl } from '../../http/public-https-url.js';
 import { comparableOrigin } from '../../https-url.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import { parseDcqlQueryParam } from './dcql-param.js';
 import { parseMetadata } from './rp-metadata.js';
 import type { RPRegistration, SIOPv2Request } from './types.js';
 import { requestsVpToken } from './vp-token.js';
@@ -62,9 +63,11 @@ function paramReader(input: string | Readonly<Record<string, unknown>>): ParamRe
   return (name) => ownProperty<unknown>(input, name);
 }
 
-/** VC を求める問い合わせのパラメータ（Wallet は評価しない。`vp_token` を要求する要求に載っていれば拒否する）。 */
+/**
+ * Wallet が評価できない VC の問い合わせのパラメータ（`vp_token` を要求する要求に載っていれば拒否する）。
+ * `dcql_query` は評価できるので含めず、`parseDcqlQueryParam` で本文を解析する。
+ */
 const CREDENTIAL_QUERY_PARAMS = [
-  'dcql_query',
   'presentation_definition',
   'presentation_definition_uri',
   'claims',
@@ -140,8 +143,9 @@ function optionalMetadataParam(
  * @param input `siopv2://?scope=openid&response_type=id_token&...` 形式の URI、または同じパラメータを持つ JSON オブジェクト。
  * @returns 正規化された `SIOPv2Request`。
  * @throws 必須パラメータ欠落・`redirect_uri` が非 HTTPS・`registration` の JSON 構文不正・`vp_token` を要求する要求の
- *   `client_metadata` の形不正の場合（VericertsError、code `4001`）。`state` 等の `vp_token` 固有の検査は
- *   `processSIOPv2Request`（`assertVpTokenRequestSupported`）が行う。
+ *   `client_metadata` の形不正・`dcql_query` の JSON 構文不正の場合（VericertsError、code `4001`）。`vp_token` を要求する
+ *   要求の `dcql_query` が DCQL として不正・評価できない条件を含む場合は `8030`（`parseDcqlQuery`）。`state` 等の
+ *   `vp_token` 固有の検査は `processSIOPv2Request`（`assertVpTokenRequestSupported`）が行う。
  */
 export function parseSIOPv2Request(
   input: string | Readonly<Record<string, unknown>>,
@@ -208,6 +212,8 @@ export function parseSIOPv2Request(
   const registration = optionalMetadataParam(read, 'registration', wantsVpToken);
 
   const requestsCredentials = CREDENTIAL_QUERY_PARAMS.some((name) => hasParam(read, name));
+  // `dcql_query` は `vp_token` を要求する要求だけ解析する（`id_token` のみの旧来の要求は従来どおり無視する）。
+  const dcqlQuery = wantsVpToken ? parseDcqlQueryParam(read('dcql_query')) : undefined;
 
   return {
     scope,
@@ -219,6 +225,7 @@ export function parseSIOPv2Request(
     responseMode,
     idTokenType,
     ...(requestsCredentials ? { requestsCredentials } : {}),
+    ...(dcqlQuery !== undefined ? { dcqlQuery } : {}),
     clientMetadata,
     registration,
     ...(clientMetadataUri !== undefined ? { clientMetadataUri } : {}),

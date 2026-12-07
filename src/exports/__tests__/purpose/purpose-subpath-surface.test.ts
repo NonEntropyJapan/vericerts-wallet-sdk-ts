@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import * as sdk from '../../../index';
 import * as aaEntry from '../../aa';
+import * as anchorEntry from '../../anchor';
 import * as assetEntry from '../../asset';
 import * as bitstringStatusListEntry from '../../bitstring-status-list';
 import * as commonEntry from '../../common';
@@ -22,7 +23,7 @@ import {
 } from './purpose-entries.fixtures';
 
 /**
- * 用途別 entry（`./aa` … `./trust` の 13 本）の公開サーフェスの契約を固定する回帰テスト。
+ * 用途別 entry（`./aa` … `./trust` の 14 本）の公開サーフェスの契約を固定する回帰テスト。
  *
  * 再公開分はメインと同一参照。 /common、 /oid4vp、 /oid4vci の
  * 追加値、 /aa と /asset の personalSignMessageBytes はサブパス専用である。
@@ -33,6 +34,7 @@ import {
 
 const PURPOSE_ENTRY_MODULES: Record<(typeof PURPOSE_ENTRIES)[number], Record<string, unknown>> = {
   aa: aaEntry,
+  anchor: anchorEntry,
   asset: assetEntry,
   'bitstring-status-list': bitstringStatusListEntry,
   common: commonEntry,
@@ -49,6 +51,7 @@ const PURPOSE_ENTRY_MODULES: Record<(typeof PURPOSE_ENTRIES)[number], Record<str
 
 const addedValues: Readonly<Record<string, readonly string[]>> = {
   aa: ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey'],
+  anchor: ['createAnchorConnection'],
   asset: ['personalSignMessageBytes'],
   oid4vci: ['resolvePreAuthorizedTokenEndpoint', 'resolveProofNonce'],
 };

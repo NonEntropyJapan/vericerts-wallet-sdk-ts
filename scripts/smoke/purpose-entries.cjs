@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const PURPOSE_ENTRY_SYMBOLS = {
   // サブパス専用。メインと共有する値が無いため、公開値は下の個別検査で確かめる。
   aa: [],
+  anchor: [],
   'bitstring-status-list': ['BitstringStatusList', 'checkBitstringStatus'],
   asset: ['buildTransferTx', 'signAndSendTransaction'],
   common: ['VericertsError', 'createNonceStore'],
@@ -41,6 +42,7 @@ const PURPOSE_ENTRY_FAILURES = {
   aa: (m) => m.signUserOpWithPasskey({}, { clientDataJSON: new Uint8Array(0) }, ''),
   'bitstring-status-list': (m) =>
     m.checkBitstringStatus('x', m.BitstringStatusList.create('revocation', 1, 131_072)),
+  anchor: (m) => m.createAnchorConnection({ anchorDid: 'x', anchorOrigin: 'x' }),
   asset: (m) => m.buildTransferTx({}),
   // 不正な nonce で nonce 処理が実際に投げる `VericertsError`（NONCE_MALFORMED）を確かめる。
   common: (m) =>

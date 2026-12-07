@@ -97,6 +97,7 @@ if (cache.get('missing', Date.now()) !== undefined) {
 const PURPOSE_ENTRY_SYMBOLS = {
   // サブパス専用。メインと共有する値が無いため、公開値は下の個別検査で確かめる。
   aa: [],
+  anchor: [],
   'bitstring-status-list': ['BitstringStatusList', 'checkBitstringStatus'],
   asset: ['buildTransferTx', 'signAndSendTransaction'],
   common: ['VericertsError', 'createNonceStore'],
@@ -132,6 +133,8 @@ const PURPOSE_ENTRY_FAILURES = {
   aa: (m) => m.signUserOpWithPasskey({}, { clientDataJSON: new Uint8Array(0) }, ''),
   'bitstring-status-list': (m) =>
     m.checkBitstringStatus('x', m.BitstringStatusList.create('revocation', 1, 131_072)),
+  // 不正な anchorDid / anchorOrigin で `createAnchorConnection` が投げる `VericertsError` を確かめる。
+  anchor: (m) => m.createAnchorConnection({ anchorDid: 'x', anchorOrigin: 'x' }),
   asset: (m) => m.buildTransferTx({}),
   // 不正な nonce で nonce 処理が実際に投げる `VericertsError`（NONCE_MALFORMED）を確かめる。
   common: (m) =>
@@ -184,6 +187,34 @@ for (const name of ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey']) {
   assert.equal(sdk[name], undefined, `./aa ${name} leaked into the main barrel`);
 }
 
+// サブパス専用の ./anchor。公開値が引けて、メインバレルへ流れていないこと。実際に接続を作り、
+// アンカー宛てでないログイン要求を拒否することまで確かめる（ESM の共有チャンク越しでも検証が効く）。
+const anchorEntry = await import('@vericerts/vericerts-wallet-sdk/anchor');
+assert.deepEqual(Object.keys(anchorEntry), ['createAnchorConnection']);
+assert.equal(
+  sdk.createAnchorConnection,
+  undefined,
+  './anchor createAnchorConnection leaked into the main barrel',
+);
+const anchorConnection = anchorEntry.createAnchorConnection({
+  anchorDid: 'did:web:anchor.example.com',
+  anchorOrigin: 'https://anchor.example.com',
+});
+assert.equal(typeof anchorConnection.receiveOperatorCredential, 'function');
+assert.throws(
+  () =>
+    anchorConnection.assertAnchorLoginRequest({
+      response_type: 'vp_token id_token',
+      scope: 'openid',
+      client_id: 'https://other.example.com/login',
+      redirect_uri: 'https://other.example.com/login',
+      nonce: 'n',
+    }),
+  (error) =>
+    error instanceof sdk.VericertsError &&
+    error.code === sdk.ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
+);
+
 // ./aa と ./bitstring-status-list から到達する全チャンクに ethers / viem / permissionless が入っていないこと
 // （ビルドの metafile と、出力したチャンク本体の import 文で確かめる）。
 // ./aa: 内部バレル internal/aa/index.ts を経由すると UserOpHash 計算・Bundler 送信の依存が混入する。
@@ -234,6 +265,15 @@ assert.deepEqual(
   bitstringDeps.heavy,
   [],
   'smoke failed: ./bitstring-status-list chunks include ethers / viem / permissionless',
+);
+const anchorDeps = heavyDependencies('exports/anchor.js');
+assert.deepEqual(
+  anchorDeps.heavy,
+  [],
+  'smoke failed: ./anchor chunks include ethers / viem / permissionless',
+);
+console.log(
+  `smoke: ./anchor reaches ${anchorDeps.reachable.size} chunk(s) with no ethers / viem / permissionless`,
 );
 // 対照: 検査が機能していること。メインの entry は同じ検査で 3 つとも検出する。ethers は external の
 // import 文として、viem / permissionless は bundle 済みとして現れる（metafile だけでは ethers が見えない）。

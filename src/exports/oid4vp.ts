@@ -23,6 +23,7 @@ export {
 export type {
   DcqlCredential,
   DcqlQuery,
+  ProcessSIOPv2Options,
   QueryableCredential,
 } from '../internal/auth/index.js';
 export {

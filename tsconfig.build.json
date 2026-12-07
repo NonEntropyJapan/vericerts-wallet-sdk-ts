@@ -14,6 +14,7 @@
     "src/exports/experimental/oid4vci.ts",
     "src/exports/otel.ts",
     "src/exports/aa.ts",
+    "src/exports/anchor.ts",
     "src/exports/asset.ts",
     "src/exports/bitstring-status-list.ts",
     "src/exports/common.ts",

@@ -44,6 +44,7 @@ for (const key of Object.keys(surface)) {
 
 const SUBPATH_SURFACES = [
   'experimental',
+  'anchor',
   'asset',
   'common',
   'credential',
