@@ -9,6 +9,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkBundleBoundary } from './bundle-boundary.mjs';
 import { installArgs, run } from './process.mjs';
 import { strictTypeModes } from './types.mjs';
 
@@ -110,6 +111,7 @@ export function checkLight(root, tarball, pkg, typescript) {
     bytes <= LIGHT_INSTALL_LIMIT_BYTES,
     `The light consumer's node_modules is ${bytes} bytes (limit ${LIGHT_INSTALL_LIMIT_BYTES})`,
   );
+  const bundles = checkBundleBoundary(join(modules, pkg.name), pkg);
   copyFileSync(
     new URL('./light-runtime.mjs', import.meta.url),
     join(consumer, 'light-runtime.mjs'),
@@ -129,12 +131,13 @@ export function checkLight(root, tarball, pkg, typescript) {
   run('npm', [...installArgs, `ethers@${pkg.peerDependencies.ethers}`], consumer);
   execute(process.execPath, importIdentity);
   console.log(
-    `packed light consumer: node_modules ${(bytes / 1024 / 1024).toFixed(1)} MiB / ${names.length} packages, ${subpaths.length} subpaths x ${typeModes} strict type modes; ESM ./identity needs ethers`,
+    `packed light consumer: node_modules ${(bytes / 1024 / 1024).toFixed(1)} MiB / ${names.length} packages, ${bundles.join(', ')} free of ethers / viem / permissionless, ${subpaths.length} subpaths x ${typeModes} strict type modes; ESM ./identity needs ethers`,
   );
   return {
     status: 'passed',
     installedBytes: bytes,
     installedPackages: names.length,
+    bundleBoundary: bundles,
     strictTypeModes: typeModes,
     identityWithoutEthers: 'ERR_MODULE_NOT_FOUND',
   };
