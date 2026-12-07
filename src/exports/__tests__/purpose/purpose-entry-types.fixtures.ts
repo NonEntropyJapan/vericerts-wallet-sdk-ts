@@ -56,6 +56,7 @@ export const SUBPATH_ONLY_ENTRY_TYPES = {
     'LoaCheck',
     'PresentationMetadata',
     'PresentationRequest',
+    'ProcessSIOPv2Options',
     'QueryableCredential',
   ],
 } as const;

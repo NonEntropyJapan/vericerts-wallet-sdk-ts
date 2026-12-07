@@ -15,12 +15,19 @@ import { type GenerateIdTokenOptions, generateIDToken } from './id-token.js';
 import { parseSIOPv2Request } from './parse.js';
 import { assertValidRPRegistration } from './rp-registration.js';
 import type { SIOPv2Response } from './types.js';
+import { selectCredentialForRequest } from './vc-selection.js';
 import { assertVpTokenRequestSupported, generateVpToken, requestsVpToken } from './vp-token.js';
 
-/** `processSIOPv2Request` のオプション（ID Token 発行オプション + `client_metadata_uri` 取得用の fetch 差し替え）。 */
+/** `processSIOPv2Request` のオプション（ID Token 発行オプション + `client_metadata_uri` 取得用の fetch 差し替え + 提示する VC）。 */
 export interface ProcessSIOPv2Options extends GenerateIdTokenOptions {
   /** `client_metadata_uri` の取得に使う `fetch` 互換関数（テスト注入用。省略時はグローバル `fetch`）。 */
   readonly fetchImpl?: FetchLike;
+  /**
+   * 提示する VC（JWT-VC のコンパクト JWS。署名・失効の検証は呼び出し側が済ませておく）。要求が `vp_token` を求め、かつ
+   * `dcql_query` を持つときだけ使う: 合致すれば VP に Enveloped VC として載せ、渡さない・合致しないなら `3080` で失敗する
+   * （VC なしの VP を返さない）。`dcql_query` の無い要求には、渡されても載せない。
+   */
+  readonly credential?: string;
 }
 
 /**
@@ -31,7 +38,8 @@ export interface ProcessSIOPv2Options extends GenerateIdTokenOptions {
  * @param signer DID の秘密鍵に対応する署名鍵。
  * @param opts ID Token 発行オプション（`nowSeconds` / `lifetimeSeconds`）と、`client_metadata_uri` 取得用の `fetchImpl`。
  * @returns 生成した ID Token を含む `SIOPv2Response`。`response_type` が `vp_token` を含むときは `vpToken` と `state` も返す。
- * @throws Request のパース失敗（code `4001`）、RP メタデータの検証失敗・`client_metadata_uri` の取得失敗（code `4002`）の場合。
+ * @throws Request のパース失敗（code `4001`）、RP メタデータの検証失敗・`client_metadata_uri` の取得失敗（code `4002`）、
+ *   `dcql_query` を持つ要求に対し `opts.credential` が無い・合致しない（code `3080`）の場合。
  */
 export async function processSIOPv2Request(
   request: string | Readonly<Record<string, unknown>>,
@@ -45,11 +53,15 @@ export async function processSIOPv2Request(
   // `client_metadata_uri` は承認後のここで初めて取得する（パース時点では通信しない）。
   const parsed = await resolveClientMetadataUri(parsedRequest, opts);
   assertValidRPRegistration(parsed, signer.alg);
+  // 提示する VC が要求に合うかは、ID Token に署名する前に確かめる（合わなければ何にも署名しない）。
+  const credential = wantsVpToken
+    ? selectCredentialForRequest(parsed, ownProperty<string>(opts, 'credential'))
+    : undefined;
   const idToken = await generateIDToken(parsed, did, signer, opts);
   if (!wantsVpToken) {
     return { idToken, redirectUri: parsed.redirectUri };
   }
-  const vpToken = await generateVpToken(parsed, did, signer);
+  const vpToken = await generateVpToken(parsed, did, signer, credential);
   // `state` は `vp_token` を要求する要求では必須（`assertVpTokenRequestSupported` で保証済み）。RP へそのまま返す。
   const state = ownProperty<string>(parsed, 'state');
   return { idToken, redirectUri: parsed.redirectUri, vpToken, state };

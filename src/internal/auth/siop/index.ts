@@ -8,7 +8,7 @@
 
 export { type GenerateIdTokenOptions, generateIDToken } from './id-token.js';
 export { parseSIOPv2Request } from './parse.js';
-export { processSIOPv2Request } from './process.js';
+export { type ProcessSIOPv2Options, processSIOPv2Request } from './process.js';
 export { assertValidRPRegistration } from './rp-registration.js';
 export type { RPRegistration, SIOPv2Request, SIOPv2Response } from './types.js';
 export {

@@ -231,6 +231,7 @@ export {
   type GenerateIdTokenOptions,
   generateIDToken,
   generateVpToken,
+  type ProcessSIOPv2Options,
   parseSIOPv2Request,
   processSIOPv2Request,
   type RPRegistration,

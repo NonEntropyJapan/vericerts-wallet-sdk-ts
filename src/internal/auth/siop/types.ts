@@ -6,6 +6,8 @@
  * （`sub` が Holder の DID）とは別実装である。
  */
 
+import type { DcqlQuery } from '../dcql/dcql.js';
+
 /**
  * RP メタデータ（`client_metadata`、後方互換で `registration`）。
  *
@@ -54,10 +56,15 @@ export interface SIOPv2Request {
   /** ID Token の種別（空白区切り。`subject_signed_id_token` を含むこと）。`vp_token` を要求する場合に検証する。 */
   readonly idTokenType?: string;
   /**
-   * VC を求める問い合わせ（`dcql_query` / `presentation_definition` / `presentation_definition_uri` / `claims`）が
-   * 載っているか。Wallet は評価できない（VC を見せるログインは対象外）ので、`vp_token` を要求する場合は拒否する。
+   * Wallet が評価できない VC の問い合わせ（`presentation_definition` / `presentation_definition_uri` / `claims`）が
+   * 載っているか。`vp_token` を要求する場合は拒否する（`dcql_query` は評価できるので含めない。`dcqlQuery`）。
    */
   readonly requestsCredentials?: boolean;
+  /**
+   * `dcql_query` の本文（`vp_token` を要求する要求だけ解析する）。載っていれば `processSIOPv2Request` は、呼び出し側が渡した
+   * VC がこれに合致するときだけ、VC を載せた VP を返す。載っていなければ VC なしの VP を返す。
+   */
+  readonly dcqlQuery?: DcqlQuery;
   /** RP メタデータ（`client_metadata`。標準の置き場所。`registration` より優先する）。 */
   readonly clientMetadata?: RPRegistration;
   /** RP メタデータ（`registration`。旧形式。`client_metadata` が無いときだけ使う）。 */
@@ -81,8 +88,8 @@ export interface SIOPv2Response {
   /** レスポンスの POST 先（要求の `redirect_uri`）。 */
   readonly redirectUri: string;
   /**
-   * 署名済み VP Token（`typ=vp+jwt`。VC を含まない）。要求の `response_type` が `vp_token` を含むときだけ付く。
-   * `holder` は ID Token の `iss` と同じ DID。
+   * 署名済み VP Token（`typ=vp+jwt`）。要求の `response_type` が `vp_token` を含むときだけ付く。要求に `dcql_query` が
+   * あれば `verifiableCredential` に Enveloped VC を載せ、無ければ VC を含まない。`holder` は ID Token の `iss` と同じ DID。
    */
   readonly vpToken?: string;
   /** 要求の `state`（`vp_token` を要求したときだけ付く。RP へそのまま返す）。 */

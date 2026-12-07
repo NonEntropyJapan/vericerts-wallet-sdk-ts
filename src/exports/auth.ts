@@ -22,6 +22,7 @@ export type {
   PresentationInput,
   PresentationRequest,
   PresentationRequestV2,
+  ProcessSIOPv2Options,
   QueryableCredential,
   ReceivedCredential,
   RequestCredentialOptions,

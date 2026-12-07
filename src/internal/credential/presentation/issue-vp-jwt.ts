@@ -3,8 +3,9 @@
  *
  * `issue.ts` の `issuePresentation` は VP を `{ iss, iat, vp }` に包む JWT-VP（VC DM 1.1 形式・`typ=JWT`）で、
  * VC Data Model 2.0 の JOSE 表現（vc-jose-cose §3.1.2。`typ=vp+jwt`、ペイロードが VP そのもの）とは別物である。
- * 本関数は後者を作る（既存の `issuePresentation` は変えない）。VP は `holder` が自分の鍵で署名したことだけを示し、
- * `verifiableCredential` は持たない（SIOPv2 の anchor ログインが求める「資格を含まない VP」）。
+ * 本関数は後者を作る（既存の `issuePresentation` は変えない）。`issueVpJwtAsync` の VP は `holder` が自分の鍵で署名した
+ * ことだけを示し、`verifiableCredential` は持たない（SIOPv2 の anchor ログインが求める「資格を含まない VP」）。
+ * VC を載せるときは `issueVpJwtWithCredentialAsync`（`EnvelopedVerifiableCredential`）を使う。
  *
  * ペイロードは VP のクレームそのもの（`@context` / `type` / `holder`）に、OID4VP の verifier バインド
  * （`aud` = verifier の `client_id`、`nonce`）を足したもの。JWT の `vp` / `vc` クレームは持たない
@@ -20,6 +21,9 @@ import { type AnyCredentialSigner, buildJwsHeader } from '../vc/signer.js';
 
 /** VC Data Model 2.0 の `@context` 先頭要素（先頭でなければならない）。 */
 const VC_DATA_MODEL_V2_CONTEXT = 'https://www.w3.org/ns/credentials/v2';
+
+/** Enveloped VC の `id` の接頭辞（VC Data Model 2.0 §5.13 / vc-jose-cose §3.1.2。`application/vc+jwt` の data: URL）。 */
+const ENVELOPED_VC_ID_PREFIX = 'data:application/vc+jwt,';
 
 /** `issueVpJwtAsync` の入力（verifier バインド）。 */
 export interface IssueVpJwtOptions {
@@ -50,10 +54,54 @@ export async function issueVpJwtAsync(
   signer: AnyCredentialSigner<CredentialSignerAlg>,
   opts: IssueVpJwtOptions,
 ): Promise<string> {
+  return signVp(holder, signer, opts);
+}
+
+/** `issueVpJwtWithCredentialAsync` の入力（verifier バインド + 載せる VC）。 */
+export interface IssueVpJwtWithCredentialOptions extends IssueVpJwtOptions {
+  /** 載せる VC（JWT-VC のコンパクト JWS。署名済みのものをそのまま Enveloped VC の `id` に入れる）。 */
+  readonly credential: string;
+}
+
+/**
+ * VC を Enveloped VC として載せた VP を `vp+jwt`（コンパクト JWS）として署名する。
+ *
+ * `issueVpJwtAsync` と同じ header / payload（`holder` / `aud` / `nonce` の束縛も同じ）に、`verifiableCredential` を足す:
+ * `[{ '@context': ['https://www.w3.org/ns/credentials/v2'], type: ['EnvelopedVerifiableCredential'],
+ * id: 'data:application/vc+jwt,<credential>' }]`。VC は再署名・再エンコードせず、渡された JWT をそのまま載せる。
+ * JWT の `vp` / `vc` クレームは持たない（vc-jose-cose §3.1.1）。
+ *
+ * @param holder VP の `holder`（署名鍵に対応する DID）。
+ * @param signer 署名鍵（同期 / 非同期どちらも可）。
+ * @param opts audience / nonce / 載せる VC。
+ * @returns コンパクト `vp+jwt` 文字列。
+ * @throws 署名演算・外部署名呼び出しが失敗した場合（VericertsError、code `1020`）。
+ */
+export async function issueVpJwtWithCredentialAsync(
+  holder: string,
+  signer: AnyCredentialSigner<CredentialSignerAlg>,
+  opts: IssueVpJwtWithCredentialOptions,
+): Promise<string> {
+  return signVp(holder, signer, opts, [
+    {
+      '@context': [VC_DATA_MODEL_V2_CONTEXT],
+      type: ['EnvelopedVerifiableCredential'],
+      id: `${ENVELOPED_VC_ID_PREFIX}${opts.credential}`,
+    },
+  ]);
+}
+
+function signVp(
+  holder: string,
+  signer: AnyCredentialSigner<CredentialSignerAlg>,
+  opts: IssueVpJwtOptions,
+  verifiableCredential?: readonly object[],
+): Promise<string> {
   const payload = {
     '@context': [VC_DATA_MODEL_V2_CONTEXT],
     type: ['VerifiablePresentation'],
     holder,
+    ...(verifiableCredential === undefined ? {} : { verifiableCredential }),
     aud: opts.audience,
     nonce: opts.nonce,
   };
