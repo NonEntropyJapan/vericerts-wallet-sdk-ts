@@ -4,6 +4,7 @@
  * 試験提供中の Credential API は `@vericerts/vericerts-wallet-sdk/experimental` から利用できる。
  */
 
+export type { LimitDisclosure } from '../internal/credential/format-negotiation/types.js';
 export type {
   AnyCredentialSigner,
   AsyncCredentialSigner,
@@ -170,13 +171,13 @@ export {
   verifyPresentation,
   verifySdJwt,
 } from '../internal/credential/index.js';
-
 export {
   type AssertedVerifiableCredentialV2,
   assertVerifiableCredentialV2Members,
   VC_TYPE,
   VC_V2_CONTEXT,
 } from '../internal/credential/presentation/vc-assert.js';
+export type { TypeMetadataSchemaSource } from '../internal/credential/sdjwt/type-metadata/types.js';
 export { assertTimeClaims, resolveClockSkewSeconds } from '../internal/credential/time-claims.js';
 export {
   assertAlg,

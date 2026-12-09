@@ -129,6 +129,7 @@ export {
   verifySdJwtWithReplayGuard,
   vpNonceRetentionMs,
 } from '../internal/auth/index.js';
+export type { SubmitPresentationOptions } from '../internal/auth/oid4vp/oid4vp-submit.js';
 // DIF Presentation Exchange v2 の提示定義と提出データを扱う。DCQL は別の API で扱う。
 export type {
   Constraints,

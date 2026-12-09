@@ -41,12 +41,20 @@ export type {
   UpdateOptions,
   VerificationMethod,
 } from '../internal/identity/did.js';
+export type { RelationshipKey } from '../internal/identity/did-document-read.js';
 export type { ParsedDidEthr } from '../internal/identity/ethr/did-url.js';
 export { parseDidEthr } from '../internal/identity/ethr/did-url.js';
+export type {
+  AttributeChangeEvent,
+  Erc1056Events,
+  OwnerChangeEvent,
+} from '../internal/identity/ethr/events.js';
+export type { MethodEthrOptions } from '../internal/identity/ethr/method-ethr.js';
 export { MethodEthr, resolveDidEthr } from '../internal/identity/ethr/method-ethr.js';
 export type { Erc1056EventSource } from '../internal/identity/ethr/registry.js';
-export type { ParsedIpid } from '../internal/identity/ipid/did-ipid.js';
+export type { IpidIdKind, ParsedIpid } from '../internal/identity/ipid/did-ipid.js';
 export { parseDidIpid } from '../internal/identity/ipid/did-ipid.js';
+export type { IpidGatewayConfig } from '../internal/identity/ipid/gateway.js';
 export { MethodIpid } from '../internal/identity/ipid/method-ipid.js';
 export { createDidJwk, MethodJwk, resolveDidJwk } from '../internal/identity/jwk/method-jwk.js';
 export type { CreateDidJwtOptions, JwtAlg } from '../internal/identity/jwt/generate.js';
@@ -60,6 +68,7 @@ export {
   MethodPeer,
   resolveDidPeer,
 } from '../internal/identity/peer/method-peer.js';
+export type { DidPkhAccount } from '../internal/identity/pkh/method-pkh.js';
 export {
   createDidPkh,
   MethodPkh,
@@ -78,6 +87,18 @@ export {
   type ResolveDidWebDeps,
 } from '../internal/identity/web/did-web-cache.js';
 export { didWebToUrl, MethodWeb, resolveDidWeb } from '../internal/identity/web/method-web.js';
+export type {
+  WebVhLogEntry,
+  WebVhParameters,
+  WebVhProof,
+  WebVhWitnessParameter,
+} from '../internal/identity/webvh/codec.js';
+export type {
+  WebVhCreateDocument,
+  WebVhCreateOptions,
+  WebVhCreateResult,
+} from '../internal/identity/webvh/lifecycle/lifecycle.js';
+export type { WebVhUpdateOptions } from '../internal/identity/webvh/lifecycle/lifecycle-update.js';
 export {
   assertWebVhCandidateVerifies,
   collectWebVhWitnessProofs,
