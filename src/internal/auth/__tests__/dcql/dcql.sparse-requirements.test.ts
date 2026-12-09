@@ -32,8 +32,11 @@ function sparseQuery(): DcqlQuery {
 const PARSE_FAILED = ErrorCodes.OID4VP_REQUEST_PARSE_FAILED;
 
 afterEach(() => {
-  // biome-ignore lint/suspicious/noExplicitAny: テスト用の汚染の後始末。
-  delete (Array.prototype as any)[0];
+  // テストが載せた汚染（添字 0 / 1）を必ず戻す。残すと同じプロセスの後続テストが壊れる。
+  for (const index of [0, 1]) {
+    // biome-ignore lint/suspicious/noExplicitAny: テスト用の汚染の後始末。
+    delete (Array.prototype as any)[index];
+  }
 });
 
 describe('穴あきの要件配列は Array.prototype の汚染値を要件にしない', () => {
