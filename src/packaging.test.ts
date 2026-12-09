@@ -137,6 +137,24 @@ describe('experimental subpath contract', () => {
   });
 
   /**
+   * `./aa` と `./bitstring-status-list` は専用の CJS 出力にする。`_shared.cjs` には ethers・viem・permissionless が
+   * bundle されているので、picker にすると CJS の `require('…/aa')` が 3 つを読み込む。
+   * 到達性は `scripts/smoke-node.cjs` と `scripts/packed-consumer/bundle-boundary.mjs` が実成果物で検査する。
+   */
+  test('the CJS build emits ./aa as its own bundle and no picker for it', () => {
+    const builder = readFileSync(
+      new URL('../scripts/build-cjs-shared.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(builder).toContain("bundle('src/exports/aa.ts', 'dist/exports/aa.cjs')");
+    const pickers = readFileSync(
+      new URL('../scripts/emit-cjs-pickers.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(pickers).not.toMatch(/^\s*'aa',$/m);
+  });
+
+  /**
    * ESM は `--splitting` で共有チャンクを切り出すため、チャンク名に内容ハッシュが入る
    * （`dist/index-<hash>.js`）。`dist` を消さずに再ビルドすると**古いハッシュのチャンクが残り**、
    * `files` の `dist` がそれを公開 tarball に同梱してしまう。build の先頭で必ず消すこと。
@@ -229,5 +247,54 @@ describe('otel subpath contract', () => {
     // 共有バンドルのエントリ（cjs-entry.ts）に otel を含めると、メインの require が peer を要求する。
     const cjsEntry = readFileSync(new URL('./cjs-entry.ts', import.meta.url), 'utf8');
     expect(cjsEntry).not.toMatch(/^\s*import .* from '\.\/exports\/otel/m);
+  });
+});
+
+/**
+ * 依存の宣言を、配布物が実際に読むものに合わせる回帰テスト。
+ *
+ * `bun build` が bundle する依存（viem・permissionless・@scure/*・@zxcvbn-ts/*・jsonpath-plus）は
+ * 実行時に読まれないので、利用者の `npm install` へ持ち込まない（devDependencies）。実行時に残る
+ * 外部参照は `cbor-x`（CJS の `_shared.cjs`）・`@noble/curves`（公開型）・`@noble/hashes`（その依存）と、
+ * ESM の `.` / `./identity` / `./asset` が import する `ethers`（optional peer）だけ。
+ * 実 tarball のサイズと到達性は `scripts/packed-consumer/light.mjs` が検査する。
+ */
+describe('dependency declarations', () => {
+  const bundled = [
+    'viem',
+    'permissionless',
+    '@scure/base',
+    '@scure/bip32',
+    '@scure/bip39',
+    'jsonpath-plus',
+    '@zxcvbn-ts/core',
+    '@zxcvbn-ts/language-en',
+    '@zxcvbn-ts/language-common',
+  ];
+
+  test('runtime dependencies are only the packages the shipped files still reference', () => {
+    expect(Object.keys(pkg.dependencies).sort()).toEqual([
+      '@noble/curves',
+      '@noble/hashes',
+      'cbor-x',
+    ]);
+  });
+
+  test('bundled packages are build-time only', () => {
+    const dependencies = pkg.dependencies as Record<string, string>;
+    const devDependencies = pkg.devDependencies as Record<string, string>;
+    for (const name of bundled) {
+      expect(dependencies[name]).toBeUndefined();
+      expect(devDependencies[name]).toBeDefined();
+    }
+  });
+
+  test('ethers is an optional peer that is also installed for the build', () => {
+    const peers = pkg.peerDependencies as Record<string, string>;
+    const devDependencies = pkg.devDependencies as Record<string, string>;
+    expect(peers.ethers).toBe('^6.17.0');
+    expect(pkg.peerDependenciesMeta.ethers).toEqual({ optional: true });
+    expect(devDependencies.ethers).toBe(peers.ethers);
+    expect(pkg.scripts['build:js']).toContain('--external ethers');
   });
 });

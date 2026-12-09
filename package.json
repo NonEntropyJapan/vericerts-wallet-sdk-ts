@@ -36,6 +36,16 @@
       "require": "./dist/exports/aa.cjs",
       "default": "./dist/exports/aa.js"
     },
+    "./anchor": {
+      "types": {
+        "import": "./dist/exports/anchor.d.ts",
+        "require": "./dist/cjs-types/exports/anchor.d.ts",
+        "default": "./dist/exports/anchor.d.ts"
+      },
+      "import": "./dist/exports/anchor.js",
+      "require": "./dist/exports/anchor.cjs",
+      "default": "./dist/exports/anchor.js"
+    },
     "./asset": {
       "types": {
         "import": "./dist/exports/asset.d.ts",
@@ -214,7 +224,7 @@
   "scripts": {
     "build": "bun run build:clean && bun run build:js && bun run build:cjs && bun run build:types",
     "build:clean": "rm -rf ./dist",
-    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
+    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/anchor.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
     "build:cjs": "bun scripts/build-cjs-shared.mjs && bun build ./src/exports/otel.ts --outfile ./dist/exports/otel.cjs --target node --format cjs --external @opentelemetry/api --external @opentelemetry/api-logs --metafile=./.build-meta-otel.json && node scripts/emit-cjs-pickers.mjs",
     "build:types": "tsc -p tsconfig.build.json && node scripts/emit-cjs-types.mjs",
     "check": "biome check --config-path=./biome.json .",
@@ -240,7 +250,7 @@
     "gen:conformance-vectors": "bun run scripts/gen-conformance-vectors.ts",
     "check:conformance-vectors": "bun run scripts/gen-conformance-vectors.ts --check",
     "jwk-monitor": "node scripts/jwk-registry/monitor.mjs",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p examples/anchor-connect/tsconfig.json",
     "prepack": "bun run build && node scripts/gen-notice.mjs && bun run gen:sbom",
     "gen:sbom": "bun scripts/gen-sbom.mjs",
     "publish:dry-run": "npm publish --dry-run",
@@ -260,36 +270,40 @@
     "@opentelemetry/sdk-logs": "^0.222.0",
     "@opentelemetry/sdk-metrics": "^2.11.0",
     "@opentelemetry/sdk-trace-base": "^2.11.0",
+    "@scure/base": "^2.2.0",
+    "@scure/bip32": "^2.2.0",
+    "@scure/bip39": "^2.2.0",
     "@types/bun": "latest",
+    "@zxcvbn-ts/core": "^4.2.0",
+    "@zxcvbn-ts/language-common": "^4.1.3",
+    "@zxcvbn-ts/language-en": "^4.1.1",
     "ajv": "8.20.0",
-    "typescript": "5.9.3",
+    "ethers": "^6.17.0",
     "fast-xml-parser": "5.12.1",
-    "semver": "7.8.6"
+    "jsonpath-plus": "^10.4.0",
+    "permissionless": "^0.2.57",
+    "semver": "7.8.6",
+    "typescript": "5.9.3",
+    "viem": "^2.54.2"
   },
   "dependencies": {
     "@noble/curves": "^2.2.0",
     "@noble/hashes": "^2.2.0",
-    "@scure/base": "^2.2.0",
-    "@scure/bip32": "^2.2.0",
-    "@scure/bip39": "^2.2.0",
-    "@zxcvbn-ts/core": "^4.2.0",
-    "@zxcvbn-ts/language-common": "^4.1.3",
-    "@zxcvbn-ts/language-en": "^4.1.1",
-    "cbor-x": "^1.6.6",
-    "ethers": "^6.17.0",
-    "jsonpath-plus": "^10.4.0",
-    "permissionless": "^0.2.57",
-    "viem": "^2.54.2"
+    "cbor-x": "^1.6.6"
   },
   "peerDependencies": {
     "@opentelemetry/api": "^1.9.1",
-    "@opentelemetry/api-logs": "^0.222.0"
+    "@opentelemetry/api-logs": "^0.222.0",
+    "ethers": "^6.17.0"
   },
   "peerDependenciesMeta": {
     "@opentelemetry/api": {
       "optional": true
     },
     "@opentelemetry/api-logs": {
+      "optional": true
+    },
+    "ethers": {
       "optional": true
     }
   }

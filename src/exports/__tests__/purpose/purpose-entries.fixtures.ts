@@ -8,6 +8,7 @@ export const toSurfaceName = (entry: string): string =>
 
 export const PURPOSE_ENTRY_VALUES = {
   aa: ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey'],
+  anchor: ['createAnchorConnection'],
   'bitstring-status-list': [
     'BITSTRING_STATUS_LIST_CREDENTIAL_TYPE',
     'BITSTRING_STATUS_LIST_ENTRY_TYPE',
@@ -304,6 +305,7 @@ export const COMMON_SUBPATH_ONLY_VALUES: readonly string[] = [
 
 /** メインバレルとの同一参照を要求しないサブパス専用値。 */
 export const PURPOSE_SUBPATH_ONLY_VALUES = {
+  anchor: ['createAnchorConnection'],
   oid4vp: ['createDcqlWorkBudget', 'createPresentation', 'findMatchingCredentialIndexes'],
 } as const;
 

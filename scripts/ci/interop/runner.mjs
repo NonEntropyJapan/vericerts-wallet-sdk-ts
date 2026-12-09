@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { peerRequirement } from '../../packed-consumer/peer-requirement.mjs';
 import { installArgs } from '../../packed-consumer/process.mjs';
 import { COMMITTED_PROJECTION } from '../../packed-consumer/source-origin.mjs';
 import { artifactSubject, candidateSubject, verifyEnvelope } from '../candidate.mjs';
@@ -77,7 +78,13 @@ export function runPackageInterop({
     writeFileSync(path.join(consumer, 'package.json'), '{"private":true,"type":"module"}\n', {
       flag: 'wx',
     });
-    execute('npm', [...installArgs, artifact.tarball], consumer, { stdio: 'inherit' });
+    // ethers is an optional peer: the Interop drivers import the ESM `.` and `./identity` entries, which need it.
+    execute(
+      'npm',
+      [...installArgs, artifact.tarball, peerRequirement(artifact.tarball, 'ethers')],
+      consumer,
+      { stdio: 'inherit' },
+    );
     const sdk = path.join(consumer, 'node_modules/@vericerts/vericerts-wallet-sdk');
     assert.equal(realpathSync(sdk), sdk, 'Interop installed SDK is linked outside the consumer');
     assert.equal(existsSync(path.join(sdk, 'src')), false, 'Interop requires the packaged SDK');

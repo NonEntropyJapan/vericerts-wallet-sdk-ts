@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { boundarySupportFiles } from './boundary-files.mjs';
+import { checkLight } from './light.mjs';
 import { checkSdkSyntax } from './preflight.mjs';
 import { installArgs, run } from './process.mjs';
 import { checkTypes } from './types.mjs';
@@ -30,6 +31,8 @@ export function checkNode(root, tarball, pkg, typescript, bunVersion) {
     assert.equal(existsSync(join(consumer, 'node_modules', peer)), false);
   }
   checkSdkSyntax(consumer, installed);
+  // ESM `.` / `./identity` / `./asset` import ethers (optional peer); the full consumer provides it.
+  run('npm', [...installArgs, `ethers@${pkg.peerDependencies.ethers}`], consumer);
   for (const name of [
     'runtime.mjs',
     'runtime-node.mjs',
@@ -55,8 +58,10 @@ export function checkNode(root, tarball, pkg, typescript, bunVersion) {
   if (bunVersion)
     for (const format of ['esm', 'cjs']) execute('bun', ['runtime-bun.mjs', format, 'otel']);
   checkTypes(pkg, consumer, execute, true);
+  const lightConsumer = checkLight(root, tarball, pkg, typescript);
   return {
     status: 'passed',
+    lightConsumer,
     version: process.versions.node,
     formats: ['esm', 'cjs'],
     strictTypeModes: 5,

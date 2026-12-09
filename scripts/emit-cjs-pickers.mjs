@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * CJS の公開エントリ（`dist/index.cjs` / `dist/exports/<name>.cjs`。otel・bitstring-status-list を除くサブパス）を、
+ * CJS の公開エントリ（`dist/index.cjs` / `dist/exports/<name>.cjs`。otel・bitstring-status-list・aa を除くサブパス）を、
  * 共有バンドル `dist/_shared.cjs` から該当サーフェスを取り出すだけの picker として生成する。
  *
  * CJS バンドルを分けると `VericertsError` に別々のクラスが割り当てられる。
@@ -44,7 +44,7 @@ for (const key of Object.keys(surface)) {
 
 const SUBPATH_SURFACES = [
   'experimental',
-  'aa',
+  'anchor',
   'asset',
   'common',
   'credential',

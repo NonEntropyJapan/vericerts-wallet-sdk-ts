@@ -4,6 +4,7 @@
 
 export const SUBPATH_ONLY_ENTRY_TYPES = {
   aa: ['Hex', 'UserOperationV07', 'WebAuthnAssertion'],
+  anchor: ['AnchorConnection', 'AnchorConnectionOptions', 'AnchorReceiveOptions', 'AnchorWallet'],
   common: [
     'BodyLimitOptions',
     'CorrelationContext',
@@ -56,6 +57,7 @@ export const SUBPATH_ONLY_ENTRY_TYPES = {
     'LoaCheck',
     'PresentationMetadata',
     'PresentationRequest',
+    'ProcessSIOPv2Options',
     'QueryableCredential',
   ],
 } as const;

@@ -139,34 +139,62 @@ for (const [name, value] of Object.entries(bitstring)) assert.equal(value, sdk[n
 const cjsOutputs = JSON.parse(
   require('node:fs').readFileSync(path.join(__dirname, '..', '.build-meta-cjs.json'), 'utf8'),
 ).outputs;
+const HEAVY_CJS_PACKAGES = ['ethers', 'permissionless', 'viem'];
 function heavyCjsPackages(target) {
-  const inputs = Object.entries(cjsOutputs[target].inputs)
+  const source = readDist(target);
+  // `index.cjs` と `exports/<name>.cjs` の picker は emit-cjs-pickers.mjs の生成物で metafile に載らない。
+  // それ以外で metafile に無い出力は、bundle 済みの入力を確かめられないので失敗させる（fail-closed）。
+  if (cjsOutputs[target] === undefined) {
+    assert.match(source, /emit-cjs-pickers\.mjs/, `${target} is missing from .build-meta-cjs.json`);
+  }
+  const inputs = Object.entries(cjsOutputs[target]?.inputs ?? {})
     .filter(([, input]) => input.bytesInOutput > 0)
     .map(([file]) => `/${file}`);
-  const source = readDist(target);
-  return ['ethers', 'permissionless', 'viem'].filter(
+  return HEAVY_CJS_PACKAGES.filter(
     (name) =>
       inputs.some((file) => file.includes(`/node_modules/${name}/`)) ||
       new RegExp(`(?:require|import)\\(\\s*["']${name}(?:/|["'])`).test(source),
   );
 }
-const visited = new Set();
-function checkBitstringDependencies(module) {
-  if (visited.has(module.filename)) return;
-  visited.add(module.filename);
-  const target = path.relative(path.dirname(distPath), module.filename).split(path.sep).join('/');
-  if (target.startsWith('../')) {
-    assert.doesNotMatch(
-      module.filename.split(path.sep).join('/'),
-      /\/node_modules\/(?:ethers|permissionless|viem)\//,
-    );
-  } else {
-    assert.deepEqual(heavyCjsPackages(target), [], target);
-  }
-  for (const child of module.children) checkBitstringDependencies(child);
+/** `entry` から require でたどれる全ファイルに bundle 済み・require 済みの重い依存を集める。 */
+function reachableHeavyPackages(entry) {
+  const visited = new Set();
+  const heavy = new Set();
+  (function visit(module) {
+    if (visited.has(module.filename)) return;
+    visited.add(module.filename);
+    const target = path.relative(path.dirname(distPath), module.filename).split(path.sep).join('/');
+    if (target.startsWith('../')) {
+      const external = module.filename
+        .split(path.sep)
+        .join('/')
+        .match(/\/node_modules\/(ethers|permissionless|viem)\//);
+      if (external) heavy.add(external[1]);
+    } else {
+      for (const name of heavyCjsPackages(target)) heavy.add(name);
+    }
+    for (const child of module.children) visit(child);
+  })(entry);
+  return { files: visited.size, heavy: [...heavy].sort() };
 }
-checkBitstringDependencies(require.cache[bitstringPath]);
-assert.deepEqual(heavyCjsPackages('_shared.cjs'), ['ethers', 'permissionless', 'viem']);
+// `./bitstring-status-list` は専用の CJS 出力で、重い依存に到達しない。
+const bitstringDeps = reachableHeavyPackages(require.cache[bitstringPath]);
+assert.deepEqual(
+  bitstringDeps.heavy,
+  [],
+  'smoke failed: CJS ./bitstring-status-list reaches ethers / viem / permissionless',
+);
+// 対照: 検査が機能していること。メインの entry は同じ検査で 3 つとも検出する。
+const mainDeps = reachableHeavyPackages(require.cache[distPath]);
+assert.deepEqual(
+  mainDeps.heavy,
+  HEAVY_CJS_PACKAGES,
+  'smoke failed: the dependency check did not find ethers / viem / permissionless in the main entry (check is not working)',
+);
+console.log(
+  `cjs smoke: ./bitstring-status-list reaches ${bitstringDeps.files} file(s) with no ethers / viem / permissionless (main entry: ${mainDeps.files} files, heavy=${mainDeps.heavy.join(',')})`,
+);
+assert.deepEqual(heavyCjsPackages('_shared.cjs'), HEAVY_CJS_PACKAGES);
 const sharedBundle = readDist('_shared.cjs');
 assert.match(sharedBundle, /require\(["']cbor-x["']\)/);
 assert.ok(!sharedBundle.includes(path.resolve(__dirname, '..')), 'CJS bundle contains build path');
@@ -204,6 +232,48 @@ assert.equal(aaEntry.ENTRY_POINT_V07_ADDRESS, '0x0000000071727De22E5E9d8BAf0edAc
 for (const name of ['ENTRY_POINT_V07_ADDRESS', 'signUserOpWithPasskey']) {
   assert.equal(sdk[name], undefined, `./aa ${name} leaked into the main barrel`);
 }
+// ./aa は専用の CJS 出力（`dist/exports/aa.cjs`）で、`_shared.cjs` を経由せず ethers / viem / permissionless に
+// 到達しない。ESM の ./aa と同じ検査をかける（メイン entry が 3 つとも検出される対照は上で済み）。
+const aaDeps = reachableHeavyPackages(
+  require.cache[require.resolve('@vericerts/vericerts-wallet-sdk/aa')],
+);
+assert.deepEqual(aaDeps.heavy, [], 'smoke failed: CJS ./aa reaches ethers / viem / permissionless');
+// 専用出力でも VericertsError はメインと同じクラスで、`instanceof` が成立する。
+assert.throws(
+  () => aaEntry.signUserOpWithPasskey({}, { clientDataJSON: new Uint8Array(0) }, ''),
+  (error) => error instanceof sdk.VericertsError,
+);
+console.log(
+  `cjs smoke: ./aa reaches ${aaDeps.files} file(s) with no ethers / viem / permissionless`,
+);
+
+// サブパス専用の ./anchor。公開値が引けて、メインバレルへ流れていないこと。実際に接続を作り、
+// アンカー宛てでないログイン要求を拒否する（CJS の共有バンドル越しでも `VericertsError` が同一クラス）。
+const anchorEntry = require('@vericerts/vericerts-wallet-sdk/anchor');
+assert.deepEqual(Object.keys(anchorEntry), ['createAnchorConnection']);
+assert.equal(
+  sdk.createAnchorConnection,
+  undefined,
+  './anchor createAnchorConnection leaked into the main barrel',
+);
+const anchorConnection = anchorEntry.createAnchorConnection({
+  anchorDid: 'did:web:anchor.example.com',
+  anchorOrigin: 'https://anchor.example.com',
+});
+assert.equal(typeof anchorConnection.receiveOperatorCredential, 'function');
+assert.throws(
+  () =>
+    anchorConnection.assertAnchorLoginRequest({
+      response_type: 'vp_token id_token',
+      scope: 'openid',
+      client_id: 'https://other.example.com/login',
+      redirect_uri: 'https://other.example.com/login',
+      nonce: 'n',
+    }),
+  (error) =>
+    error instanceof sdk.VericertsError &&
+    error.code === sdk.ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
+);
 
 // exports マップの全 target が dist に実在し、npm pack の実配布にも含まれること。
 function checkExportTargets() {

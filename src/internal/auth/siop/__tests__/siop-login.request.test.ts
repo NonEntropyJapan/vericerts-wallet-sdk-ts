@@ -203,7 +203,7 @@ describe('vp_token を要求する要求を Wallet が返せるか（processSIOP
       { id_token_type: 'attester_signed_id_token' },
     ],
     // VC を求める要求に VC なしの VP を返すと、RP に黙って別物を渡す。評価できないので拒否する。
-    ['dcql_query を含む', { dcql_query: { credentials: [{ id: 'c', format: 'jwt_vc_json' }] } }],
+    // （`dcql_query` は評価できる。VC が無い・合致しないときの失敗は `siop-login.credential.test.ts` が固定する。）
     [
       'presentation_definition を含む',
       { presentation_definition: { id: 'pd', input_descriptors: [] } },

@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import * as cjsEntry from '../../cjs-entry';
 import * as sdk from '../../index';
 import * as aa from '../aa';
+import * as anchor from '../anchor';
 import * as asset from '../asset';
 import * as bitstringStatusList from '../bitstring-status-list';
 import * as common from '../common';
@@ -27,6 +28,7 @@ import { PURPOSE_ENTRIES, toSurfaceName } from './purpose/purpose-entries.fixtur
 
 const purposeBarrels = {
   aa,
+  anchor,
   asset,
   'bitstring-status-list': bitstringStatusList,
   common,
@@ -58,8 +60,8 @@ const surfaces: Record<string, [surface: object, barrel: object]> = {
 };
 
 describe('cjs-entry surfaces', () => {
-  test('用途別 entry 13 本をすべて検査対象にしている', () => {
-    expect(PURPOSE_ENTRIES).toHaveLength(13);
+  test('用途別 entry 14 本をすべて検査対象にしている', () => {
+    expect(PURPOSE_ENTRIES).toHaveLength(14);
     expect(Object.keys(purposeBarrels).sort()).toEqual([...PURPOSE_ENTRIES].sort());
   });
 

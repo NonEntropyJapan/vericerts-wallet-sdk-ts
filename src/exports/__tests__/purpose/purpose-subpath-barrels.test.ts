@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import * as sdk from '../../../index';
 import { createPresentation as createPresentationImpl } from '../../../internal/auth/create-presentation/index';
 import * as aaEntry from '../../aa';
+import * as anchorEntry from '../../anchor';
 import * as commonEntry from '../../common';
 import * as errorsEntry from '../../errors';
 import * as oid4vciEntry from '../../oid4vci';
@@ -19,9 +20,15 @@ import { SUBPATH_ONLY_ENTRY_TYPES } from './purpose-entry-types.fixtures';
  * `/common`、`/oid4vp`、`/oid4vci` の追加値と /aa はメインバレルへ流さない。
  */
 
-const SUBPATH_ONLY_ENTRIES = ['aa', 'common', 'oid4vci', 'oid4vp'] as const;
+const SUBPATH_ONLY_ENTRIES = ['aa', 'anchor', 'common', 'oid4vci', 'oid4vp'] as const;
 
-const entries = { aa: aaEntry, common: commonEntry, oid4vci: oid4vciEntry, oid4vp: oid4vpEntry };
+const entries = {
+  aa: aaEntry,
+  anchor: anchorEntry,
+  common: commonEntry,
+  oid4vci: oid4vciEntry,
+  oid4vp: oid4vpEntry,
+};
 
 const readExportsFile = (file: string): string =>
   readFileSync(new URL(`../../${file}`, import.meta.url), 'utf8');
@@ -40,7 +47,7 @@ const exportedNames = (source: string): string[] => [
 ];
 
 describe('subpath-only barrels', () => {
-  const expectedCounts = { aa: 5, common: 30, oid4vci: 32, oid4vp: 24 };
+  const expectedCounts = { aa: 5, anchor: 5, common: 30, oid4vci: 32, oid4vp: 25 };
 
   for (const name of SUBPATH_ONLY_ENTRIES) {
     test(`./${name} exports exactly the expected symbols (values + types = ${expectedCounts[name]})`, () => {
@@ -66,6 +73,7 @@ describe('subpath-only barrels', () => {
       for (const symbol of PURPOSE_ENTRY_VALUES[name]) {
         if (
           name === 'aa' ||
+          name === 'anchor' ||
           (name === 'common' && COMMON_SUBPATH_ONLY_VALUES.includes(symbol)) ||
           (name === 'oid4vp' &&
             PURPOSE_SUBPATH_ONLY_VALUES.oid4vp.some((value) => value === symbol)) ||
