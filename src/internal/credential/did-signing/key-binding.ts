@@ -22,6 +22,7 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import type { DidResolverLike } from '../../identity/bounded-resolver.js';
 import type { DIDDocument, PublicKeyJwk, VerificationMethod } from '../../identity/did.js';
 import {
+  type RelationshipKey,
   relationshipEntriesOf,
   relationshipId,
   verificationMethodsOf,
@@ -96,6 +97,18 @@ export function methodsInRelationship(
   document: DIDDocument,
   relationship: SigningRelationship,
 ): readonly { readonly id: string; readonly method: VerificationMethod }[] {
+  return methodsListedIn(document, relationship);
+}
+
+/**
+ * {@link methodsInRelationship} の、検証関係を限定しない版（`keyAgreement` など署名に使わない関係も読める）。
+ *
+ * 署名用の検証関係の型（{@link SigningRelationship}）を広げずに、署名以外の関係を読むための内部用。
+ */
+export function methodsListedIn(
+  document: DIDDocument,
+  relationship: RelationshipKey,
+): readonly { readonly id: string; readonly method: VerificationMethod }[] {
   const documentId = ownProperty<string>(document, 'id');
   const byId = new Map<string, VerificationMethod>();
   for (const method of verificationMethodsOf(document)) {
@@ -120,7 +133,7 @@ export function methodsInRelationship(
 }
 
 /** 検証メソッドの公開鍵を JWK にする。JWK にできない表現・未対応の鍵は `undefined`（照合対象外）。 */
-function methodJwk(method: VerificationMethod): PublicKeyJwk | undefined {
+export function methodJwk(method: VerificationMethod): PublicKeyJwk | undefined {
   try {
     return verificationMethodToJwk(method);
   } catch (error) {

@@ -24,8 +24,12 @@
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import type { DidResolverLike } from '../../identity/bounded-resolver.js';
-import type { DIDDocument, PublicKeyJwk } from '../../identity/did.js';
-import { controllersOf, relationshipEntriesOf } from '../../identity/did-document-read.js';
+import type { DIDDocument, PublicKeyJwk, VerificationMethod } from '../../identity/did.js';
+import {
+  controllersOf,
+  relationshipEntriesOf,
+  verificationMethodsOf,
+} from '../../identity/did-document-read.js';
 import type { KeyManager } from '../../keymanager/keymanager.js';
 import type { PersonaMetadata } from '../../persona/types.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
@@ -39,8 +43,15 @@ import {
   documentIdMatches,
   inlineExternalMethods,
 } from './external-methods.js';
-import { findHeldKeyInDocument, type SigningRelationship } from './key-binding.js';
+import {
+  findHeldKeyInDocument,
+  methodJwk,
+  methodsListedIn,
+  SIGNING_RELATIONSHIPS,
+  type SigningRelationship,
+} from './key-binding.js';
 import { didKeyKid, resolvePersonaKey } from './persona-signer.js';
+import { samePublicKeyJwk } from './public-key-jwk.js';
 
 /** Controller 関係の根拠。 */
 export type DelegationControlBasis = 'controller' | 'capabilityDelegation';
@@ -203,6 +214,93 @@ export async function verifyDelegatedKey(
   });
   const match = findHeldKeyInDocument(document, publicKeyJwk, { relationship });
   return { ...control, kid: match.kid, alg: match.alg };
+}
+
+/** `verifyDelegatedKeyAgreement` の入力。 */
+export interface DelegatedKeyAgreementInput {
+  /** 委任先 DID `D`。 */
+  readonly delegatedDid: string;
+  /** controller 側（ペルソナ）の DID `P`。 */
+  readonly controllerDid: string;
+}
+
+/** 委任先 DID の `keyAgreement` に保持鍵が載っていることまで確認できた結果。 */
+export interface DelegatedKeyAgreementMatch extends DelegationControl {
+  /** 保持鍵と同じ公開鍵の検証メソッドの DID URL（`keyAgreement` に載っているもの）。 */
+  readonly kid: string;
+}
+
+/** 保持鍵が `keyAgreement` 以外（`verificationMethod` / `authentication` / `assertionMethod`）には載っているか。 */
+function heldKeyListedElsewhere(document: DIDDocument, publicKeyJwk: PublicKeyJwk): boolean {
+  const holds = (method: VerificationMethod): boolean => {
+    const jwk = methodJwk(method);
+    return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
+  };
+  return (
+    verificationMethodsOf(document).some(holds) ||
+    SIGNING_RELATIONSHIPS.some((relationship) =>
+      methodsListedIn(document, relationship).some(({ method }) => holds(method)),
+    )
+  );
+}
+
+/**
+ * controller 関係に加えて、委任先 DID の `keyAgreement`（DID Core §5.3.4）に保持鍵 `K` と同じ検証メソッドが載っていることを
+ * 確かめる（DIDComm v2.1: authcrypt の送信者鍵は `from` DID の `keyAgreement` に載っていなければならない）。
+ *
+ * {@link verifyDelegatedKey} と同じ経路で `D` を**毎回**解決し直し（キャッシュなし）、同じ規則で controller 関係を確かめる。
+ * `keyAgreement` は署名に使わない関係なので、{@link SigningRelationship} には足さない（`keyAgreement` の鍵は署名鍵として
+ * 選ばれない）。`keyAgreement` の値は、`D` に埋め込まれた検証メソッド・`D` の `verificationMethod` への参照・他 DID の検証メソッドへの
+ * DID URL 参照のいずれでもよい（他 DID への参照は {@link inlineExternalMethods} で辿る）。
+ *
+ * 対象の鍵は P-256（SDK の DIDComm の鍵合意は P-256）。`D` に自分の DID へ縮退する経路は無い。
+ *
+ * @param resolver DID Resolver（キャッシュしないこと）。
+ * @param input 委任先 DID・controller DID。
+ * @param publicKeyJwk 保持している鍵合意用の公開鍵 JWK `K`（EC P-256）。
+ * @returns `keyAgreement` に載っている `K` の検証メソッドの DID URL（`kid`）・controller 関係の根拠・今回解決した DID Document。
+ * @throws {@link verifyDelegationControl} の失敗に加え、`K` が `keyAgreement` に無い（VericertsError、code `2017`。
+ *         `context.reason`: `no_matching_verification_method` / `relationship_not_granted`、`context.relationship` = `keyAgreement`）、
+ *         `K` が P-256 でない（`1030`）。
+ */
+export async function verifyDelegatedKeyAgreement(
+  resolver: DidResolverLike,
+  input: DelegatedKeyAgreementInput,
+  publicKeyJwk: PublicKeyJwk,
+): Promise<DelegatedKeyAgreementMatch> {
+  if (
+    ownProperty<unknown>(publicKeyJwk, 'kty') !== 'EC' ||
+    ownProperty<unknown>(publicKeyJwk, 'crv') !== 'P-256'
+  ) {
+    throw new VericertsError(ErrorCodes.UNSUPPORTED_ALGORITHM);
+  }
+  // 1 回の検証操作で他 DID への参照を辿る件数は、controller 関係の判定と `keyAgreement` の解決で 1 つの予算を共有する。
+  const budget = createDereferenceBudget();
+  const control = await verifyDelegationControl(
+    resolver,
+    input.delegatedDid,
+    input.controllerDid,
+    budget,
+  );
+  const document = await inlineExternalMethods(resolver, control.document, 'keyAgreement', {
+    all: true,
+    budget,
+  });
+  const found = methodsListedIn(document, 'keyAgreement').find(({ method }) => {
+    const jwk = methodJwk(method);
+    return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
+  });
+  if (found !== undefined) {
+    return { ...control, kid: found.id };
+  }
+  throw new VericertsError(ErrorCodes.DID_KEY_MISMATCH, {
+    context: {
+      reason: heldKeyListedElsewhere(document, publicKeyJwk)
+        ? 'relationship_not_granted'
+        : 'no_matching_verification_method',
+      relationship: 'keyAgreement',
+    },
+  });
 }
 
 /**

@@ -6,11 +6,14 @@
  * `did_signMessage` のコンパクト JWS、DID Document / did:web `did.json` の書き出しを提供する。
  *
  * 委任 DID: DID Core の `controller` / `capabilityDelegation` / `authentication` だけによる controller 検証と、
- * 委任先 DID として署名する署名鍵の解決（`verifyDelegationControl` / `resolveDelegatedSigner`）、他 DID の検証メソッドへの
+ * 委任先 DID として署名する署名鍵の解決（`verifyDelegationControl` / `resolveDelegatedSigner`）、
+ * 委任先 DID の `keyAgreement` に保持鍵が載っていることの確認（`verifyDelegatedKeyAgreement`。署名には使えない）、他 DID の検証メソッドへの
  * 参照の解決（`inlineExternalMethods`）。検証側は既存の `verifyPresentation` / `verifyMessageJws` / `verifyIDToken`。
  */
 
 export type {
+  DelegatedKeyAgreementInput,
+  DelegatedKeyAgreementMatch,
   DelegatedKeyInput,
   DelegatedKeyMatch,
   DelegatedSigner,
@@ -54,6 +57,7 @@ export {
   serializeDidDocument,
   signMessageJws,
   verifyDelegatedKey,
+  verifyDelegatedKeyAgreement,
   verifyDelegationControl,
   verifyHeldKeyAgainstDid,
   verifyMessageJws,

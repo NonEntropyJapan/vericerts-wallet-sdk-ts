@@ -14,6 +14,8 @@
 
 export { requireStandardSigner } from '../vc/signer.js';
 export type {
+  DelegatedKeyAgreementInput,
+  DelegatedKeyAgreementMatch,
   DelegatedKeyInput,
   DelegatedKeyMatch,
   DelegatedSigner,
@@ -24,6 +26,7 @@ export type {
 export {
   resolveDelegatedSigner,
   verifyDelegatedKey,
+  verifyDelegatedKeyAgreement,
   verifyDelegationControl,
 } from './delegation.js';
 export type { DidCoreDocumentInput, DidWebExport, DidWebLocation } from './did-document-export.js';
