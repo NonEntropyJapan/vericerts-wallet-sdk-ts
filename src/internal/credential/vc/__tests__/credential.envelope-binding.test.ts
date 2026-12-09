@@ -11,6 +11,7 @@ import { describe, expect, it } from 'bun:test';
 import { base64urlnopad } from '@scure/base';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { PublicKeyJwk } from '../../../identity/did.js';
+import { BitstringStatusList } from '../../../issuer/bitstring-status-list/list.js';
 import { getP256PublicKey } from '../../../keymanager/signer.js';
 import { issueCredential } from '../issue.js';
 import { createPrivateKeySigner } from '../signer.js';
@@ -212,5 +213,164 @@ describe('verifyCredential envelope↔body 自己整合', () => {
     expect(() => verify(signPayload(payload))).toThrow(
       new VericertsError(ErrorCodes.VC_SCHEMA_INVALID),
     );
+  });
+});
+
+/**
+ * anchor 形（VCDM 2.0 の flat 形 `vc+jwt`）の運営 VC・失効リスト VC の fixture。
+ *
+ * anchor は JWT の envelope（`iss` / `sub` / `jti` / `nbf` / `exp`）を VC 本体と完全にそろえて載せる。
+ * wallet は `assertEnvelopeBinding` を緩めない（envelope を欠く VC は拒否する）ため、anchor 形が
+ * `verifyCredential` を通り続けることと、envelope が欠落・不一致の形が 3002 で拒否されることを固定する。
+ */
+describe('verifyCredential anchor 形 fixture（flat / typ: vc+jwt）', () => {
+  const jwk = toJwk(getP256PublicKey(P256_KEY, false), 'P-256');
+  const signer = createPrivateKeySigner(P256_KEY, 'ES256');
+
+  const ANCHOR_ISSUER = 'did:web:anchor.example';
+  const STATUS_URL = 'https://anchor.example/status/operator/1';
+  const OPERATOR_ID = 'urn:uuid:7f3c1e52-0b1a-4c57-9a55-3d2f5f0c9a11';
+  /** 発行時刻（エポック秒）。 */
+  const ISSUED = 1_767_222_000;
+  /** 検証時刻。anchor の `exp` が短い不正な形（発行 + 300 秒）でも期限切れにならない発行直後。 */
+  const AT = ISSUED + 100;
+  const YEAR = 365 * 86_400;
+  /** `validFrom` はミリ秒付き ISO（`Date#toISOString`）。`nbf` は floor で秒に落とす。 */
+  const validFrom = new Date(ISSUED * 1000 + 250).toISOString();
+  /** `validUntil` もミリ秒付き。`exp` = floor(`validUntil`) と秒まで一致させる。 */
+  const validUntil = new Date((ISSUED + YEAR) * 1000 + 750).toISOString();
+
+  function signAnchor(payload: Record<string, unknown>): string {
+    const text = (value: unknown): string =>
+      base64urlnopad.encode(new TextEncoder().encode(JSON.stringify(value)));
+    const signingInput = `${text({ alg: 'ES256', typ: 'vc+jwt' })}.${text(payload)}`;
+    const signature = signer.sign(new TextEncoder().encode(signingInput));
+    return `${signingInput}.${base64urlnopad.encode(signature)}`;
+  }
+
+  /** 運営 VC（`credentialStatus` あり）の payload。envelope は本体とそろえてある。 */
+  function operatorPayload(): Record<string, unknown> {
+    return {
+      iss: ANCHOR_ISSUER,
+      sub: 'did:web:operator.example',
+      jti: OPERATOR_ID,
+      nbf: ISSUED,
+      exp: ISSUED + YEAR,
+      iat: ISSUED,
+      '@context': ['https://www.w3.org/ns/credentials/v2'],
+      id: OPERATOR_ID,
+      type: ['VerifiableCredential', 'OperatorCredential'],
+      issuer: ANCHOR_ISSUER,
+      validFrom,
+      validUntil,
+      credentialSubject: {
+        id: 'did:web:operator.example',
+        name: 'Example Operator',
+      },
+      credentialStatus: {
+        id: `${STATUS_URL}#7`,
+        type: 'BitstringStatusListEntry',
+        statusPurpose: 'revocation',
+        statusListIndex: '7',
+        statusListCredential: STATUS_URL,
+      },
+    };
+  }
+
+  /** 失効リスト VC（`BitstringStatusListCredential`）の payload。`ttl` は有効期間ではない。 */
+  async function statusListPayload(): Promise<Record<string, unknown>> {
+    const list = BitstringStatusList.create('revocation', 1, 131_072);
+    list.set(7, 1);
+    return {
+      iss: ANCHOR_ISSUER,
+      sub: `${STATUS_URL}#list`,
+      jti: STATUS_URL,
+      nbf: ISSUED,
+      exp: ISSUED + YEAR,
+      iat: ISSUED,
+      '@context': ['https://www.w3.org/ns/credentials/v2'],
+      id: STATUS_URL,
+      type: ['VerifiableCredential', 'BitstringStatusListCredential'],
+      issuer: ANCHOR_ISSUER,
+      validFrom,
+      validUntil,
+      credentialSubject: {
+        id: `${STATUS_URL}#list`,
+        type: 'BitstringStatusList',
+        statusPurpose: 'revocation',
+        encodedList: await list.encode(),
+        ttl: 300_000,
+      },
+    };
+  }
+
+  const verify = (jwt: string) =>
+    verifyCredential(jwt, { key: { publicKeyJwk: jwk }, nowSeconds: AT });
+  const schemaInvalid = new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);
+  const ENVELOPE_CLAIMS = ['iss', 'sub', 'jti', 'nbf', 'exp'] as const;
+
+  it('運営 VC fixture は verifyCredential を通る（vc+jwt・flat・envelope が本体と一致）', () => {
+    const result = verify(signAnchor(operatorPayload()));
+    expect(result.header.typ).toBe('vc+jwt');
+    expect(result.payload.vc).toBeUndefined();
+    expect(result.payload.iss).toBe(ANCHOR_ISSUER);
+    expect(result.payload.jti).toBe(OPERATOR_ID);
+    expect(result.payload.nbf).toBe(Math.floor(Date.parse(validFrom) / 1000));
+    expect(result.payload.exp).toBe(Math.floor(Date.parse(validUntil) / 1000));
+  });
+
+  it('失効リスト VC fixture は verifyCredential を通る（ttl: 300000 は exp に影響しない）', async () => {
+    const result = verify(signAnchor(await statusListPayload()));
+    expect(result.header.typ).toBe('vc+jwt');
+    expect(result.payload.vc).toBeUndefined();
+    expect(result.payload.credentialSubject).toMatchObject({ ttl: 300_000 });
+    expect(result.payload.jti).toBe(STATUS_URL);
+    // `exp` = floor(`validUntil`) = 発行 + 365 日。ttl（5 分）の値にはならない。
+    expect(result.payload.exp).toBe(ISSUED + YEAR);
+    expect(result.payload.exp).not.toBe(ISSUED + 300);
+  });
+
+  it('envelope クレームを欠いた運営 VC は 3002（クレームごと・全欠落とも）', () => {
+    for (const claim of ENVELOPE_CLAIMS) {
+      const payload = operatorPayload();
+      delete payload[claim];
+      expect(() => verify(signAnchor(payload))).toThrow(schemaInvalid);
+    }
+    const bare = operatorPayload();
+    for (const claim of ENVELOPE_CLAIMS) {
+      delete bare[claim];
+    }
+    expect(() => verify(signAnchor(bare))).toThrow(schemaInvalid);
+  });
+
+  it('envelope クレームを欠いた失効リスト VC は 3002（クレームごと・全欠落とも）', async () => {
+    for (const claim of ENVELOPE_CLAIMS) {
+      const payload = await statusListPayload();
+      delete payload[claim];
+      expect(() => verify(signAnchor(payload))).toThrow(schemaInvalid);
+    }
+    const bare = await statusListPayload();
+    for (const claim of ENVELOPE_CLAIMS) {
+      delete bare[claim];
+    }
+    expect(() => verify(signAnchor(bare))).toThrow(schemaInvalid);
+  });
+
+  it('exp ≠ floor(validUntil) の失効リスト VC は 3002（ttl を exp に入れた形）', async () => {
+    const payload = await statusListPayload();
+    payload.exp = ISSUED + 300;
+    expect(() => verify(signAnchor(payload))).toThrow(schemaInvalid);
+  });
+
+  it('exp ≠ floor(validUntil) の運営 VC は 3002（秒の差でも拒否）', () => {
+    const payload = operatorPayload();
+    payload.exp = ISSUED + YEAR + 1;
+    expect(() => verify(signAnchor(payload))).toThrow(schemaInvalid);
+  });
+
+  it('jti ≠ id の失効リスト VC は 3002', async () => {
+    const payload = await statusListPayload();
+    payload.jti = 'https://anchor.example/status/operator/2';
+    expect(() => verify(signAnchor(payload))).toThrow(schemaInvalid);
   });
 });

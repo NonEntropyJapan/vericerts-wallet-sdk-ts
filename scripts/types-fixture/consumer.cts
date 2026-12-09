@@ -234,7 +234,14 @@ void [anchorReceive, walletAsAnchorWallet];
 const bitstringEntryType: 'BitstringStatusListEntry' = BITSTRING_STATUS_LIST_ENTRY_TYPE;
 const bitstringCheck: (...args: Parameters<typeof checkBitstringStatus>) => BitstringStatusResult =
   checkBitstringStatus;
-void [bitstringEntryType, bitstringCheck];
+// 発行オプション。`statusListTtlMs`（キャッシュのヒント。ミリ秒）と `ttlSeconds`（有効期間。秒）は別の引数。
+const bitstringSignOptions: bitstringStatusList.BitstringStatusListCredentialOptions = {
+  id: 'https://issuer.example/status/1',
+  issuer: 'did:web:issuer.example',
+  ttlSeconds: 365 * 86_400,
+  statusListTtlMs: 300_000,
+};
+void [bitstringEntryType, bitstringCheck, bitstringSignOptions];
 
 export const entries = {
   main,
