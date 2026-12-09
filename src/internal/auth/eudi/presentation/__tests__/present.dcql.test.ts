@@ -357,3 +357,69 @@ describe('dcql_query を持たない要求の vp_token は変わらない', () =
     expect(stub.calls).toHaveLength(0);
   });
 });
+
+describe('claim_sets で採られなかったクレームは開示されない（#30）', () => {
+  const claimSetQuery = (sets: string[][]) => ({
+    credentials: [
+      {
+        ...q('diploma', EAA_VCT),
+        claims: [
+          { id: 'deg', path: ['degree'] },
+          { id: 'inst', path: ['institution'] },
+        ],
+        claim_sets: sets,
+      },
+    ],
+  });
+  const disclosed = (token: string) =>
+    parseSdJwt(token)
+      .disclosures.map((d) => d.claimName)
+      .sort();
+
+  test('同意範囲（全クレーム）に入っていても、採った組に含まれないクレームは Disclosure から外れる', async () => {
+    const stub = createSubmitStub();
+    // 先頭の組 ['deg'] が満たせるので採られ、'institution' は同意範囲内でも開示されない。
+    await presentEAACredential(
+      dcqlRequestURI(claimSetQuery([['deg'], ['inst']])),
+      EAA_VCT,
+      [eaaCredential()],
+      presentDeps(stub.fetchImpl),
+    );
+    expect(disclosed(submittedVpTokenObject(stub.calls[0]).diploma as string)).toEqual(['degree']);
+  });
+
+  test('先頭の組を満たせなければ次の組のクレームだけを開示する', async () => {
+    const stub = createSubmitStub();
+    const onlyInstitution = eaaOf(EAA_VCT, { institution: 'UniRoma' });
+    await presentEAACredential(
+      dcqlRequestURI(claimSetQuery([['deg'], ['inst']])),
+      EAA_VCT,
+      [onlyInstitution],
+      presentDeps(stub.fetchImpl),
+    );
+    expect(disclosed(submittedVpTokenObject(stub.calls[0]).diploma as string)).toEqual([
+      'institution',
+    ]);
+  });
+
+  test('claim_sets を持たない要件は従来どおり同意範囲をそのまま開示する', async () => {
+    const stub = createSubmitStub();
+    await presentEAACredential(
+      dcqlRequestURI({
+        credentials: [
+          {
+            ...q('diploma', EAA_VCT),
+            claims: [{ path: ['degree'] }],
+          },
+        ],
+      }),
+      EAA_VCT,
+      [eaaCredential()],
+      presentDeps(stub.fetchImpl),
+    );
+    expect(disclosed(submittedVpTokenObject(stub.calls[0]).diploma as string)).toEqual([
+      'degree',
+      'institution',
+    ]);
+  });
+});

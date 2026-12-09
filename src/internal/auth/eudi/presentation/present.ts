@@ -52,8 +52,13 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { EAACredential, PIDAttributeName, PIDCredential } from '../../../eudi/pid/index.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
-import type { DcqlQuery } from '../../dcql/dcql.js';
-import { type DcqlSelection, planDcqlPresentation, resolveDcqlSelection } from '../../dcql/plan.js';
+import type { DcqlClaim, DcqlQuery } from '../../dcql/dcql.js';
+import {
+  type DcqlCandidate,
+  type DcqlSelection,
+  planDcqlPresentation,
+  resolveDcqlSelection,
+} from '../../dcql/plan.js';
 import { parsePresentationRequest } from '../../jar/index.js';
 import { FORMAT_SD_JWT_VC_DC, toQueryableFromSdJwt } from '../../matcher.js';
 import { buildVPToken, type SdJwtPresentationInput } from '../../oid4vp/oid4vp.js';
@@ -163,11 +168,58 @@ function presentationInputs(
     dcqlQuery,
     sources.map((source) => toQueryableFromSdJwt(source.sdJwt)),
   );
-  return resolveDcqlSelection(plan, selection).presentations.flatMap((presentation) =>
-    presentation.credentialIndexes.map((index) =>
-      toInput(sources[index] as PresentationSource, presentation.queryId),
-    ),
+  return resolveDcqlSelection(plan, selection).presentations.flatMap((presentation) => {
+    const query = plan.queries.find((entry) => entry.queryId === presentation.queryId);
+    return presentation.credentialIndexes.map((index) => {
+      const source = sources[index] as PresentationSource;
+      const candidate = query?.candidates.find((entry) => entry.credentialIndex === index);
+      const omitted = unchosenTopLevelClaims(dcqlQuery, presentation.queryId, candidate);
+      return toInput(
+        omitted.size === 0
+          ? source
+          : {
+              ...source,
+              disclosedClaims: source.disclosedClaims.filter((claim) => !omitted.has(claim)),
+            },
+        presentation.queryId,
+      );
+    });
+  });
+}
+
+/**
+ * `claim_sets` で採られなかったクレームの最上位キー（開示から外す対象）。
+ *
+ * 採った組に含まれないクレーム（OID4VP §6.4.1）は開示しない。要件が `claim_sets` を持つときだけ、要件の全
+ * `claims[].path` の先頭キー（文字列）から、採った組の先頭キーを除いたものを返す。採った組と同じ先頭キーを
+ * 持つクレームは残る（開示の単位は最上位のクレーム名）。`claim_sets` を持たない要件は何も外さない。
+ */
+function unchosenTopLevelClaims(
+  dcqlQuery: DcqlQuery,
+  queryId: string,
+  candidate: DcqlCandidate | undefined,
+): ReadonlySet<string> {
+  const requirement = dcqlQuery.credentials.find(
+    (entry) => ownProperty<string>(entry, 'id') === queryId,
   );
+  if (
+    requirement === undefined ||
+    candidate === undefined ||
+    ownProperty<unknown>(requirement, 'claim_sets') === undefined
+  ) {
+    return new Set();
+  }
+  const topLevel = (path: readonly unknown[]): string | undefined =>
+    typeof path[0] === 'string' ? path[0] : undefined;
+  const chosen = new Set(candidate.matchedClaimPaths.map(topLevel));
+  const omitted = new Set<string>();
+  for (const claim of ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? []) {
+    const key = topLevel(ownProperty<readonly unknown[]>(claim, 'path') ?? []);
+    if (key !== undefined && !chosen.has(key)) {
+      omitted.add(key);
+    }
+  }
+  return omitted;
 }
 
 /** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
