@@ -39,7 +39,7 @@ const ALLOWED_CONTENT_TYPES: readonly string[] = [
 export interface ResolveDidEbsiOptions {
   /** ノードのベース URL（`https://api-<env>.ebsi.<運営者のドメイン>`。`https:` のみ）。 */
   readonly apiUrl: string;
-  /** 時点指定（ISO 8601、オフセット必須）。VC の検証では発行時点（`validFrom` / `iat`）を渡す。 */
+  /** 時点指定（ISO 8601、オフセット必須）。VC の検証では呼び出し側が明示した `verificationTime` だけを渡す（署名前の `validFrom` / `iat` / `nbf` は使わない）。 */
   readonly validAt?: string;
   /** 取得に使う fetch 実装（未指定ならグローバル `fetch`）。 */
   readonly fetchFn?: typeof fetch;
@@ -185,7 +185,7 @@ export class MethodEbsi implements DIDMethod {
   }
 
   /**
-   * 指定時点（ISO 8601、オフセット必須）の DID Document を返す。VC の検証では発行時点で解決する。
+   * 指定時点（ISO 8601、オフセット必須）の DID Document を返す。VC の検証では呼び出し側が明示した `verificationTime` で解決する（署名前の `validFrom` / `iat` / `nbf` は使わない）。
    * キャッシュのキーは `(did, validAt)`。
    */
   async resolveAt(

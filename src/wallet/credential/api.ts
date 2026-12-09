@@ -71,6 +71,16 @@ export type VerifySdJwtFacadeOptions = Omit<VerifySdJwtOptions, 'issuerKey'> & {
   readonly replayWindowSeconds?: number;
   /** 初見 nonce を記録する際の保持期間（ms）。 */
   readonly nonceTtlMs?: number;
+  /**
+   * 検証時点（ISO 8601、`Z` または ±hh:mm のオフセット必須）。did:ebsi のみ、この時点の DID Document で Issuer 鍵を解決する。
+   * 呼び出し側が明示した値だけを信頼する。署名前の `iat` / `nbf` / `validFrom` は DID 解決の時刻に使わない
+   * （攻撃者が制御でき、失効済みの鍵を失効前の時点で解決させられるため）。未指定なら現在時点で解決する。
+   * **時刻クレーム（`exp` 等）の評価時刻は `nowSeconds` であり、本オプションは変えない**
+   * （過去時点の検証で両方そろえたいときは呼び出し側が `nowSeconds` も指定する）。
+   * 他の DID メソッドでは時点が使われない（現在時点で解決する）。形式不正は解決の前に 2001
+   * （`context.reason: "invalid_verification_time"`）で拒否する。
+   */
+  readonly verificationTime?: string;
 };
 
 /**

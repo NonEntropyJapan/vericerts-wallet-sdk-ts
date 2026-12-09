@@ -5,6 +5,7 @@
 ### Added
 
 - Public entries now export names that public signatures already used but that could not be imported by name: `Logger`, `LogAttributes`, `LogValue`, `Metrics`, `Counter`, `Gauge`, `Histogram`, `Labels`, `Tracer`, `Span`, `SpanOptions`, `Attributes`, `AttributeValue`, `DidApi` and `ImportMnemonicOptions` (main entry, via `exports/wallet.ts`); `createDereferenceBudget` and `DereferenceBudget` (main entry, via `exports/did-signing.ts`); `updateKeyHash` (main entry and `./identity`); and the type `MatchCredentialsOptions` (`./experimental`).
+- `verificationTime` option on `verifyCredentialStrict` / `verifyCredential` (`VerifyCredentialFacadeOptions`) and `verifySdJwt` (`VerifySdJwtFacadeOptions`): an ISO 8601 time with a `Z` or `±hh:mm` offset. For did:ebsi issuers the issuer key is resolved from the DID Document valid at that time (`MethodEbsi.resolveAt`, cached per time). Only the time the caller passes is trusted; the pre-signature `iat` / `nbf` / `validFrom` are never used as a DID resolution time. Without it, resolution is unchanged (current time). A malformed value is rejected with `2001` (`context.reason: "invalid_verification_time"`) before any resolution, for every DID method. Time claims such as `exp` are still evaluated at `nowSeconds`. `Resolver.resolveAt` and the optional `DidResolverLike.resolveAt` carry the capability; resolvers and methods without it fall back to `resolve`. DID methods referenced from the issuer's verification relationships are still resolved at the current time.
 
 ### Changed
 
