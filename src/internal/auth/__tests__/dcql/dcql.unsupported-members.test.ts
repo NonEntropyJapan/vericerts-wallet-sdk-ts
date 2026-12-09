@@ -47,10 +47,6 @@ describe('parseDcqlQuery: 評価できない条件は 8030（unsupported_dcql_me
     expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', meta }] });
   });
 
-  it.each(['claim_sets'])('要件の %s', (member) => {
-    expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', [member]: [] }] });
-  });
-
   // `multiple: true`（複数提示の要求）は評価できないので拒否する。boolean 以外も意味を決められない
   // 以上は拒否する。いっぽう `false` は既定値と同じで要求を緩めないので受理する。
   it.each([true, 'yes', 1])('要件の multiple: %p は拒否する', (multiple) => {

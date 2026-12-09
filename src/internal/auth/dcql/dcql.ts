@@ -12,8 +12,10 @@
  *   移行期間中は旧 `vc+sd-jwt` も受理する（`sdjwt/typ.ts` が SSOT）。
  * - `meta.vct_values`: SD-JWT VC の `vct` がいずれかに一致すること（指定時）。
  * - `meta.type_values`: W3C VC の `type` が、内側配列のいずれか 1 つを包含すること（指定時）。
- * - `claims[].path`: JSONPath 風のキー配列で辿ったクレームが存在すること。`values` 指定時は
- *   その値のいずれかに一致すること。
+ * - `claims[].path`: OID4VP §7 の Claims Path Pointer（文字列 = オブジェクトのキー、非負整数 = 配列の添字、
+ *   `null` = 配列の全要素）で辿ったクレームが存在すること。`values` 指定時はその値のいずれかに一致すること。
+ * - `claim_sets`: 指定時は**先頭の選択肢から順に**、含まれる全クレームが存在する最初の組を採る（OID4VP §6.4.1）。
+ *   どの組も満たせなければ「マッチしない」。無ければ `claims` 全件の AND。
  * - `trusted_authorities`（type `aki`）: 保持 VC の `x5c` 内のいずれかの証明書の Authority Key Identifier が
  *   `values` のいずれかと一致すること（`QueryableCredential.authorityKeyIds`。他の条件と AND）。
  *
@@ -28,7 +30,11 @@ import { toFrozenSetView } from '../../prototype-safety/frozen-set.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { createDcqlWorkBudget } from './budget.js';
 import { MAX_DCQL_CREDENTIALS, rejectCountOver, rejectTooManyDcqlMatches } from './limits.js';
-import { evaluateCredentialRequirement, matchedClaimPaths } from './requirement.js';
+import {
+  evaluateCredentialRequirement,
+  type MatchedClaims,
+  matchedClaimPaths,
+} from './requirement.js';
 
 /**
  * DCQL クエリ（JSON object）のパース・構造検証。実体は `dcql-parse.ts` にあり、既存の import パス
@@ -78,10 +84,25 @@ export interface DcqlTrustedAuthority {
   readonly values: readonly string[];
 }
 
+/**
+ * Claims Path Pointer の 1 要素（OID4VP §7）。
+ *
+ * 文字列はオブジェクトのキー、非負整数は配列の添字、`null` は配列の全要素を指す。
+ */
+export type DcqlClaimPathElement = string | number | null;
+
+/** DCQL の `claim_sets` の 1 つの選択肢（`claims[].id` の配列。含まれる全クレームが同時に満たされる必要がある）。 */
+export type DcqlClaimSet = readonly string[];
+
 /** DCQL の単一クレーム条件。 */
 export interface DcqlClaim {
-  /** クレームのキー配列（例: `["credentialSubject", "name"]`）。 */
-  readonly path: readonly string[];
+  /**
+   * このクレーム条件の識別子（非空。`claim_sets` から参照する）。`claim_sets` を使うときは必須で、
+   * 使わないときは任意。同じ要件内で一意。
+   */
+  readonly id?: string;
+  /** クレームの Claims Path Pointer（例: `["credentialSubject", "name"]`、`["degrees", null, "type"]`）。 */
+  readonly path: readonly DcqlClaimPathElement[];
   /** 受理する値の集合（指定時、辿った値がいずれかに一致する必要がある）。 */
   readonly values?: readonly unknown[];
 }
@@ -109,6 +130,13 @@ export interface DcqlCredential {
   readonly meta?: DcqlMeta;
   /** 要求クレーム条件。 */
   readonly claims?: readonly DcqlClaim[];
+  /**
+   * 満たせばよいクレームの組み合わせ（`claims[].id` の配列の配列。優先順）。`claims` が必要。
+   *
+   * 指定時は、先頭から順に「含まれる全クレームが保持 VC に存在する」最初の組を採り（OID4VP §6.4.1）、
+   * 採った組のクレームだけを開示対象にする。選ぶのは SDK で、ユーザーには選ばせない。
+   */
+  readonly claim_sets?: readonly DcqlClaimSet[];
   /**
    * 信頼する発行 CA の条件（OR）。指定時は、保持 VC の `authorityKeyIds` がいずれかの `aki` 要素の
    * `values` のいずれかと一致することを、format / meta / claims の条件に**加えて**求める（AND）。
@@ -155,8 +183,18 @@ export interface CredentialMatch {
   readonly credentialId: string;
   /** マッチした DCQL 要件の ID（`DCQLCredential.id`）。 */
   readonly queryId: string;
-  /** マッチに寄与した path（`a.b.c` 形式に連結）一覧。 */
+  /**
+   * マッチに寄与した path（`a.b.c` 形式に連結）一覧。`claim_sets` があれば採った組のクレームだけ。
+   * 整数の要素は 10 進数、`null`（配列の全要素）は `*` と書く。要素の型を保つ値は `matchedClaimPaths`。
+   */
   readonly matchedClaims: readonly string[];
+  /**
+   * `matchedClaims` と同じ順序の path（整数・`null` の要素を型のまま保つ）。DCQL の評価（`evaluateDcql`）が
+   * 付ける。Presentation Exchange の評価結果には無い。
+   */
+  readonly matchedClaimPaths?: readonly (readonly DcqlClaimPathElement[])[];
+  /** 採った `claim_sets` の番号（0 起点）。要件が `claim_sets` を持たなければ無い。 */
+  readonly claimSetIndex?: number;
 }
 
 /**
@@ -239,7 +277,7 @@ function gateRequirements(
  * @throws 仕事量予算（要件 × VC の組・`path` のキー・`values` の要素。`MAX_DCQL_WORK_UNITS`）を超える場合
  *   （VericertsError、code `8030`、`context.reason: 'dcql_work_budget_exceeded'`）。
  *
- * `matchedClaims` は要件ごとに 1 つの変更不能な配列を共有する。
+ * `matchedClaims` / `matchedClaimPaths` は要件（と採った `claim_sets` の組）ごとに 1 つの変更不能な配列を共有する。
  *
  * @param budget 仕事量予算。複数回の評価で共有するときだけ渡す（省略時は呼び出しごとに新しい予算）。
  */
@@ -252,13 +290,24 @@ export function evaluateDcql(
 
   const matches: CredentialMatch[] = [];
   for (const { requirement, format } of gated) {
-    let matchedClaims: readonly string[] | undefined;
+    // 一致のたびに連結文字列を確保しないよう、採った組（`claim_sets` なしは `undefined`）ごとに共有する。
+    const matched = new Map<number | undefined, MatchedClaims>();
     for (const credential of credentials) {
       const hit = evaluateCredentialRequirement(requirement, credential, format, budget);
       if (hit !== undefined) {
         rejectTooManyDcqlMatches(matches.length);
-        matchedClaims ??= matchedClaimPaths(requirement);
-        matches.push({ ...hit, matchedClaims });
+        let claims = matched.get(hit.claimSetIndex);
+        if (claims === undefined) {
+          claims = matchedClaimPaths(requirement, hit.claimSetIndex);
+          matched.set(hit.claimSetIndex, claims);
+        }
+        matches.push({
+          credentialId: hit.credentialId,
+          queryId: hit.queryId,
+          matchedClaims: claims.joined,
+          matchedClaimPaths: claims.paths,
+          ...(hit.claimSetIndex !== undefined ? { claimSetIndex: hit.claimSetIndex } : {}),
+        });
       }
     }
   }

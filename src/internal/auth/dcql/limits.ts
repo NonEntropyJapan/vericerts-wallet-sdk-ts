@@ -24,6 +24,15 @@ export const MAX_DCQL_PATH_LENGTH = 16;
 /** `claims[].values` / `meta.vct_values` の最大件数。 */
 export const MAX_DCQL_ARRAY_LENGTH = 128;
 
+/**
+ * `claim_sets` の最大件数（選択肢の数）。評価は選択肢を先頭から 1 回ずつ走査し、各クレームの結果は
+ * 1 回の評価で使い回す（組み合わせを展開しない）ので、仕事量は選択肢数 × 各選択肢の長さに比例する。
+ */
+export const MAX_DCQL_CLAIM_SETS = 64;
+
+/** `claim_sets` の 1 選択肢が持てる `id` の最大件数（要件 1 件あたりの `claims` 上限と同じ）。 */
+export const MAX_DCQL_CLAIM_SET_LENGTH = MAX_DCQL_CLAIMS_PER_CREDENTIAL;
+
 /** `trusted_authorities` の最大件数（要素の件数と、各要素の `values` の件数の両方に使う）。 */
 export const MAX_DCQL_TRUSTED_AUTHORITIES = MAX_DCQL_ARRAY_LENGTH;
 

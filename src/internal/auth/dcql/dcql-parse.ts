@@ -19,6 +19,8 @@ import { isNonEmptyString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type {
   DcqlClaim,
+  DcqlClaimPathElement,
+  DcqlClaimSet,
   DcqlCredential,
   DcqlMeta,
   DcqlQuery,
@@ -27,6 +29,8 @@ import type {
 import {
   MAX_DCQL_AKI_VALUE_LENGTH,
   MAX_DCQL_ARRAY_LENGTH,
+  MAX_DCQL_CLAIM_SET_LENGTH,
+  MAX_DCQL_CLAIM_SETS,
   MAX_DCQL_CLAIMS_PER_CREDENTIAL,
   MAX_DCQL_CREDENTIALS,
   MAX_DCQL_PATH_LENGTH,
@@ -40,8 +44,19 @@ const UNSUPPORTED_DCQL_MEMBER = { reason: 'unsupported_dcql_member' } as const;
 /** クエリのトップレベルで Wallet が評価できない（黙って捨てると要求が緩む）メンバ。 */
 const UNSUPPORTED_QUERY_MEMBERS = ['credential_sets'] as const;
 
-/** 要件（`credentials[i]`）で Wallet が評価できないメンバ。 */
-const UNSUPPORTED_CREDENTIAL_MEMBERS = ['claim_sets'] as const;
+/** `claims[].id` の不正（非空文字列でない・重複・`claim_sets` を使うのに無い・`claim_sets` が `claims` に無い id を参照）。 */
+const INVALID_CLAIM_ID = { reason: 'invalid_claim_id' } as const;
+
+/** `claim_sets` の形式不正（配列でない・空・選択肢が空配列・`claims` が無い など）。 */
+const INVALID_CLAIM_SETS = { reason: 'invalid_claim_sets' } as const;
+
+/** `claims[].path` の不正（空・文字列 / 非負整数 / null 以外の要素）。 */
+const INVALID_CLAIM_PATH = { reason: 'invalid_claim_path' } as const;
+
+/** `reason` つきの 8030（`context` に値・本文を載せない）。 */
+function parseFailed(context: { readonly reason: string }): VericertsError {
+  return new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, { context });
+}
 
 /** `trusted_authorities` の形式不正（配列でない・空・`type` / `values` 不正など）を 8030 に倒す理由。 */
 const INVALID_TRUSTED_AUTHORITIES = { reason: 'invalid_trusted_authorities' } as const;
@@ -99,24 +114,96 @@ function rejectUnsupportedMembers(raw: object, members: readonly string[]): void
   }
 }
 
+/**
+ * `claim_sets`（`claims[].id` の配列の非空配列）をパースし、各 `id` が `claims` に存在することを確かめる。
+ *
+ * `claim_sets` を使うときは `claims` の全要素が `id` を持つこと（無い要素は参照できない）。選択肢の件数・
+ * 各選択肢の長さは評価の前に上限で縛る（組み合わせは展開しないが、入力サイズに比例させない）。
+ */
+function parseClaimSets(
+  rawClaimSets: unknown,
+  claims: readonly DcqlClaim[] | undefined,
+): readonly DcqlClaimSet[] {
+  // `claims` が無いのに `claim_sets` がある要件は、参照先が無いので拒否する。
+  if (claims === undefined) {
+    throw parseFailed(INVALID_CLAIM_SETS);
+  }
+  rejectOversized(rawClaimSets, MAX_DCQL_CLAIM_SETS);
+  // 穴あき配列の穴を `undefined` として読み、各要素の検査で拒否する（`map` / `every` は穴を飛ばす）。
+  const sets = Array.isArray(rawClaimSets) ? Array.from(rawClaimSets as unknown[]) : [];
+  if (sets.length === 0) {
+    throw parseFailed(INVALID_CLAIM_SETS);
+  }
+  const claimIds = new Set<string>();
+  for (const claim of claims) {
+    // `claim_sets` を使うのに `id` を持たないクレームは参照できない。パース済みの `claim` は
+    // `Object.prototype` を継承するので、`id` も own 限定で読む（汚染された継承値を `id` にしない）。
+    const id = ownProperty<string>(claim, 'id');
+    if (id === undefined) {
+      throw parseFailed(INVALID_CLAIM_ID);
+    }
+    claimIds.add(id);
+  }
+  return sets.map((set) => {
+    rejectOversized(set, MAX_DCQL_CLAIM_SET_LENGTH);
+    const ids = Array.isArray(set) ? Array.from(set as unknown[]) : [];
+    if (ids.length === 0 || !ids.every(isNonEmptyString)) {
+      throw parseFailed(INVALID_CLAIM_SETS);
+    }
+    if (!ids.every((id) => claimIds.has(id))) {
+      throw parseFailed(INVALID_CLAIM_ID);
+    }
+    return ids;
+  });
+}
+
 /** 文字列配列か（空要素なし）。 */
 function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((v) => typeof v === 'string');
 }
 
 /**
+ * Claims Path Pointer（OID4VP §7）か。非空で、各要素は文字列・非負整数・`null` のいずれか。
+ *
+ * 添字で読み、穴（own でない添字）は不正とする（`every` は穴を飛ばすので使わない）。
+ */
+function isClaimPath(value: unknown): value is readonly DcqlClaimPathElement[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    return false;
+  }
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index)) {
+      return false;
+    }
+    const element: unknown = value[index];
+    if (
+      element !== null &&
+      typeof element !== 'string' &&
+      !(typeof element === 'number' && Number.isSafeInteger(element) && element >= 0)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * 単一 DCQL クレーム条件をパース・検証する。
  *
- * `path` / `values` は own 限定・1 回読みで読む（`parseDcqlQuery` の JSDoc 参照）。
+ * `id` / `path` / `values` は own 限定・1 回読みで読む（`parseDcqlQuery` の JSDoc 参照）。
  */
 function parseClaim(raw: unknown): DcqlClaim {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
   }
+  const id = ownProperty<unknown>(raw, 'id');
+  if (id !== undefined && !isNonEmptyString(id)) {
+    throw parseFailed(INVALID_CLAIM_ID);
+  }
   const path = ownProperty<unknown>(raw, 'path');
   rejectOversized(path, MAX_DCQL_PATH_LENGTH);
-  if (!isStringArray(path) || path.length === 0) {
-    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
+  if (!isClaimPath(path)) {
+    throw parseFailed(INVALID_CLAIM_PATH);
   }
   const values = ownProperty<unknown>(raw, 'values');
   rejectOversized(values, MAX_DCQL_ARRAY_LENGTH);
@@ -124,6 +211,7 @@ function parseClaim(raw: unknown): DcqlClaim {
     throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
   }
   const claim: DcqlClaim = {
+    ...(id !== undefined ? { id } : {}),
     path,
     ...(values !== undefined ? { values: values as readonly unknown[] } : {}),
   };
@@ -193,14 +281,13 @@ function parseTrustedAuthority(raw: unknown): DcqlTrustedAuthority {
 /**
  * 単一 DCQL クレデンシャル要件をパース・検証する。
  *
- * `id` / `format` / `meta` / `meta.vct_values` / `claims` / `trusted_authorities` は own 限定・1 回読みで読む
+ * `id` / `format` / `meta` / `meta.vct_values` / `claims` / `claim_sets` / `trusted_authorities` は own 限定・1 回読みで読む
  * （`parseDcqlQuery` の JSDoc 参照）。
  */
 function parseCredential(raw: unknown): DcqlCredential {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
   }
-  rejectUnsupportedMembers(raw, UNSUPPORTED_CREDENTIAL_MEMBERS);
   rejectUnsupportedMultiple(raw);
   const id = ownProperty<unknown>(raw, 'id');
   const format = ownProperty<unknown>(raw, 'format');
@@ -252,7 +339,24 @@ function parseCredential(raw: unknown): DcqlCredential {
       throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
     }
     rejectOversized(rawClaims, MAX_DCQL_CLAIMS_PER_CREDENTIAL);
-    claims = rawClaims.map(parseClaim);
+    claims = Array.from(rawClaims as unknown[], (claim) => parseClaim(claim));
+    // `claims[].id` の重複は `claim_sets` の参照を曖昧にするので拒否する。
+    const claimIds = new Set<string>();
+    for (const claim of claims) {
+      const claimId = ownProperty<string>(claim, 'id');
+      if (claimId !== undefined) {
+        if (claimIds.has(claimId)) {
+          throw parseFailed(INVALID_CLAIM_ID);
+        }
+        claimIds.add(claimId);
+      }
+    }
+  }
+
+  let claimSets: readonly DcqlClaimSet[] | undefined;
+  const rawClaimSets = ownProperty<unknown>(raw, 'claim_sets');
+  if (rawClaimSets !== undefined) {
+    claimSets = parseClaimSets(rawClaimSets, claims);
   }
 
   let trustedAuthorities: readonly DcqlTrustedAuthority[] | undefined;
@@ -270,6 +374,7 @@ function parseCredential(raw: unknown): DcqlCredential {
     format,
     ...(meta !== undefined ? { meta } : {}),
     ...(claims !== undefined ? { claims } : {}),
+    ...(claimSets !== undefined ? { claim_sets: claimSets } : {}),
     ...(trustedAuthorities !== undefined ? { trusted_authorities: trustedAuthorities } : {}),
   };
   return credential;
@@ -290,7 +395,7 @@ function parseCredential(raw: unknown): DcqlCredential {
  *
  * @param raw url-decode 済みの DCQL JSON object。
  * @returns 構造検証済み `DcqlQuery`。
- * 評価できない条件（クエリの `credential_sets`、要件の `claim_sets` / `multiple`、`trusted_authorities` の
+ * 評価できない条件（クエリの `credential_sets`、要件の `multiple`、`trusted_authorities` の
  * `aki` 以外の type、`meta` の `vct_values` 以外のメンバ、空の `vct_values`）は黙って捨てずに fail-closed で
  * 拒否する（`context.reason: 'unsupported_dcql_member'`）。
  *
