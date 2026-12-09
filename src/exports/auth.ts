@@ -113,6 +113,7 @@ export {
   SD_JWT_VC_FORMATS,
   type SeenNonceEntry,
   SUPPORTED_DCQL_FORMATS,
+  type SubmitPresentationResult,
   selectMatchingCredentials,
   signSIWE,
   submitPresentation,

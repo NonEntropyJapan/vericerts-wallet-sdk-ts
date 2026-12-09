@@ -35,7 +35,32 @@ export interface PresentOptions {
    * 本モジュールの内部関数はいずれも解決済みの Credential を引数で受け取る。
    */
   readonly credential?: PIDCredential;
+  /**
+   * Verifier が `direct_post` の応答で返した `redirect_uri` への遷移を呼び出し側が行うための通知
+   * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
+   */
+  readonly onVerifierRedirect?: OnVerifierRedirect;
 }
+
+/**
+ * `presentEAA` の提示オプション。
+ *
+ * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
+ */
+export interface PresentEAAOptions {
+  /**
+   * Verifier が `direct_post` の応答で返した `redirect_uri` への遷移を呼び出し側が行うための通知
+   * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
+   */
+  readonly onVerifierRedirect?: OnVerifierRedirect;
+}
+
+/**
+ * Verifier が応答で返した `redirect_uri` を受け取る通知。
+ *
+ * 引数は SDK が検証済み（公開ホストの https で userinfo を持たない絶対 URL）の値だけである。
+ */
+export type OnVerifierRedirect = (redirectUri: string) => void | Promise<void>;
 
 /**
  * PID / (Q)EAA 提示フローの依存（`presentPIDCredential` / `presentEAACredential`）。
@@ -73,4 +98,15 @@ export interface PresentDeps {
    * `transaction_data` を持たない要求では省略してよい。
    */
   readonly consentedTransactionData?: readonly string[];
+  /**
+   * Verifier が `direct_post` / `direct_post.jwt` の応答に含めた `redirect_uri` を受け取る通知
+   * （HAIP §5.1 / OID4VP §8.2 same-device フロー。Wallet は従うことが MUST）。
+   *
+   * SDK はナビゲーションを持たないため、遷移は注入された本通知を受けるホストが行う（SDK が呼ぶのは検証済みの
+   * 値だけで、非公開ホスト・非 https・userinfo つきの値は `8035`（`reason: "redirect_uri_unsafe"`）で
+   * 拒否して呼ばない）。**未注入でも提示は成功する**（same-device フローを使うホストだけが注入する）。
+   * 通知は送信が成功したあと、`Verifier` が `redirect_uri` を返したときだけ 1 回呼ぶ。通知が投げた例外は
+   * そのまま呼び出し側へ伝播する（送信は済んでいる）。
+   */
+  readonly onVerifierRedirect?: OnVerifierRedirect;
 }

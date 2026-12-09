@@ -21,4 +21,9 @@
  */
 
 export { presentEAACredential, presentPIDCredential } from './present.js';
-export type { PresentDeps, PresentOptions } from './types.js';
+export type {
+  OnVerifierRedirect,
+  PresentDeps,
+  PresentEAAOptions,
+  PresentOptions,
+} from './types.js';

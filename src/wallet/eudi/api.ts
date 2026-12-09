@@ -10,7 +10,10 @@
  * 署名鍵」と「セッション内の受領済み Credential」を与える薄い層である。
  */
 
-import type { PresentOptions } from '../../internal/auth/eudi/presentation/index.js';
+import type {
+  PresentEAAOptions,
+  PresentOptions,
+} from '../../internal/auth/eudi/presentation/index.js';
 import type { VerifiablePresentation } from '../../internal/credential/index.js';
 import type {
   EAACredential,
@@ -71,10 +74,12 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param disclosedClaims 開示する PID 属性名（同意取得済みの範囲）。
-   * @param opts 提示する PID Credential を明示する場合に指定する。
+   * @param opts 提示する PID Credential を明示する場合に `credential` で指定する。same-device フローでは
+   *        `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）への遷移を行う関数を渡す
+   *        （SDK はナビゲーションを持たない。未指定でも提示は成功する）。
    * @returns 送信した vp_token を保持する `VerifiablePresentation`（提示記録）。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、要求解析失敗（`8030`）、
-   *         提示対象 PID 不在・送信失敗（`8035`）の場合。
+   *         提示対象 PID 不在・送信失敗・安全でない `redirect_uri`（`8035`。後者は送信済み）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
@@ -113,13 +118,19 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param vctFilter 提示対象の VC Type URI。
+   * @param opts same-device フローでは `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）
+   *        への遷移を行う関数を渡す（SDK はナビゲーションを持たない。未指定でも提示は成功する）。
    * @returns 送信した vp_token を保持する `VerifiablePresentation`（提示記録）。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、要求解析失敗（`8030`）、
-   *         該当 Credential なし・送信失敗（`8035`）の場合。
+   *         該当 Credential なし・送信失敗・安全でない `redirect_uri`（`8035`。後者は送信済み）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
-  presentEAA(requestURI: string, vctFilter: string): Promise<VerifiablePresentation>;
+  presentEAA(
+    requestURI: string,
+    vctFilter: string,
+    opts?: PresentEAAOptions,
+  ): Promise<VerifiablePresentation>;
   /**
    * Wallet Provider Backend から WUA を取得して現行 WUA として保持する。
    *

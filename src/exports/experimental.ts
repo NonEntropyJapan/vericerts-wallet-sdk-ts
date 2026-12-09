@@ -60,8 +60,12 @@ import {
 
 export type { IssuerEndpoints } from '../internal/auth/eudi/issuance/metadata.js';
 export type { ReceiveDeps } from '../internal/auth/eudi/issuance/types.js';
-/** `presentPID` で EUDI PID を提示する際のオプション。 */
-export type { PresentOptions } from '../internal/auth/eudi/presentation/index.js';
+/** `presentPID` / `presentEAA` で EUDI の PID・(Q)EAA を提示する際のオプション。 */
+export type {
+  OnVerifierRedirect,
+  PresentEAAOptions,
+  PresentOptions,
+} from '../internal/auth/eudi/presentation/index.js';
 export type { PresentDeps } from '../internal/auth/eudi/presentation/types.js';
 /**
  * `receiveCredential` と認可フローで使用する型。

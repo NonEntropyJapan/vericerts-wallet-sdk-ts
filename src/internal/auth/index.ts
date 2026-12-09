@@ -204,6 +204,7 @@ export {
   RESPONSE_MODE_DIRECT_POST,
   RESPONSE_MODE_DIRECT_POST_JWT,
   type SubmitPresentationOptions,
+  type SubmitPresentationResult,
   submitPresentation,
 } from './oid4vp/oid4vp-submit.js';
 export {

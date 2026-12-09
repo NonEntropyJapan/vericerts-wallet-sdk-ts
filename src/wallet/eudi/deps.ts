@@ -9,7 +9,10 @@
  */
 
 import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
-import type { PresentDeps } from '../../internal/auth/eudi/presentation/index.js';
+import type {
+  OnVerifierRedirect,
+  PresentDeps,
+} from '../../internal/auth/eudi/presentation/index.js';
 import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import type { ClientAttestation, WalletUnitAttestation } from '../../internal/eudi/wua/index.js';
 import {
@@ -104,9 +107,13 @@ export async function buildReceiveDeps(
  * 提示フローの依存を組み立てる。`SubmitFetchLike` は `FetchLike` より init が 1 フィールド
  * 広いだけなので後者をそのまま渡せる（`jarTrust` の根拠は `rp-trust.ts`）。
  *
+ * @param onVerifierRedirect 呼び出しごとの `redirect_uri` 通知。未注入なら `undefined`（その場合キー自体を生やさない）。
  * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
  */
-export async function buildPresentDeps(ctx: EudiDepsContext): Promise<PresentDeps> {
+export async function buildPresentDeps(
+  ctx: EudiDepsContext,
+  onVerifierRedirect?: OnVerifierRedirect,
+): Promise<PresentDeps> {
   const { signer } = await resolveActiveHolder(
     ctx.personas,
     ctx.keymanager,
@@ -116,5 +123,7 @@ export async function buildPresentDeps(ctx: EudiDepsContext): Promise<PresentDep
     signer,
     fetchImpl: nonObjectPrototypeProperty<EudiDepsContext['fetchImpl']>(ctx, 'fetchImpl'),
     jarTrust: jarTrustOf(ownProperty<EudiDepsContext['rpTrustAnchors']>(ctx, 'rpTrustAnchors')),
+    // 未注入ならキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。
+    ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
   };
 }

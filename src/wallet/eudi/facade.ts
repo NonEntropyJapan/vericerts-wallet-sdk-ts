@@ -29,7 +29,12 @@
  */
 
 import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
-import type { PresentDeps, PresentOptions } from '../../internal/auth/eudi/presentation/index.js';
+import type {
+  OnVerifierRedirect,
+  PresentDeps,
+  PresentEAAOptions,
+  PresentOptions,
+} from '../../internal/auth/eudi/presentation/index.js';
 import {
   presentEAACredential,
   presentPIDCredential,
@@ -51,7 +56,10 @@ import type { PublicKeyJwk } from '../../internal/identity/did.js';
 import type { KeyManager } from '../../internal/keymanager/keymanager.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
 import type { PersonaManager } from '../../internal/persona/persona.js';
-import { ownProperty } from '../../internal/prototype-safety/own-property.js';
+import {
+  nonObjectPrototypeProperty,
+  ownProperty,
+} from '../../internal/prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
@@ -224,8 +232,18 @@ export class EudiFacade {
         context: { reason: 'no_stored_credential' },
       });
     }
+    // 遷移の通知は関数値の DI。`Object.prototype` 由来の値は未注入として扱う（`presentDeps` の説明参照）。
+    const onVerifierRedirect = nonObjectPrototypeProperty<OnVerifierRedirect>(
+      opts ?? {},
+      'onVerifierRedirect',
+    );
     return withOid4vpResponseMetrics(this.metrics, async () =>
-      presentPIDCredential(requestURI, disclosedClaims, credential, await this.presentDeps()),
+      presentPIDCredential(
+        requestURI,
+        disclosedClaims,
+        credential,
+        await this.presentDeps(onVerifierRedirect),
+      ),
     );
   }
 
@@ -243,9 +261,22 @@ export class EudiFacade {
   }
 
   /** 保持している (Q)EAA を `vct` で選んで提示する。 */
-  async presentEAA(requestURI: string, vctFilter: string): Promise<VerifiablePresentation> {
+  async presentEAA(
+    requestURI: string,
+    vctFilter: string,
+    opts?: PresentEAAOptions,
+  ): Promise<VerifiablePresentation> {
+    const onVerifierRedirect = nonObjectPrototypeProperty<OnVerifierRedirect>(
+      opts ?? {},
+      'onVerifierRedirect',
+    );
     return withOid4vpResponseMetrics(this.metrics, async () =>
-      presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps()),
+      presentEAACredential(
+        requestURI,
+        vctFilter,
+        this.storedEaas,
+        await this.presentDeps(onVerifierRedirect),
+      ),
     );
   }
 
@@ -288,9 +319,10 @@ export class EudiFacade {
   /**
    * 提示フローの依存を組み立てる（組み立て規則は `deps.ts`）。
    *
+   * @param onVerifierRedirect 呼び出しごとの `redirect_uri` 通知（未注入なら `undefined`）。
    * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
    */
-  private presentDeps(): Promise<PresentDeps> {
-    return buildPresentDeps(this.depsContext);
+  private presentDeps(onVerifierRedirect?: OnVerifierRedirect): Promise<PresentDeps> {
+    return buildPresentDeps(this.depsContext, onVerifierRedirect);
   }
 }

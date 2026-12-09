@@ -23,7 +23,9 @@
  * 2. `buildVPToken` で選択的開示と Key Binding JWT を構成する。`nonce` / `aud` は要求から
  *    バインドされるため、本モジュールがリプレイ防止値を扱うことはない。
  * 3. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
- * 4. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
+ * 4. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
+ *    渡す（HAIP §5.1 same-device フロー。SDK はナビゲーションを持たない。未注入でも提示は成功する）。
+ * 5. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
  *
  * **戻り値の `VerifiablePresentation` は「何を提示したか」の記録であって、ワイヤに乗る形式では
  * ない。** ワイヤ上の提示は手順 3 で送信済みの `vp_token` であり、戻り値の
@@ -54,7 +56,7 @@ import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
 import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
 import { assertConsentedTransactionData } from '../../transaction-data-binding/binding.js';
 import { presentationRequestOptions } from './request-options.js';
-import type { PresentDeps } from './types.js';
+import type { OnVerifierRedirect, PresentDeps } from './types.js';
 
 /** 提示の失敗（8035、再試行不可）。理由は固定識別子のみ。 */
 function presentationFailure(reason: string): VericertsError {
@@ -118,7 +120,7 @@ function deriveHolder(signer: CredentialSigner): string {
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
- *         含む）、signer 欠落・送信失敗（`8035`）、応答暗号化パラメータ解決失敗（`8036`）/
+ *         含む）、signer 欠落・送信失敗・安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
  *         JWE 構築失敗（`8037`）の場合（VericertsError）。
  */
 async function presentSources(
@@ -161,7 +163,17 @@ async function presentSources(
   );
   // `fetchImpl` は値が undefined でも own プロパティとして載せる（下流の DI 解決が
   // このリテラルのプロトタイプ鎖を辿って汚染値を掴まないようにするため）。
-  await submitPresentation(request, vpToken, { fetchImpl });
+  const submitted = await submitPresentation(request, vpToken, { fetchImpl });
+  // `redirect_uri` は own 限定で読む（結果は素のオブジェクトで、継承値を掴むと汚染値へ遷移させられる）。
+  // 通知は関数値の DI なので `nonObjectPrototypeProperty` で読み、取り出し元をレシーバとして呼ぶ。
+  const redirectUri = ownProperty<string>(submitted, 'redirectUri');
+  const onVerifierRedirect = nonObjectPrototypeProperty<OnVerifierRedirect>(
+    deps,
+    'onVerifierRedirect',
+  );
+  if (redirectUri !== undefined && typeof onVerifierRedirect === 'function') {
+    await onVerifierRedirect.call(deps, redirectUri);
+  }
   return {
     '@context': [VC_V2_CONTEXT],
     type: [VP_TYPE],
