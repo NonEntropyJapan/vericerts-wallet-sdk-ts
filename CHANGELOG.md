@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Public entries now export names that public signatures already used but that could not be imported by name: `Logger`, `LogAttributes`, `LogValue`, `Metrics`, `Counter`, `Gauge`, `Histogram`, `Labels`, `Tracer`, `Span`, `SpanOptions`, `Attributes`, `AttributeValue`, `DidApi` and `ImportMnemonicOptions` (main entry, via `exports/wallet.ts`); `createDereferenceBudget` and `DereferenceBudget` (main entry, via `exports/did-signing.ts`); `updateKeyHash` (main entry and `./identity`); and the type `MatchCredentialsOptions` (`./experimental`).
+
 ### Changed
 
 - `ethers` is now an optional peer dependency (`^6.17.0`). Install it yourself to use the ESM entry points `.`, `./identity` and `./asset`; without it they fail with `ERR_MODULE_NOT_FOUND` naming `ethers`. The CommonJS build bundles `ethers` and is unaffected. This is a breaking change for 0.x, so the next release raises the minor version.

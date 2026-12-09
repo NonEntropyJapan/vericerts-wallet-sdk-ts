@@ -87,6 +87,7 @@ export {
   resolveDidWebVh,
   resolveDidWebVhWithMetadata,
   updateDidWebVh,
+  updateKeyHash,
   type WebVhCollectWitnessProofsOptions,
   type WebVhDidMetadata,
   type WebVhResolution,
