@@ -17,6 +17,7 @@ import { base64urlnopad } from '@scure/base';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { isNonEmptyString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import { parseCredentialSets } from './credential-sets.js';
 import type {
   DcqlClaim,
   DcqlClaimPathElement,
@@ -40,9 +41,6 @@ import {
 
 /** `parseDcqlQuery` が 8030 に倒す理由（Wallet が評価できない DCQL 条件）。 */
 const UNSUPPORTED_DCQL_MEMBER = { reason: 'unsupported_dcql_member' } as const;
-
-/** クエリのトップレベルで Wallet が評価できない（黙って捨てると要求が緩む）メンバ。 */
-const UNSUPPORTED_QUERY_MEMBERS = ['credential_sets'] as const;
 
 /** `claims[].id` の不正（非空文字列でない・重複・`claim_sets` を使うのに無い・`claim_sets` が `claims` に無い id を参照）。 */
 const INVALID_CLAIM_ID = { reason: 'invalid_claim_id' } as const;
@@ -71,19 +69,20 @@ const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 const SUPPORTED_META_MEMBERS: ReadonlySet<string> = new Set(['vct_values', 'type_values']);
 
 /**
- * `multiple` を検証する。
+ * `multiple`（一致した保持クレデンシャルを複数提示してよいか。既定 `false`）を検証する。
  *
- * `multiple: false` は DCQL の既定値と同じで「1 件だけ返す」という意味しか持たず、要求を緩めない。
- * 受理して無視する。`true`（複数提示の要求）は評価できないので拒否する。boolean 以外も、意味を
- * 決められない以上は拒否する（fail-closed）。
+ * boolean 以外は意味を決められないので拒否する（fail-closed。`unsupported_dcql_member`）。
+ *
+ * @returns 指定された値。省略時は `undefined`。
  */
-function rejectUnsupportedMultiple(raw: object): void {
+function parseMultiple(raw: object): boolean | undefined {
   const multiple = ownProperty<unknown>(raw, 'multiple');
-  if (multiple !== undefined && multiple !== false) {
+  if (multiple !== undefined && typeof multiple !== 'boolean') {
     throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
       context: UNSUPPORTED_DCQL_MEMBER,
     });
   }
+  return multiple;
 }
 
 /** `type_values`（文字列配列の非空配列）か。内側の配列も非空で、要素はすべて文字列であること。 */
@@ -103,15 +102,6 @@ function isTypeValues(value: unknown): value is readonly (readonly string[])[] {
  */
 export function hasUnsupportedMetaMember(meta: object): boolean {
   return Object.keys(meta).some((key) => !SUPPORTED_META_MEMBERS.has(key));
-}
-
-/** `raw` が評価未対応メンバのいずれかを own に持つなら 8030（`unsupported_dcql_member`）。 */
-function rejectUnsupportedMembers(raw: object, members: readonly string[]): void {
-  if (members.some((member) => Object.hasOwn(raw, member))) {
-    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
-      context: UNSUPPORTED_DCQL_MEMBER,
-    });
-  }
 }
 
 /**
@@ -281,14 +271,15 @@ function parseTrustedAuthority(raw: unknown): DcqlTrustedAuthority {
 /**
  * 単一 DCQL クレデンシャル要件をパース・検証する。
  *
- * `id` / `format` / `meta` / `meta.vct_values` / `claims` / `claim_sets` / `trusted_authorities` は own 限定・1 回読みで読む
+ * `id` / `format` / `multiple` / `meta` / `meta.vct_values` / `claims` / `claim_sets` / `trusted_authorities` は
+ * own 限定・1 回読みで読む
  * （`parseDcqlQuery` の JSDoc 参照）。
  */
 function parseCredential(raw: unknown): DcqlCredential {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
   }
-  rejectUnsupportedMultiple(raw);
+  const multiple = parseMultiple(raw);
   const id = ownProperty<unknown>(raw, 'id');
   const format = ownProperty<unknown>(raw, 'format');
   if (!isNonEmptyString(id) || !isNonEmptyString(format)) {
@@ -375,6 +366,7 @@ function parseCredential(raw: unknown): DcqlCredential {
     ...(meta !== undefined ? { meta } : {}),
     ...(claims !== undefined ? { claims } : {}),
     ...(claimSets !== undefined ? { claim_sets: claimSets } : {}),
+    ...(multiple !== undefined ? { multiple } : {}),
     ...(trustedAuthorities !== undefined ? { trusted_authorities: trustedAuthorities } : {}),
   };
   return credential;
@@ -395,14 +387,14 @@ function parseCredential(raw: unknown): DcqlCredential {
  *
  * @param raw url-decode 済みの DCQL JSON object。
  * @returns 構造検証済み `DcqlQuery`。
- * 評価できない条件（クエリの `credential_sets`、要件の `multiple`、`trusted_authorities` の
- * `aki` 以外の type、`meta` の `vct_values` 以外のメンバ、空の `vct_values`）は黙って捨てずに fail-closed で
- * 拒否する（`context.reason: 'unsupported_dcql_member'`）。
+ * 評価できない条件（boolean でない `multiple`、`trusted_authorities` の `aki` 以外の type、`meta` の
+ * `vct_values` 以外のメンバ、空の `vct_values`）は黙って捨てずに fail-closed で拒否する
+ * （`context.reason: 'unsupported_dcql_member'`）。`credential_sets` の不正は `invalid_credential_sets` /
+ * `invalid_credential_query_id`、`claim_sets` の不正は `invalid_claim_sets` / `invalid_claim_id`。
  *
  * @throws `credentials` 欠落・型不正・必須フィールド欠落・評価未対応の条件があるとき（VericertsError、code `8030`）。
  */
 export function parseDcqlQuery(raw: Record<string, unknown>): DcqlQuery {
-  rejectUnsupportedMembers(raw, UNSUPPORTED_QUERY_MEMBERS);
   const rawCredentials = ownProperty<unknown>(raw, 'credentials');
   rejectOversized(rawCredentials, MAX_DCQL_CREDENTIALS);
   if (!Array.isArray(rawCredentials) || rawCredentials.length === 0) {
@@ -420,5 +412,9 @@ export function parseDcqlQuery(raw: Record<string, unknown>): DcqlQuery {
     }
     ids.add(credential.id);
   }
-  return { credentials };
+  const rawCredentialSets = ownProperty<unknown>(raw, 'credential_sets');
+  if (rawCredentialSets === undefined) {
+    return { credentials };
+  }
+  return { credentials, credential_sets: parseCredentialSets(rawCredentialSets, ids) };
 }

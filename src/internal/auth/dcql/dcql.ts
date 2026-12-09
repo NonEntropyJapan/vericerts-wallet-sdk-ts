@@ -120,10 +120,30 @@ export interface DcqlMeta {
   readonly type_values?: readonly (readonly string[])[];
 }
 
+/**
+ * DCQL の `credential_sets` の 1 要素（OID4VP §6.4.2）。
+ *
+ * `options` は「Credential Query の `id` の配列」の配列で、**満たせる最初の選択肢**を採る（Verifier の優先順）。
+ * 選択肢の中の Credential Query はすべて満たされる必要がある（AND）。
+ */
+export interface DcqlCredentialSet {
+  /** 選択肢（優先順）。各選択肢は 1 つ以上の Credential Query の `id`。 */
+  readonly options: readonly (readonly string[])[];
+  /** この集合を満たすことが必須か（既定 `true`）。`false` は自動では含めず「含められる候補」として扱う。 */
+  readonly required?: boolean;
+  /** この集合の目的（OID4VP §6.4.2。Wallet は評価に使わず、同意画面の表示用に保持する）。 */
+  readonly purpose?: unknown;
+}
+
 /** DCQL の単一クレデンシャル要件。 */
 export interface DcqlCredential {
   /** クエリ内でのこの要件の識別子。 */
   readonly id: string;
+  /**
+   * 一致した保持クレデンシャルを複数提示してよいか（既定 `false`）。`true` は一致した全件が候補になり、
+   * `vp_token` のこの要件のキーは配列になる。`false` は 1 件だけを提示する。
+   */
+  readonly multiple?: boolean;
   /** 要求 format（`jwt_vc_json` / `jwt_vc_json-ld` / `dc+sd-jwt` / `vc+sd-jwt`）。 */
   readonly format: string;
   /** メタ条件（`vct_values` 等）。 */
@@ -148,6 +168,11 @@ export interface DcqlCredential {
 export interface DcqlQuery {
   /** 要求クレデンシャル要件の配列。 */
   readonly credentials: readonly DcqlCredential[];
+  /**
+   * 提示する Credential の組み合わせ（OID4VP §6.4.2）。無ければ、すべての Credential Query が必須。
+   * あれば `required`（既定 `true`）の各集合について、`options` のうち満たせる最初の選択肢を採る。
+   */
+  readonly credential_sets?: readonly DcqlCredentialSet[];
 }
 
 /**
@@ -198,13 +223,13 @@ export interface CredentialMatch {
 }
 
 /**
- * 要件配列を検査し、要件ごとの `format` を 1 回だけ読んで返す（クエリ形状不正・配列でない要件配列・要件数上限・
+ * 要件配列を検査し、要件ごとの `format` を 1 回だけ読んで返す（`planDcqlPresentation`（`plan.ts`）と共有する。クエリ形状不正・配列でない要件配列・要件数上限・
  * オブジェクトでない要素の `8030`、未対応 format の `8050`）。
  *
  * `format` は **1 回だけ** 読み、ゲートと突き合わせの両方でその値を使う
  * （own のアクセサは読むたびに別の値を返せるため。{@link evaluateCredentialRequirement}）。
  */
-function gateRequirements(
+export function gateRequirements(
   query: DcqlQuery,
 ): { readonly requirement: DcqlCredential; readonly format: string }[] {
   // 形状不正は偶発的な TypeError や「要件の無いクエリ」の空結果にせず、`parseDcqlQuery` と同じ 8030 で拒否する。

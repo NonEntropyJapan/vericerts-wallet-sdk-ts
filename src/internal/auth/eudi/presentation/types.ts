@@ -21,6 +21,7 @@
 
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { PIDCredential } from '../../../eudi/pid/index.js';
+import type { DcqlSelection } from '../../dcql/plan.js';
 import type { JarTrustOptions } from '../../jar/index.js';
 import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
 
@@ -40,6 +41,10 @@ export interface PresentOptions {
    * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
    */
   readonly onVerifierRedirect?: OnVerifierRedirect;
+  /**
+   * `dcql_query` に答えるときの選択（{@link PresentDeps.selection} と同じ）。
+   */
+  readonly selection?: DcqlSelection;
 }
 
 /**
@@ -53,7 +58,18 @@ export interface PresentEAAOptions {
    * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
    */
   readonly onVerifierRedirect?: OnVerifierRedirect;
+  /**
+   * `dcql_query` に答えるときの選択（{@link PresentDeps.selection} と同じ）。
+   */
+  readonly selection?: DcqlSelection;
 }
+
+/**
+ * 呼び出しごとの提示オプション（`PresentOptions` / `PresentEAAOptions` から facade が取り出す）。
+ *
+ * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
+ */
+export type PresentCallOptions = Pick<PresentDeps, 'onVerifierRedirect' | 'selection'>;
 
 /**
  * Verifier が応答で返した `redirect_uri` を受け取る通知。
@@ -109,4 +125,18 @@ export interface PresentDeps {
    * そのまま呼び出し側へ伝播する（送信は済んでいる）。
    */
   readonly onVerifierRedirect?: OnVerifierRedirect;
+  /**
+   * `dcql_query` に答える提示の選択（Credential Set の選択肢・Credential Query ごとの保持クレデンシャル。
+   * `planDcqlPresentation` / `resolveDcqlSelection`、`dcql/plan.ts`）。**提示の時点で取り直した要求**に対して
+   * 検証し直すので、承認後に要求が差し替わっても、承認していない選択で署名しない。範囲外の選択は署名・送信の
+   * 前に `8035`（`reason: "selection_out_of_range"`）で拒否する。
+   *
+   * 省略時（選ぶ画面の無い呼び出し側・同意画面で未選択のときも同じ）は既定: 必須集合は先頭の満たせる選択肢、
+   * 各 Credential Query は先頭の候補 1 件（`multiple: true` でも 1 件）、任意集合は含めない。選択が無いことを
+   * 理由に拒否はしない。`dcql_query` を持たない要求では、中身を持つ選択は範囲外として拒否する。
+   *
+   * `credentialIndexes` が指す添字は、`presentPID` では `[credential]`、`presentEAA` では `vctFilter` に一致する
+   * 保持 (Q)EAA（保持順）の配列に対するもの。
+   */
+  readonly selection?: DcqlSelection;
 }

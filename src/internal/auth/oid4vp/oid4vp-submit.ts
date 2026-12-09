@@ -50,6 +50,7 @@ import { parseJsonWithoutPrototype } from '../../prototype-safety/parse-json.js'
 import { buildEncryptedResponse, resolveResponseEncryption } from '../jwe/index.js';
 import type { PresentationRequest } from '../request.js';
 import { resolvePresentationSubmission } from './presentation-submission.js';
+import type { VpToken } from './vp-token.js';
 
 /** 平文の `direct_post` レスポンスモード。 */
 export const RESPONSE_MODE_DIRECT_POST = 'direct_post' as const;
@@ -129,15 +130,18 @@ export interface SubmitPresentationResult {
   readonly redirectUri?: string;
 }
 
-/** `vp_token` パラメータの本文。複数クレデンシャルは JSON 配列文字列として送る。 */
-function encodeVpTokenParam(vpToken: string | string[]): string {
-  return Array.isArray(vpToken) ? JSON.stringify(vpToken) : vpToken;
+/**
+ * `vp_token` パラメータの本文。DCQL 形（オブジェクト）と複数クレデンシャルの配列は JSON 文字列として送り、
+ * 単一クレデンシャルの文字列はそのまま送る。
+ */
+function encodeVpTokenParam(vpToken: VpToken): string {
+  return typeof vpToken === 'string' ? vpToken : JSON.stringify(vpToken);
 }
 
 /** 平文 `direct_post` のフォーム本文を組み立てる。 */
 function buildDirectPostBody(
   request: PresentationRequest,
-  vpToken: string | string[],
+  vpToken: VpToken,
   options: SubmitPresentationOptions,
 ): URLSearchParams {
   const params = new URLSearchParams();
@@ -158,7 +162,7 @@ function buildDirectPostBody(
  */
 async function buildDirectPostJwtBody(
   request: PresentationRequest,
-  vpToken: string | string[],
+  vpToken: VpToken,
   options: SubmitPresentationOptions,
 ): Promise<URLSearchParams> {
   // `clientMetadata` は任意プロパティ。`request.clientMetadata` はプロトタイプ鎖を辿るため、
@@ -382,7 +386,7 @@ async function postForm(
  */
 export async function submitPresentation(
   request: PresentationRequest,
-  vpToken: string | string[],
+  vpToken: VpToken,
   options: SubmitPresentationOptions = {},
 ): Promise<SubmitPresentationResult> {
   if (request.responseMode === RESPONSE_MODE_DIRECT_POST) {

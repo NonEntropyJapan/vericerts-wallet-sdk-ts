@@ -25,6 +25,18 @@ export const MAX_DCQL_PATH_LENGTH = 16;
 export const MAX_DCQL_ARRAY_LENGTH = 128;
 
 /**
+ * `credential_sets` の最大件数。評価は集合ごとに選択肢を先頭から 1 回ずつ走査し、各 Credential Query の
+ * 候補は 1 回の評価で使い回す（組み合わせを展開しない）ので、仕事量は集合数 × 選択肢数 × 選択肢の長さに比例する。
+ */
+export const MAX_DCQL_CREDENTIAL_SETS = 64;
+
+/** `credential_sets[].options` の最大件数（選択肢の数）。 */
+export const MAX_DCQL_CREDENTIAL_SET_OPTIONS = 64;
+
+/** `credential_sets[].options[]` の 1 選択肢が持てる Credential Query `id` の最大件数（要件数の上限と同じ）。 */
+export const MAX_DCQL_OPTION_LENGTH = MAX_DCQL_CREDENTIALS;
+
+/**
  * `claim_sets` の最大件数（選択肢の数）。評価は選択肢を先頭から 1 回ずつ走査し、各クレームの結果は
  * 1 回の評価で使い回す（組み合わせを展開しない）ので、仕事量は選択肢数 × 各選択肢の長さに比例する。
  */

@@ -21,7 +21,10 @@
  * 1. Authorization Request をパースする（`parsePresentationRequest`。直接形式と `request_uri`
  *    参照形式（JAR）の両方を 1 本で扱う。参照形式は取得 + JAR の署名検証を経由する）。
  * 2. `buildVPToken` で選択的開示と Key Binding JWT を構成する。`nonce` / `aud` は要求から
- *    バインドされるため、本モジュールがリプレイ防止値を扱うことはない。
+ *    バインドされるため、本モジュールがリプレイ防止値を扱うことはない。`dcql_query` を持つ要求は、取り直した
+ *    要求に対する提示計画（`planDcqlPresentation`）と呼び出し側の選択（`deps.selection`。無ければ既定）から
+ *    提示する保持クレデンシャルを決め、DCQL 形の `vp_token`（Credential Query の `id` をキーとするオブジェクト）
+ *    を作る。`presentation_definition` 等はこれまでどおり。
  * 3. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
  * 4. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
  *    渡す（HAIP §5.1 same-device フロー。SDK はナビゲーションを持たない。未注入でも提示は成功する）。
@@ -49,11 +52,15 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { EAACredential, PIDAttributeName, PIDCredential } from '../../../eudi/pid/index.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
+import type { DcqlQuery } from '../../dcql/dcql.js';
+import { type DcqlSelection, planDcqlPresentation, resolveDcqlSelection } from '../../dcql/plan.js';
 import { parsePresentationRequest } from '../../jar/index.js';
-import { FORMAT_SD_JWT_VC_DC } from '../../matcher.js';
-import { buildVPToken } from '../../oid4vp/oid4vp.js';
+import { FORMAT_SD_JWT_VC_DC, toQueryableFromSdJwt } from '../../matcher.js';
+import { buildVPToken, type SdJwtPresentationInput } from '../../oid4vp/oid4vp.js';
 import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
 import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
+import { vpTokenPresentations } from '../../oid4vp/vp-token.js';
+import type { PresentationRequest } from '../../request.js';
 import { assertConsentedTransactionData } from '../../transaction-data-binding/binding.js';
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
@@ -113,6 +120,68 @@ function deriveHolder(signer: CredentialSigner): string {
 }
 
 /**
+ * 提示する入力（SD-JWT・開示クレーム・答える Credential Query）を決める。
+ *
+ * **`dcql_query` を持つ要求**は、**この時点で取り直した要求**に対して保持クレデンシャルの提示計画
+ * （`planDcqlPresentation`）を作り、`deps.selection` を計画に照らして検証する（承認後に要求が差し替わっても、
+ * 承認していない選択で署名しない）。選択が無ければ既定（必須集合は先頭の選択肢・各 Query は先頭の候補 1 件・
+ * 任意集合なし）を使う。範囲外の選択・満たせない要求は `8035` で、署名も送信もしない。計画が決めた
+ * (Credential Query, 保持クレデンシャル) の組ごとに入力を作り、`buildVPToken` が DCQL 形の `vp_token` に束ねる。
+ * 開示するクレームは従来どおり呼び出し側の同意範囲（`disclosedClaims`）で、本関数は広げない。
+ *
+ * `dcql_query` を持たない要求（`presentation_definition` 等）は従来どおり全入力を 1 組ずつ提示する。選択は
+ * 指す先が無いので、中身を持つ選択は範囲外として拒否する。
+ *
+ * @throws 満たせない要求・範囲外の選択（VericertsError、code `8035`）。保持クレデンシャルを DCQL 評価用に
+ *         読めない場合は `toQueryableFromSdJwt` 由来のエラー。
+ */
+function presentationInputs(
+  request: PresentationRequest,
+  sources: readonly PresentationSource[],
+  signer: CredentialSigner,
+  deps: PresentDeps,
+): SdJwtPresentationInput[] {
+  const selection = ownProperty<DcqlSelection>(deps, 'selection');
+  const dcqlQuery = ownProperty<DcqlQuery>(request, 'dcqlQuery');
+  const toInput = (
+    source: PresentationSource,
+    credentialQueryId?: string,
+  ): SdJwtPresentationInput => ({
+    format: FORMAT_SD_JWT_VC_DC,
+    sdJwt: source.sdJwt,
+    disclosedClaims: source.disclosedClaims,
+    signer,
+    ...(credentialQueryId !== undefined ? { credentialQueryId } : {}),
+  });
+  if (dcqlQuery === undefined) {
+    if (selection !== undefined && hasSelectionEntries(selection)) {
+      throw presentationFailure('selection_out_of_range');
+    }
+    return sources.map((source) => toInput(source));
+  }
+  const plan = planDcqlPresentation(
+    dcqlQuery,
+    sources.map((source) => toQueryableFromSdJwt(source.sdJwt)),
+  );
+  return resolveDcqlSelection(plan, selection).presentations.flatMap((presentation) =>
+    presentation.credentialIndexes.map((index) =>
+      toInput(sources[index] as PresentationSource, presentation.queryId),
+    ),
+  );
+}
+
+/** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
+function hasSelectionEntries(selection: unknown): boolean {
+  if (typeof selection !== 'object' || selection === null) {
+    throw presentationFailure('invalid_selection');
+  }
+  return (['sets', 'credentials'] as const).some((key) => {
+    const value = ownProperty<unknown>(selection, key);
+    return value !== undefined && !(Array.isArray(value) && value.length === 0);
+  });
+}
+
+/**
  * 要求解析 → VP Token 構成 → 送信 → 提示記録の生成（手順 1〜4）。
  *
  * @param requestURI OID4VP Authorization Request URI。
@@ -120,7 +189,8 @@ function deriveHolder(signer: CredentialSigner): string {
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
- *         含む）、signer 欠落・送信失敗・安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
+ *         含む）、signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
+ *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
  *         JWE 構築失敗（`8037`）の場合（VericertsError）。
  */
 async function presentSources(
@@ -152,15 +222,7 @@ async function presentSources(
       context: { reason: 'transaction_data_consent_required' },
     });
   }
-  const vpToken = buildVPToken(
-    request,
-    sources.map((source) => ({
-      format: FORMAT_SD_JWT_VC_DC,
-      sdJwt: source.sdJwt,
-      disclosedClaims: source.disclosedClaims,
-      signer,
-    })),
-  );
+  const vpToken = buildVPToken(request, presentationInputs(request, sources, signer, deps));
   // `fetchImpl` は値が undefined でも own プロパティとして載せる（下流の DI 解決が
   // このリテラルのプロトタイプ鎖を辿って汚染値を掴まないようにするため）。
   const submitted = await submitPresentation(request, vpToken, { fetchImpl });
@@ -178,7 +240,7 @@ async function presentSources(
     '@context': [VC_V2_CONTEXT],
     type: [VP_TYPE],
     holder,
-    verifiableCredential: Array.isArray(vpToken) ? [...vpToken] : [vpToken],
+    verifiableCredential: vpTokenPresentations(vpToken),
   };
 }
 
