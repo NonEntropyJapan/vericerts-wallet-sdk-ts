@@ -160,6 +160,11 @@ function gateRequirements(
   }
   const gated: { readonly requirement: DcqlCredential; readonly format: string }[] = [];
   for (let index = 0; index < count; index += 1) {
+    // 要件配列の要素も own 限定で読む。穴あき配列の穴は `Array.prototype[index]` に解決され、汚染された値が
+    // 要件として評価されてしまう（`parseDcqlQuery` 経由の JSON では穴は作れず、SDK を直接呼ぶ側だけの経路）。
+    if (!Object.hasOwn(requirements, index)) {
+      throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
+    }
     const requirement: unknown = requirements[index];
     // 要素がオブジェクトでない（`null`・プリミティブ・配列）ときは、偶発的な TypeError や 8050 にせず
     // `parseDcqlQuery` と同じ 8030 で拒否する。
@@ -195,7 +200,7 @@ function gateRequirements(
  * @throws query がオブジェクトでない、または `credentials` が own の配列でない場合（VericertsError、code `8030`）。
  * @throws 要求 format が未対応の場合（VericertsError、code `8050`）。
  * @throws 要件数が `MAX_DCQL_CREDENTIALS` を超える場合（VericertsError、code `8030`、`context.reason: 'dcql_too_large'`）。
- * @throws 要件配列が配列でない、その `length` が非負の安全な整数でない、または要素がオブジェクト（配列を除く）でない場合
+ * @throws 要件配列が配列でない、その `length` が非負の安全な整数でない、要素が穴（own でない添字）、または要素がオブジェクト（配列を除く）でない場合
  *   （VericertsError、code `8030`）。要素は先頭から順に検査するので、先行する要素の未対応 format（`8050`）が先に出ることがある。
  * @throws 一致件数が `MAX_DCQL_MATCHES` を超える場合（VericertsError、code `8030`、`context.reason: 'too_many_matches'`）。
  * @throws 仕事量予算（要件 × VC の組・`path` のキー・`values` の要素。`MAX_DCQL_WORK_UNITS`）を超える場合
