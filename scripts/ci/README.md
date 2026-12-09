@@ -18,8 +18,8 @@ The release production audit (`scripts/ci/production-audit.mjs`) covers three
 target kinds: `dependencies` with their locked closure; packages bundled into
 `dist`, taken from the build metafiles rather than a handwritten list (missing
 ESM or CJS metadata fails the audit); and every `peerDependency`, optional ones
-included, with their locked closure. ethers is currently also bundled into the
-CJS output; this is tracked separately, and the audit covers it either way.
+included, with their locked closure. The CommonJS build bundles ethers by
+design (see CHANGELOG), so ethers is audited both as bundled and as a peer.
 Optional peers of those packages are not followed. It installs the locked
 development dependencies, builds, then audits
 the whole lock and keeps findings for those package names. The result is bound
