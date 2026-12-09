@@ -85,6 +85,30 @@ describe('./bitstring-status-list: 公開面だけの往復', () => {
     ).toMatchObject({ valid: false, purpose: 'suspension' });
   });
 
+  test('発行物は VCDM 2.0 の flat 形 vc+jwt で、statusListTtlMs は ttl にだけ載る', async () => {
+    const jwt = await signBitstringStatusListCredential(
+      BitstringStatusList.create('revocation', 1, 131_072),
+      SIGNER,
+      {
+        id: LIST_URL,
+        issuer: ISSUER,
+        issuanceSeconds: IAT,
+        ttlSeconds: 365 * 86_400,
+        statusListTtlMs: 300_000,
+      },
+    );
+    const [header, payload] = jwt
+      .split('.')
+      .slice(0, 2)
+      .map((segment) => JSON.parse(Buffer.from(segment, 'base64url').toString('utf8')));
+
+    expect(header.typ).toBe('vc+jwt');
+    expect(Object.hasOwn(payload, 'vc')).toBe(false);
+    expect(payload.credentialSubject.ttl).toBe(300_000);
+    expect(payload.exp).toBe(IAT + 365 * 86_400);
+    expect(await verifyBitstringStatusListCredential(jwt, LIST_URL, verify)).toBeDefined();
+  });
+
   test('別鍵で検証すると署名不正（3010）で拒否する（fail-closed）', async () => {
     const jwt = await publish(BitstringStatusList.create('revocation', 1, 131_072));
     const otherKey = getP256PublicKey(new Uint8Array(32).fill(10), false);
