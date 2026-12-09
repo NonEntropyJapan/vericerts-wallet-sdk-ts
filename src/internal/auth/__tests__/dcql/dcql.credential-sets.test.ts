@@ -136,12 +136,12 @@ describe('credential_sets / multiple の解析', () => {
     expect(error.context).toEqual({ reason });
   });
 
-  it('credentials[*].id の重複は 8030（duplicate_credential_id。既存の理由）', () => {
+  it('credentials[*].id の重複は 8030（invalid_credential_query_id。#31 の決定）', () => {
     const error = parseError({
       credentials: [queryFor('pid', PID), queryFor('pid', MDL)],
       credential_sets: [{ options: [['pid']] }],
     });
-    expect(error.context).toEqual({ reason: 'duplicate_credential_id' });
+    expect(error.context).toEqual({ reason: 'invalid_credential_query_id' });
   });
 
   it('例外の context に id・purpose を含めない', () => {

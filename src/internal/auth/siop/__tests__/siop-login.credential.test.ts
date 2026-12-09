@@ -239,6 +239,49 @@ describe('anchor ログイン: dcql_query の解析失敗は拒否する', () =>
     );
   });
 
+  // SIOP ログイン経路は今のまま（#31 の D1）。OID4VP / EUDI 用に `credential_sets` / `multiple` を受理するようになっても、
+  // SIOP では全 Credential Query の AND に黙って倒さず、従来どおり `unsupported_dcql_member` で拒否する。
+  test('形式として正しい credential_sets も SIOP 経路では unsupported_dcql_member の 8030', () => {
+    const [first] = OPERATOR_DCQL_QUERY.credentials;
+    const query = {
+      ...OPERATOR_DCQL_QUERY,
+      credential_sets: [{ options: [[(first as { id: string }).id]], required: false }],
+    };
+    expect(() => parseSIOPv2Request(loginWithDcql({ dcql_query: query }))).toThrow(
+      expect.objectContaining({
+        code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
+        context: { reason: 'unsupported_dcql_member' },
+      }),
+    );
+  });
+
+  test('multiple: true の Credential Query も SIOP 経路では unsupported_dcql_member の 8030', () => {
+    const query = {
+      ...OPERATOR_DCQL_QUERY,
+      credentials: OPERATOR_DCQL_QUERY.credentials.map((credential) => ({
+        ...credential,
+        multiple: true,
+      })),
+    };
+    expect(() => parseSIOPv2Request(loginWithDcql({ dcql_query: query }))).toThrow(
+      expect.objectContaining({
+        code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
+        context: { reason: 'unsupported_dcql_member' },
+      }),
+    );
+  });
+
+  test('multiple: false は従来どおり受理する', () => {
+    const query = {
+      ...OPERATOR_DCQL_QUERY,
+      credentials: OPERATOR_DCQL_QUERY.credentials.map((credential) => ({
+        ...credential,
+        multiple: false,
+      })),
+    };
+    expect(() => parseSIOPv2Request(loginWithDcql({ dcql_query: query }))).not.toThrow();
+  });
+
   test('presentation_definition は従来どおり 4001 で拒否する（dcql_query があっても）', async () => {
     await expect(
       processSIOPv2Request(

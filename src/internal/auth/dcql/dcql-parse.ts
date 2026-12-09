@@ -407,7 +407,7 @@ export function parseDcqlQuery(raw: Record<string, unknown>): DcqlQuery {
   for (const credential of credentials) {
     if (ids.has(credential.id)) {
       throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
-        context: { reason: 'duplicate_credential_id' },
+        context: { reason: 'invalid_credential_query_id' },
       });
     }
     ids.add(credential.id);
