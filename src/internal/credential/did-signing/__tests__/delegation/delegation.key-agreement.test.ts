@@ -15,6 +15,7 @@ import {
   verifyDelegatedKey,
   verifyDelegatedKeyAgreement,
 } from '../../delegation.js';
+import { MAX_EXTERNAL_DEREFERENCES } from '../../external-methods.js';
 import { SIGNING_RELATIONSHIPS } from '../../key-binding.js';
 import { externalKey } from '../fixtures.js';
 import {
@@ -298,6 +299,84 @@ describe('verifyDelegatedKeyAgreement: 他 DID の検証メソッドへの参照
     expect(await failureOf(run(d, failing))).toMatchObject({ code: ErrorCodes.DID_NOT_FOUND });
   });
 
+  it('同じ参照先 DID の中で、辿れない参照（存在しない検証メソッド）が先にあっても、後ろの有効な参照で成立する', async () => {
+    const d = await newDelegation('P-256', {
+      keyAgreement: [`${EXT_DID}#missing`, `${EXT_DID}#ka`],
+    });
+    const resolver = withExternal(
+      d,
+      extDocument([
+        { id: `${EXT_DID}#ka`, type: 'JsonWebKey2020', controller: EXT_DID, publicKeyJwk: HELD },
+      ]),
+    );
+    expect((await run(d, resolver)).kid).toBe(`${EXT_DID}#ka`);
+  });
+
+  it(`外部参照が ${MAX_EXTERNAL_DEREFERENCES} 件を超えるとき、予算内の参照に保持鍵があれば成立し、超えた分は解決しない`, async () => {
+    const refs = Array.from(
+      { length: MAX_EXTERNAL_DEREFERENCES + 4 },
+      (_unused, i) => `did:web:e${i}.example#k`,
+    );
+    const d = await newDelegation('P-256', { keyAgreement: refs });
+    const resolved: string[] = [];
+    const resolver = {
+      resolve: async (did: string) => {
+        resolved.push(did);
+        if (did === DELEGATED_DID || did === d.persona.did) {
+          return d.world.resolver.resolve(did);
+        }
+        // e0 だけが保持鍵を持つ。他は存在しない検証メソッドを指す（辿れない）。
+        const id = did.replace('did:web:', '').replace('.example', '');
+        return extDocument(
+          id === 'e0'
+            ? [{ id: `${did}#k`, type: 'JsonWebKey2020', controller: did, publicKeyJwk: HELD }]
+            : [],
+        ) as never as Awaited<ReturnType<typeof d.world.resolver.resolve>>;
+      },
+    };
+    // extDocument の id は EXT_DID 固定なので、e0 の文書 id を合わせる。
+    const fixed = {
+      resolve: async (did: string) => {
+        const doc = (await resolver.resolve(did)) as { id: string };
+        return did.startsWith('did:web:e') ? { ...doc, id: did } : doc;
+      },
+    };
+    expect((await run(d, fixed)).kid).toBe('did:web:e0.example#k');
+    // controller 関係の判定で 0 件、keyAgreement で予算の上限まで。超えた分は解決しない。
+    expect(resolved.filter((did) => did.startsWith('did:web:e'))).toHaveLength(
+      MAX_EXTERNAL_DEREFERENCES,
+    );
+  });
+
+  it(`保持鍵がどこにも無く外部参照が ${MAX_EXTERNAL_DEREFERENCES} 件を超えるときは、最初の失敗（2010 external_method_unresolvable）を返す`, async () => {
+    const refs = Array.from({ length: MAX_EXTERNAL_DEREFERENCES + 4 }, () => `${EXT_DID}#nope`);
+    const d = await newDelegation('P-256', { keyAgreement: refs });
+    const resolver = withExternal(d, extDocument([]));
+    expect(await failureOf(run(d, resolver))).toEqual({
+      code: ErrorCodes.DID_DOC_INVALID,
+      reason: 'external_method_unresolvable',
+    });
+  });
+
+  it('参照先の検証メソッドの controller が参照先 DID と違えば、その参照では鍵を認めない（2010 external_controller_mismatch）', async () => {
+    const d = await newDelegation('P-256', { keyAgreement: [`${EXT_DID}#ka`] });
+    const resolver = withExternal(
+      d,
+      extDocument([
+        {
+          id: `${EXT_DID}#ka`,
+          type: 'JsonWebKey2020',
+          controller: 'did:web:other.example',
+          publicKeyJwk: HELD,
+        },
+      ]),
+    );
+    expect(await failureOf(run(d, resolver))).toEqual({
+      code: ErrorCodes.DID_DOC_INVALID,
+      reason: 'external_controller_mismatch',
+    });
+  });
+
   it('参照先が失効していれば、その参照では鍵を認めない（2010 external_document_deactivated）', async () => {
     const d = await newDelegation('P-256', { keyAgreement: [`${EXT_DID}#ka`] });
     const resolver = withExternal(
@@ -325,7 +404,7 @@ describe('verifyDelegatedKeyAgreement: 他 DID の検証メソッドへの参照
     expect((await failureOf(run(d, resolver)))?.reason).toBe('no_matching_verification_method');
   });
 
-  it('D の keyAgreement の X25519 など P-256 でない検証メソッドは読み飛ばし、後ろの P-256 を選ぶ', async () => {
+  it('D の keyAgreement の P-256 でない検証メソッド（Ed25519 の JWK）は読み飛ばし、後ろの P-256 を選ぶ', async () => {
     const x25519 = externalKey('Ed25519', 96).publicKeyJwk;
     const d = await newDelegation('P-256', {
       keyAgreement: [

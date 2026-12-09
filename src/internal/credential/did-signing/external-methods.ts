@@ -116,6 +116,11 @@ export interface InlineExternalMethodsOptions {
   readonly onlyDid?: string;
   /** 検証操作で共有する予算。省略時はこの呼び出し専用の新しい予算。 */
   readonly budget?: DereferenceBudget;
+  /**
+   * 指定すると、辿れなかった参照（解決失敗・失効・不一致・予算超過）で例外を投げず、その参照だけを文書から外して続け、
+   * 失敗を通知する。成功側（鍵が選ばれる）は辿れた参照の実体だけで決まるので、fail-closed は保たれる。省略時は最初の失敗で投げる。
+   */
+  readonly onFailure?: (error: VericertsError) => void;
 }
 
 /**
@@ -156,6 +161,7 @@ export async function inlineExternalMethods(
   const all = ownProperty<boolean>(opts, 'all') === true;
   const onlyDid = ownProperty<string>(opts, 'onlyDid');
   const budget = ownProperty<DereferenceBudget>(opts, 'budget') ?? createDereferenceBudget();
+  const onFailure = ownProperty<(error: VericertsError) => void>(opts, 'onFailure');
   const result: (string | VerificationMethod)[] = [];
   for (const [index, entry] of entries.entries()) {
     if (!isExternal(entry)) {
@@ -173,10 +179,23 @@ export async function inlineExternalMethods(
       continue;
     }
     if (budget.remaining <= 0) {
-      throw invalid('external_references_too_many');
+      const failure = invalid('external_references_too_many');
+      if (onFailure === undefined) {
+        throw failure;
+      }
+      onFailure(failure);
+      continue;
     }
     budget.remaining -= 1;
-    result.push(await dereference(resolver, did, entry));
+    try {
+      result.push(await dereference(resolver, did, entry));
+    } catch (error) {
+      // 辿れなかった参照だけを文書から外して続ける（`VericertsError` 以外は握りつぶさない）。
+      if (onFailure === undefined || !(error instanceof VericertsError)) {
+        throw error;
+      }
+      onFailure(error);
+    }
   }
   return { ...document, [relationship]: result } as DIDDocument;
 }

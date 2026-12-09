@@ -253,6 +253,10 @@ function heldKeyListedElsewhere(document: DIDDocument, publicKeyJwk: PublicKeyJw
  * 選ばれない）。`keyAgreement` の値は、`D` に埋め込まれた検証メソッド・`D` の `verificationMethod` への参照・他 DID の検証メソッドへの
  * DID URL 参照のいずれでもよい（他 DID への参照は {@link inlineExternalMethods} で辿る）。
  *
+ * 一致する検証メソッドが複数あるときは、`D` に埋め込み・`D` 内参照されたものを文書順で先に選び、なければ他 DID への参照を文書順で選ぶ。
+ * 他 DID への参照のうち辿れないもの（解決失敗・失効・予算超過）は読み飛ばし、他の参照で一致すれば成立する。どれも一致せず辿れない参照が
+ * あれば、その最初の失敗を伝播する。
+ *
  * 対象の鍵は P-256（SDK の DIDComm の鍵合意は P-256）。`D` に自分の DID へ縮退する経路は無い。
  *
  * @param resolver DID Resolver（キャッシュしないこと）。
@@ -291,37 +295,22 @@ export async function verifyDelegatedKeyAgreement(
   if (local !== undefined) {
     return { ...control, kid: local.id };
   }
-  // 2. 見つからなければ、他 DID の検証メソッドへの参照を DID ごとに 1 つずつ辿る。辿れない参照（解決失敗・失効・予算超過）は
-  //    その参照では鍵を証明できないだけで、他の参照で一致すれば成立する。どれも一致しなければ最初の失敗を伝播する。
-  let firstFailure: VericertsError | undefined;
-  const externalDids = new Set(
-    (relationshipEntriesOf(control.document, 'keyAgreement') ?? [])
-      .filter((entry): entry is string => typeof entry === 'string')
-      .map(didOfUrl)
-      .filter((did): did is string => did !== undefined && did !== input.delegatedDid),
-  );
-  for (const did of externalDids) {
-    let found: { readonly id: string } | undefined;
-    try {
-      const document = await inlineExternalMethods(resolver, control.document, 'keyAgreement', {
-        all: true,
-        onlyDid: did,
-        budget,
-      });
-      found = methodsListedIn(document, 'keyAgreement').find(holdsKey);
-    } catch (error) {
-      if (!(error instanceof VericertsError)) {
-        throw error;
-      }
-      firstFailure ??= error;
-      continue;
-    }
-    if (found !== undefined) {
-      return { ...control, kid: found.id };
-    }
+  // 2. 見つからなければ、他 DID の検証メソッドへの参照を辿る。辿れない参照（解決失敗・失効・予算超過）は、その参照では鍵を
+  //    証明できないだけで、他の参照で一致すれば成立する。どれも一致しなければ最初の失敗を伝播する。
+  const failures: VericertsError[] = [];
+  const document = await inlineExternalMethods(resolver, control.document, 'keyAgreement', {
+    all: true,
+    budget,
+    onFailure: (error) => {
+      failures.push(error);
+    },
+  });
+  const found = methodsListedIn(document, 'keyAgreement').find(holdsKey);
+  if (found !== undefined) {
+    return { ...control, kid: found.id };
   }
-  if (firstFailure !== undefined) {
-    throw firstFailure;
+  if (failures[0] !== undefined) {
+    throw failures[0];
   }
   throw new VericertsError(ErrorCodes.DID_KEY_MISMATCH, {
     context: {
