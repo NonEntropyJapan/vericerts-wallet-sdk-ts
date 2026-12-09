@@ -202,6 +202,7 @@ export async function readContinuousArtifact({
       subject.arch === 'x64' &&
       subject.toolchain?.bun === expected.bun &&
       sha256.test(subject.dependencyGraphSha256) &&
+      subject.targets?.audited?.length > 0 &&
       within(audit.checkedAt, scan.from, scan.to) &&
       within(audit.checkedAt, now() - maxAgeMs, now()) &&
       Date.parse(entry.expires_at) > now(),

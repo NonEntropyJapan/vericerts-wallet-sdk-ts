@@ -14,6 +14,20 @@ bun run ci:profile --profile=conformance
 boundaries and Critical dependency advisories. Lower severity advisories remain
 visible in the audit output. A failed audit or malformed report fails validation.
 
+The release production audit (`scripts/ci/production-audit.mjs`) covers three
+target kinds: `dependencies` with their locked closure; packages bundled into
+`dist`, taken from the build metafiles rather than a handwritten list (missing
+ESM or CJS metadata fails the audit); and every `peerDependency`, optional ones
+included, with their locked closure. ethers is currently also bundled into the
+CJS output; this is tracked separately, and the audit covers it either way.
+Optional peers of those packages are not followed. It installs the locked
+development dependencies, builds, then audits
+the whole lock and keeps findings for those package names. The result is bound
+to the lock, dependency graph, toolchain and target list; the targets are
+recomputed from the metafiles after the audit, and a change to any of these
+before the check ends fails it. High or Critical findings hold the candidate,
+as before.
+
 `unit` runs the explicit tracked source-test manifest, requires every file to
 produce cases, rejects skip/todo/failure/zero results, then checks source coverage:
 80% overall and 95% for `src/internal/keymanager/`. With `--base=<exact SDK SHA>`,
@@ -168,11 +182,12 @@ verified send records before any expanded operating window.
 `run-continuous-release.mjs plan` only supplies a plan bound to the event and
 attempt. The normal CI steps build and verify the projected tarball, including
 the existing consumer/suite aggregate. `save` adds the production dependency
-audit to the same tarball, and `readback` checks the actual Actions job and
-step timings, artifact ID, digests and current registry/ref. All jobs share
-the package-wide concurrency group for pushes. An unresolved npm result
-permits only bounded GET observations. A missing semantic tag run requires
-review of that exact tag and SHA.
+audit (dependencies, bundled packages and peers, as above) to the same tarball,
+and `readback` checks the actual Actions job and step timings, artifact ID,
+digests and current registry/ref. All jobs share the package-wide concurrency
+group for pushes. An unresolved npm result permits only bounded GET
+observations. A missing semantic tag run requires review of that exact tag and
+SHA.
 
 High or Critical findings hold the candidate. The next-patch ws record is
 available only after SHA, version, attempt, artifact and the exact advisory

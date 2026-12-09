@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { packageNameFromInput } from '../lib/bundle-input.mjs';
 import { git } from '../lib/repo-files.mjs';
 import { digest } from '../packed-consumer/archive.mjs';
 import { parseAdvisories, readProductionAuditReport } from './audit.mjs';
@@ -10,6 +11,69 @@ import { projectSdk } from './git-projection.mjs';
 
 export const productionInstallFlags = ['--frozen-lockfile', '--backend=copyfile'];
 export class ProductionDependencyInstallError extends Error {}
+
+// Packages that contributed bytes to the bundles, named from each metafile input.
+export function bundledPackages(metafiles) {
+  const names = new Set();
+  for (const { outputs } of metafiles) {
+    for (const output of Object.values(outputs)) {
+      for (const [file, { bytesInOutput }] of Object.entries(output.inputs)) {
+        const name = bytesInOutput > 0 && packageNameFromInput(file);
+        if (name) names.add(name);
+      }
+    }
+  }
+  return [...names].sort();
+}
+
+const lockedName = (ident) => ident.slice(0, ident.lastIndexOf('@'));
+
+// Names reachable from roots in the bun.lock packages map. Every locked version of a name is
+// followed; optional peers are not installed by consumers on their own, so they are skipped.
+export function lockClosure(packages, roots) {
+  const byName = new Map();
+  for (const [ident, , meta] of Object.values(packages)) {
+    const name = lockedName(ident);
+    byName.set(name, [...(byName.get(name) ?? []), meta ?? {}]);
+  }
+  const seen = new Set();
+  const queue = [...roots];
+  while (queue.length) {
+    const name = queue.shift();
+    if (seen.has(name)) continue;
+    if (!byName.has(name)) throw new Error(`SDK production audit target is not locked: ${name}`);
+    seen.add(name);
+    for (const meta of byName.get(name)) {
+      const optionalPeers = new Set(meta.optionalPeers ?? []);
+      queue.push(
+        ...Object.keys(meta.dependencies ?? {}),
+        ...Object.keys(meta.optionalDependencies ?? {}),
+        ...Object.keys(meta.peerDependencies ?? {}).filter((peer) => !optionalPeers.has(peer)),
+      );
+    }
+  }
+  return [...seen].sort();
+}
+
+export function productionAuditTargets({ manifest, lockPackages, metafiles }) {
+  if (!metafiles?.length) throw new Error('SDK production audit build metadata is missing');
+  const bundled = bundledPackages(metafiles);
+  if (!bundled.length) throw new Error('SDK production audit found no bundled packages');
+  const dependencies = Object.keys(manifest.dependencies ?? {}).sort();
+  const peerDependencies = Object.keys(manifest.peerDependencies ?? {}).sort();
+  const locked = new Set(Object.values(lockPackages).map(([ident]) => lockedName(ident)));
+  const unlocked = bundled.find((name) => !locked.has(name));
+  if (unlocked) throw new Error(`SDK production audit target is not locked: ${unlocked}`);
+  const audited = [
+    ...new Set([...lockClosure(lockPackages, [...dependencies, ...peerDependencies]), ...bundled]),
+  ].sort();
+  return Object.freeze({
+    dependencies: Object.freeze(dependencies),
+    peerDependencies: Object.freeze(peerDependencies),
+    bundled: Object.freeze(bundled),
+    audited: Object.freeze(audited),
+  });
+}
 
 export function productionAuditHasBlockers(subject, audit) {
   if (
@@ -39,11 +103,41 @@ export function withProductionDependencies({ source, sha, run, toolchain, instal
     if (toolchain.bun !== readFileSync(join(workspace, '.bun-version'), 'utf8').trim()) {
       throw new Error('SDK production audit Bun version differs from its pin');
     }
+    // Development dependencies are installed too: the bundled packages are among them.
     try {
-      run('bun', ['install', ...installFlags, '--production'], workspace);
+      run('bun', ['install', ...installFlags], workspace);
     } catch {
       throw new ProductionDependencyInstallError('SDK production dependency install failed');
     }
+    try {
+      run('bun', ['run', 'build'], workspace);
+    } catch {
+      throw new Error('SDK production audit build failed');
+    }
+    // package.json is guarded by git status and bun.lock by its digest; only the build
+    // metafiles are re-read for the post-check.
+    const manifest = JSON.parse(readFileSync(join(workspace, 'package.json'), 'utf8'));
+    const lockPackages = JSON.parse(
+      run(
+        'bun',
+        [
+          '-e',
+          'console.log(JSON.stringify(Bun.JSONC.parse(await Bun.file("bun.lock").text()).packages))',
+        ],
+        workspace,
+      ),
+    );
+    const readMetafiles = () => {
+      const names = readdirSync(workspace)
+        .filter((name) => /^\.build-meta-.+\.json$/.test(name))
+        .sort();
+      if (!names.includes('.build-meta-esm.json') || !names.includes('.build-meta-cjs.json')) {
+        throw new Error('SDK production audit build metadata is incomplete');
+      }
+      return names.map((name) => JSON.parse(readFileSync(join(workspace, name), 'utf8')));
+    };
+    const readTargets = () =>
+      productionAuditTargets({ manifest, lockPackages, metafiles: readMetafiles() });
     const graph = () => {
       const lines = run('bun', ['pm', 'ls', '--all'], workspace).trim().split('\n');
       if (!lines.shift()?.endsWith(' node_modules')) {
@@ -56,6 +150,7 @@ export function withProductionDependencies({ source, sha, run, toolchain, instal
       lockSha256,
       scope: 'production',
       dependencyGraphSha256: graph(),
+      targets: readTargets(),
       toolchain: Object.freeze({ ...toolchain }),
       platform: process.platform,
       arch: process.arch,
@@ -65,6 +160,7 @@ export function withProductionDependencies({ source, sha, run, toolchain, instal
       !isDeepStrictEqual(toolchain, toolVersions(run, workspace)) ||
       digest(readFileSync(lock)) !== lockSha256 ||
       graph() !== subject.dependencyGraphSha256 ||
+      !isDeepStrictEqual(readTargets(), subject.targets) ||
       git(workspace, ['rev-parse', 'HEAD']).trim() !== sdkProjectedSHA ||
       git(workspace, ['status', '--porcelain']).trim() !== ''
     ) {
@@ -102,7 +198,12 @@ export function captureProductionAudit({
   return withProductionDependencies(
     { source, sha, run, toolchain: toolVersions(run, source), installFlags },
     (subject, workspace) => {
-      const report = readProductionAuditReport(workspace, spawn);
+      for (const kind of ['dependencies', 'bundled', 'peerDependencies', 'audited']) {
+        console.error(
+          `SDK production audit targets (${kind}): ${subject.targets[kind].join(', ')}`,
+        );
+      }
+      const report = readProductionAuditReport(workspace, subject.targets.audited, spawn);
       return {
         status: 'completed',
         checkedAt: Math.floor(now() / 1000) * 1000,

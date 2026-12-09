@@ -540,6 +540,7 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
     toolchain: { bun: '1.4.4' },
     lockSha256: 'e95d6fca807427380e050081a9b5ca9d7919b30662b4515b8f976954e473aff6',
     dependencyGraphSha256: 'c'.repeat(64),
+    targets: { audited: ['ws'] },
   };
   const ws = {
     ws: [
@@ -833,6 +834,10 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   );
   await assert.rejects(
     read({ changedSubject: { lockSha256: '0'.repeat(64) } }),
+    /wrong production dependency audit/,
+  );
+  await assert.rejects(
+    read({ changedSubject: { targets: undefined } }),
     /wrong production dependency audit/,
   );
   await assert.rejects(read({ checkedAt: before - 86400001 }), /wrong production dependency audit/);
