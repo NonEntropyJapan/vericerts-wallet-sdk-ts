@@ -9,3 +9,20 @@
 - `dependencies` is now `cbor-x` (read by the CommonJS bundle), `@noble/curves` (referenced by the public type declarations) and `@noble/hashes`.
 - A package that only needs `./credential` and `./bitstring-status-list` now installs about 27 MB (8 packages) instead of about 167 MB.
 - The CommonJS `./aa` entry is now its own bundle (like `./bitstring-status-list`) instead of a picker into the shared bundle, so `require('@vericerts/vericerts-wallet-sdk/aa')` no longer loads the bundled `ethers`, `viem` and `permissionless`. `VericertsError` is still the same class as the main entry's.
+- The development dependency `viem` is now `~2.58.10` (was `^2.54.2`). `viem` is bundled into `dist` at build time, so the bundled copy is now 2.58.10; it is not a runtime dependency of the published package. No public API changed.
+- This repository's `package.json` now sets `overrides` so `ws` resolves to `^8.23.0` (GHSA-37g9-w4hg-h9qr, a memory exhaustion DoS through unbounded automatic pong responses in `ws` `>=8.0.0 <8.23.0`). The lock file and `bun audit` / `npm audit` now report no High or Critical advisories.
+
+### Notice for consumers
+
+- The `overrides` above apply only to installs of this package's own repository. They are not part of the published package and do not affect your install. `ethers` 6.17.0 pins `ws` to exactly 8.21.0, which is affected by GHSA-37g9-w4hg-h9qr. If you use `ethers`, force `ws` to `>=8.23.0` in your own project until `ethers` publishes a release that does it.
+  - npm and bun: add to your `package.json`:
+    ```json
+    {
+      "overrides": {
+        "ws": "^8.23.0"
+      }
+    }
+    ```
+  - yarn: add `"resolutions": { "ws": "^8.23.0" }` to your `package.json`.
+  - pnpm: add `"pnpm": { "overrides": { "ws": "^8.23.0" } }` to your `package.json`.
+  - Then reinstall (`npm install`, `bun install`, `yarn install` or `pnpm install`) and check with `npm ls ws` (or `bun pm ls --all`, `yarn why ws`, `pnpm why ws`) that every `ws` is `>=8.23.0`.
