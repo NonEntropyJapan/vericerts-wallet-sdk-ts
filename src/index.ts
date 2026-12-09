@@ -4,7 +4,7 @@
  * 将来的に wallet / storage などの公開モジュールをこのエントリポイントから
  * re-export する想定。
  */
-export const SDK_VERSION = '0.1.1' as const;
+export const SDK_VERSION = '0.1.2' as const;
 
 // 公開 API はドメイン別 sub-barrel（./exports/*）に分割し、
 // このエントリポイントはそれらを束ねるだけの薄い barrel とする。
