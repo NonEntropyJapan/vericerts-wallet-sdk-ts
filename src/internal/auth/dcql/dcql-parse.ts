@@ -13,15 +13,24 @@
  * - 例外メッセージ・`context` にクレーム値や VC 本文を含めない。
  */
 
+import { base64urlnopad } from '@scure/base';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { isNonEmptyString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
-import type { DcqlClaim, DcqlCredential, DcqlMeta, DcqlQuery } from './dcql.js';
+import type {
+  DcqlClaim,
+  DcqlCredential,
+  DcqlMeta,
+  DcqlQuery,
+  DcqlTrustedAuthority,
+} from './dcql.js';
 import {
+  MAX_DCQL_AKI_VALUE_LENGTH,
   MAX_DCQL_ARRAY_LENGTH,
   MAX_DCQL_CLAIMS_PER_CREDENTIAL,
   MAX_DCQL_CREDENTIALS,
   MAX_DCQL_PATH_LENGTH,
+  MAX_DCQL_TRUSTED_AUTHORITIES,
   rejectOversized,
 } from './limits.js';
 
@@ -32,7 +41,16 @@ const UNSUPPORTED_DCQL_MEMBER = { reason: 'unsupported_dcql_member' } as const;
 const UNSUPPORTED_QUERY_MEMBERS = ['credential_sets'] as const;
 
 /** 要件（`credentials[i]`）で Wallet が評価できないメンバ。 */
-const UNSUPPORTED_CREDENTIAL_MEMBERS = ['claim_sets', 'trusted_authorities'] as const;
+const UNSUPPORTED_CREDENTIAL_MEMBERS = ['claim_sets'] as const;
+
+/** `trusted_authorities` の形式不正（配列でない・空・`type` / `values` 不正など）を 8030 に倒す理由。 */
+const INVALID_TRUSTED_AUTHORITIES = { reason: 'invalid_trusted_authorities' } as const;
+
+/** `trusted_authorities` で Wallet が評価できる type（HAIP が要求する唯一の type）。 */
+const TRUSTED_AUTHORITY_TYPE_AKI = 'aki';
+
+/** base64url（パディングなし）の文字集合。 */
+const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 /** 評価対応済みの `meta` メンバ。これ以外（`doctype_values` 等）は制約として評価できない。 */
 const SUPPORTED_META_MEMBERS: ReadonlySet<string> = new Set(['vct_values', 'type_values']);
@@ -112,10 +130,70 @@ function parseClaim(raw: unknown): DcqlClaim {
   return claim;
 }
 
+/** `trusted_authorities` の形式不正（8030、`reason: 'invalid_trusted_authorities'`）。値・要素は載せない。 */
+function invalidTrustedAuthorities(): VericertsError {
+  return new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+    context: INVALID_TRUSTED_AUTHORITIES,
+  });
+}
+
+/**
+ * `aki` の値（base64url・パディングなし。デコード結果が 1 バイト以上）か。
+ *
+ * 文字集合と長さを先に見てからデコードする（巨大な文字列をデコードさせない）。`@scure/base` は
+ * 末尾ビットが 0 でない非正準な表現を拒否するので、同じバイト列を表す別表記は通らず、評価側の
+ * 文字列の完全一致と整合する。
+ */
+function isAkiValue(value: unknown): value is string {
+  if (
+    typeof value !== 'string' ||
+    value.length === 0 ||
+    value.length > MAX_DCQL_AKI_VALUE_LENGTH ||
+    !BASE64URL_PATTERN.test(value)
+  ) {
+    return false;
+  }
+  try {
+    return base64urlnopad.decode(value).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * `trusted_authorities` の 1 要素をパース・検証する。
+ *
+ * `type` / `values` は own 限定・1 回読みで読む。`aki` 以外の type（`etsi_tl` / `openid_federation` 等）は、
+ * 評価できない条件を黙って捨てると要求が緩むため、その要素だけを不一致として扱うことはせず要求全体を
+ * `unsupported_dcql_member` で拒否する。
+ */
+function parseTrustedAuthority(raw: unknown): DcqlTrustedAuthority {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw invalidTrustedAuthorities();
+  }
+  const type = ownProperty<unknown>(raw, 'type');
+  if (typeof type !== 'string') {
+    throw invalidTrustedAuthorities();
+  }
+  if (type !== TRUSTED_AUTHORITY_TYPE_AKI) {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: UNSUPPORTED_DCQL_MEMBER,
+    });
+  }
+  const values = ownProperty<unknown>(raw, 'values');
+  rejectOversized(values, MAX_DCQL_TRUSTED_AUTHORITIES);
+  // `Array.from` は穴あき配列の穴を `undefined` として読む（`every` は穴を飛ばすので、穴が検査をすり抜ける）。
+  const list = Array.isArray(values) ? Array.from(values as unknown[]) : [];
+  if (list.length === 0 || !list.every(isAkiValue)) {
+    throw invalidTrustedAuthorities();
+  }
+  return { type: TRUSTED_AUTHORITY_TYPE_AKI, values: list };
+}
+
 /**
  * 単一 DCQL クレデンシャル要件をパース・検証する。
  *
- * `id` / `format` / `meta` / `meta.vct_values` / `claims` は own 限定・1 回読みで読む
+ * `id` / `format` / `meta` / `meta.vct_values` / `claims` / `trusted_authorities` は own 限定・1 回読みで読む
  * （`parseDcqlQuery` の JSDoc 参照）。
  */
 function parseCredential(raw: unknown): DcqlCredential {
@@ -177,11 +255,22 @@ function parseCredential(raw: unknown): DcqlCredential {
     claims = rawClaims.map(parseClaim);
   }
 
+  let trustedAuthorities: readonly DcqlTrustedAuthority[] | undefined;
+  const rawTrustedAuthorities = ownProperty<unknown>(raw, 'trusted_authorities');
+  if (rawTrustedAuthorities !== undefined) {
+    rejectOversized(rawTrustedAuthorities, MAX_DCQL_TRUSTED_AUTHORITIES);
+    if (!Array.isArray(rawTrustedAuthorities) || rawTrustedAuthorities.length === 0) {
+      throw invalidTrustedAuthorities();
+    }
+    trustedAuthorities = Array.from(rawTrustedAuthorities, (entry) => parseTrustedAuthority(entry));
+  }
+
   const credential: DcqlCredential = {
     id,
     format,
     ...(meta !== undefined ? { meta } : {}),
     ...(claims !== undefined ? { claims } : {}),
+    ...(trustedAuthorities !== undefined ? { trusted_authorities: trustedAuthorities } : {}),
   };
   return credential;
 }
@@ -201,8 +290,8 @@ function parseCredential(raw: unknown): DcqlCredential {
  *
  * @param raw url-decode 済みの DCQL JSON object。
  * @returns 構造検証済み `DcqlQuery`。
- * 評価できない条件（クエリの `credential_sets`、要件の `claim_sets` / `trusted_authorities` /
- * `multiple`、`meta` の `vct_values` 以外のメンバ、空の `vct_values`）は黙って捨てずに fail-closed で
+ * 評価できない条件（クエリの `credential_sets`、要件の `claim_sets` / `multiple`、`trusted_authorities` の
+ * `aki` 以外の type、`meta` の `vct_values` 以外のメンバ、空の `vct_values`）は黙って捨てずに fail-closed で
  * 拒否する（`context.reason: 'unsupported_dcql_member'`）。
  *
  * @throws `credentials` 欠落・型不正・必須フィールド欠落・評価未対応の条件があるとき（VericertsError、code `8030`）。

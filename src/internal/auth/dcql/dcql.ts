@@ -14,6 +14,8 @@
  * - `meta.type_values`: W3C VC の `type` が、内側配列のいずれか 1 つを包含すること（指定時）。
  * - `claims[].path`: JSONPath 風のキー配列で辿ったクレームが存在すること。`values` 指定時は
  *   その値のいずれかに一致すること。
+ * - `trusted_authorities`（type `aki`）: 保持 VC の `x5c` 内のいずれかの証明書の Authority Key Identifier が
+ *   `values` のいずれかと一致すること（`QueryableCredential.authorityKeyIds`。他の条件と AND）。
  *
  * セキュリティ上の注意:
  * - 例外メッセージ・`context` にクレーム値や VC 本文を含めない。
@@ -60,6 +62,22 @@ const SUPPORTED_FORMATS: ReadonlySet<string> = new Set([
  */
 export const SUPPORTED_DCQL_FORMATS: ReadonlySet<string> = toFrozenSetView(SUPPORTED_FORMATS);
 
+/**
+ * DCQL の `trusted_authorities` の 1 要素（OID4VP §6.1.1.1）。
+ *
+ * SDK が評価できるのは type `aki`（HAIP が要求する唯一の type）だけで、`etsi_tl` /
+ * `openid_federation` 等はパースで `8030`（`reason: 'unsupported_dcql_member'`）として拒否する。
+ */
+export interface DcqlTrustedAuthority {
+  /** 条件の種別。 */
+  readonly type: 'aki';
+  /**
+   * 受理する Authority Key Identifier（証明書の `keyIdentifier` を base64url・パディングなしにした値。
+   * 大文字小文字を区別して完全一致で比較する）。1 つ以上。
+   */
+  readonly values: readonly string[];
+}
+
 /** DCQL の単一クレーム条件。 */
 export interface DcqlClaim {
   /** クレームのキー配列（例: `["credentialSubject", "name"]`）。 */
@@ -91,6 +109,11 @@ export interface DcqlCredential {
   readonly meta?: DcqlMeta;
   /** 要求クレーム条件。 */
   readonly claims?: readonly DcqlClaim[];
+  /**
+   * 信頼する発行 CA の条件（OR）。指定時は、保持 VC の `authorityKeyIds` がいずれかの `aki` 要素の
+   * `values` のいずれかと一致することを、format / meta / claims の条件に**加えて**求める（AND）。
+   */
+  readonly trusted_authorities?: readonly DcqlTrustedAuthority[];
 }
 
 /** DCQL クエリ。 */
@@ -114,6 +137,16 @@ export interface QueryableCredential {
   readonly vct?: string;
   /** path で辿れるクレーム object。 */
   readonly claims: Readonly<Record<string, unknown>>;
+  /**
+   * 保持 VC の原本（コンパクト JWS / SD-JWT の Issuer-signed JWT）の JOSE ヘッダ `x5c` に含まれる各証明書の
+   * Authority Key Identifier（`keyIdentifier`。base64url・パディングなし）。`trusted_authorities`（`aki`）の
+   * 照合にだけ使う。
+   *
+   * 省略または空の VC（`x5c` が無い・証明書が壊れている・AKI 拡張が無い）は、`aki` 条件に一致しない
+   * （条件を黙って無視して通さない）。値は保存せず、提示のたびに原本から作る（`matcher.ts`）。
+   * 一致判定の絞り込みであり、発行者の信頼判定ではない。
+   */
+  readonly authorityKeyIds?: readonly string[];
 }
 
 /** DCQL クエリ要件 1 件に対する 1 クレデンシャルのマッチ結果。 */

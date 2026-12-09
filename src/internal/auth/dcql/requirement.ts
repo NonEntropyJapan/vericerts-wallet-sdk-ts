@@ -7,7 +7,13 @@
 import type { WorkBudget } from '../../primitives/work-budget.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { chargeDcqlWork } from './budget.js';
-import type { DcqlClaim, DcqlCredential, DcqlMeta, QueryableCredential } from './dcql.js';
+import type {
+  DcqlClaim,
+  DcqlCredential,
+  DcqlMeta,
+  DcqlTrustedAuthority,
+  QueryableCredential,
+} from './dcql.js';
 import { hasUnsupportedMetaMember } from './dcql-parse.js';
 
 /** path 配列でクレーム object を辿る。途中が object でなければ `{ found: false }`。キー 1 件ごとに計上する。 */
@@ -60,6 +66,44 @@ function matchesTypeValues(
 function valueMatches(value: unknown, values: readonly unknown[], budget: WorkBudget): boolean {
   chargeDcqlWork(budget, values.length);
   return values.some((candidate) => candidate === value);
+}
+
+/**
+ * 保持 VC の AKI がいずれかの `aki` 要素の値のいずれかと一致するか（`trusted_authorities` は OR）。
+ *
+ * 比較は base64url 文字列の完全一致（大文字小文字を区別）。**`aki` 以外の type・形の崩れた要素は一致させない**
+ * （パースを経ない手組みのクエリでも、評価できない条件を黙って無視せず fail-closed。`aki` だけの
+ * `trusted_authorities` を要求した要件が、評価不能な要素のために素通りしない）。`authorityKeyIds` が
+ * 未指定・空の VC は一致しない。比較回数（VC の AKI 数 × 値の数）を予算に計上する。
+ */
+function matchesTrustedAuthorities(
+  authorities: unknown,
+  credential: QueryableCredential,
+  budget: WorkBudget,
+): boolean {
+  const authorityKeyIds = ownProperty<unknown>(credential, 'authorityKeyIds');
+  if (
+    !Array.isArray(authorityKeyIds) ||
+    authorityKeyIds.length === 0 ||
+    !Array.isArray(authorities)
+  ) {
+    return false;
+  }
+  chargeDcqlWork(budget, authorities.length);
+  for (const authority of authorities as readonly DcqlTrustedAuthority[]) {
+    if (typeof authority !== 'object' || authority === null) {
+      continue;
+    }
+    const values = ownProperty<unknown>(authority, 'values');
+    if (ownProperty<unknown>(authority, 'type') !== 'aki' || !Array.isArray(values)) {
+      continue;
+    }
+    chargeDcqlWork(budget, authorityKeyIds.length * values.length);
+    if (values.some((value) => authorityKeyIds.includes(value))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -127,6 +171,14 @@ export function evaluateCredentialRequirement(
   // `type_values` が指定されていれば（空配列でも）`type` の包含を必須とする。
   const typeValues = ownProperty<readonly (readonly string[])[]>(meta, 'type_values');
   if (typeValues !== undefined && !matchesTypeValues(typeValues, claimsObject, budget)) {
+    return undefined;
+  }
+  // `trusted_authorities` は追加の絞り込み条件（AND）。指定されていれば（空配列でも）一致を必須とする。
+  const trustedAuthorities = ownProperty<unknown>(requirement, 'trusted_authorities');
+  if (
+    trustedAuthorities !== undefined &&
+    !matchesTrustedAuthorities(trustedAuthorities, credential, budget)
+  ) {
     return undefined;
   }
   for (const claim of ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? []) {

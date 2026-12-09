@@ -47,7 +47,7 @@ describe('parseDcqlQuery: 評価できない条件は 8030（unsupported_dcql_me
     expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', meta }] });
   });
 
-  it.each(['claim_sets', 'trusted_authorities'])('要件の %s', (member) => {
+  it.each(['claim_sets'])('要件の %s', (member) => {
     expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', [member]: [] }] });
   });
 
