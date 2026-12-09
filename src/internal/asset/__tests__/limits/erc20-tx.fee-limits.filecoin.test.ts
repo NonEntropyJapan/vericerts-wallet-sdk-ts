@@ -135,7 +135,7 @@ describe('chainId 314（Filecoin）: gasLimit 上限は 100M', () => {
     });
   });
 
-  test('gasPrice の絶対上限は 314 でも変わらない', async () => {
+  test('gasPrice の絶対上限（2,000 gwei）超過は 314 でも拒否する（gasLimit は 10M 内。phase は gasLimit 超過と同じ）', async () => {
     await expect(
       build(314, { gasLimit: 21_000n, gasPrice: MAX_GAS_PRICE_WEI + 1n }),
     ).rejects.toMatchObject(GAS_LIMIT_EXCEEDED);
@@ -168,6 +168,10 @@ describe('不正な chainId では 10M の上限が使われる（広げる方�
     ['文字列 "314"', '314'],
     ['bigint 314n', 314n],
     ['安全な整数でない 2^53', 2 ** 53],
+    ['-0', -0],
+    ['0', 0],
+    ['負数 -314', -314],
+    ['最大の安全な整数', Number.MAX_SAFE_INTEGER],
     ['null', null],
     ['undefined', undefined],
     ['配列 [314]', [314]],

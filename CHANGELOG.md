@@ -8,6 +8,7 @@
 
 ### Changed
 
+- References from a verification relationship to another DID's verification method now return a `kid` based on the referenced DID even when that DID's document writes the method `id` as a relative `#fragment` (before, `verifyDelegatedKey` / `resolveDelegatedSigner` could return a `kid` under the delegated DID).
 - EOA transfers on Filecoin (chainId `314`) may now use a `gasLimit` up to 100M (`buildTransferTx` / `signAndSendTransaction`). All other chains keep the 10M limit, as does any non-integer `chainId`. The `gasPrice` limit, the total-fee limit and the UserOperation `callGasLimit` limit are unchanged.
 - `ethers` is now an optional peer dependency (`^6.17.0`). Install it yourself to use the ESM entry points `.`, `./identity` and `./asset`; without it they fail with `ERR_MODULE_NOT_FOUND` naming `ethers`. The CommonJS build bundles `ethers` and is unaffected. This is a breaking change for 0.x, so the next release raises the minor version.
 - `viem`, `permissionless`, `@scure/base`, `@scure/bip32`, `@scure/bip39`, `jsonpath-plus` and `@zxcvbn-ts/*` are no longer runtime `dependencies`. They were already bundled into `dist`, so nothing reads them at run time. They stay in `NOTICE` and the SBOM.

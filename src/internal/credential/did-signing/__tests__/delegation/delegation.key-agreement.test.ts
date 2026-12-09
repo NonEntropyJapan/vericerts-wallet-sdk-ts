@@ -8,7 +8,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
-import { ErrorCodes } from '../../../../errors.js';
+import { ErrorCodes, VericertsError } from '../../../../errors.js';
 import type { PublicKeyJwk } from '../../../../identity/did.js';
 import {
   resolveDelegatedSigner,
@@ -156,8 +156,21 @@ describe('verifyDelegatedKeyAgreement: 失敗（fail-closed）', () => {
     });
   });
 
-  it('D を解決できなければ、解決の失敗がそのまま伝播する（自分の DID へ縮退しない）', async () => {
+  it('D を解決できなければ、解決の失敗がそのまま伝播する（自分の DID へ縮退しない・2006 / 2017 にならない）', async () => {
     const d = await newDelegation('P-256', { keyAgreement: [method(AGREEMENT_KID, HELD)] });
+    const unresolvable = {
+      resolve: async () => Promise.reject(new VericertsError(ErrorCodes.DID_NOT_FOUND)),
+    };
+    expect(
+      await failureOf(
+        verifyDelegatedKeyAgreement(
+          unresolvable,
+          { delegatedDid: DELEGATED_DID, controllerDid: d.persona.did },
+          HELD,
+        ),
+      ),
+    ).toMatchObject({ code: ErrorCodes.DID_NOT_FOUND });
+    // 実 Resolver（did:web の文書が配信されない）でも 2006 / 2017 にはならない。
     for (const key of Object.keys(d.files)) {
       delete d.files[key];
     }
@@ -206,6 +219,136 @@ describe('verifyDelegatedKeyAgreement: 失敗（fail-closed）', () => {
       )?.code,
     ).toBe(ErrorCodes.UNSUPPORTED_ALGORITHM);
     expect(calls).toBe(0);
+  });
+});
+
+describe('verifyDelegatedKeyAgreement: 他 DID の検証メソッドへの参照', () => {
+  const EXT_DID = 'did:web:ext.example';
+
+  /** `EXT_DID` の文書を返す Resolver（それ以外は実 Resolver）。解決した DID を記録する。 */
+  function withExternal(d: Delegation, extDocument: unknown, resolved: string[] = []) {
+    return {
+      resolved,
+      resolve: async (did: string) => {
+        resolved.push(did);
+        return did === EXT_DID
+          ? (extDocument as Awaited<ReturnType<typeof d.world.resolver.resolve>>)
+          : d.world.resolver.resolve(did);
+      },
+    };
+  }
+  const extDocument = (verificationMethod: unknown[], extra: Record<string, unknown> = {}) => ({
+    '@context': ['https://www.w3.org/ns/did/v1'],
+    id: EXT_DID,
+    verificationMethod,
+    ...extra,
+  });
+  const run = (d: Delegation, resolver: { resolve(did: string): Promise<unknown> }) =>
+    verifyDelegatedKeyAgreement(
+      resolver as Parameters<typeof verifyDelegatedKeyAgreement>[0],
+      { delegatedDid: DELEGATED_DID, controllerDid: d.persona.did },
+      HELD,
+    );
+
+  it('参照先の検証メソッドの id が相対（#frag）でも、kid は参照先 DID 基準の DID URL になる（D 基準にならない）', async () => {
+    const d = await newDelegation('P-256', { keyAgreement: [`${EXT_DID}#ka`] });
+    const resolver = withExternal(
+      d,
+      extDocument([{ id: '#ka', type: 'JsonWebKey2020', controller: EXT_DID, publicKeyJwk: HELD }]),
+    );
+    expect((await run(d, resolver)).kid).toBe(`${EXT_DID}#ka`);
+  });
+
+  it('埋め込み・自文書参照で見つかれば、他 DID を解決しない', async () => {
+    const d = await newDelegation('P-256', {
+      keyAgreement: [`${EXT_DID}#dead`, method(AGREEMENT_KID, HELD)],
+    });
+    const resolver = withExternal(d, extDocument([]));
+    expect((await run(d, resolver)).kid).toBe(AGREEMENT_KID);
+    expect(resolver.resolved).toEqual([DELEGATED_DID]);
+  });
+
+  it('無関係な外部参照が解決できなくても、別の外部参照に保持鍵があれば成立する', async () => {
+    const dead = 'did:web:dead.example';
+    const d = await newDelegation('P-256', { keyAgreement: [`${dead}#x`, `${EXT_DID}#ka`] });
+    const resolver = withExternal(
+      d,
+      extDocument([
+        { id: `${EXT_DID}#ka`, type: 'JsonWebKey2020', controller: EXT_DID, publicKeyJwk: HELD },
+      ]),
+    );
+    const failing = {
+      resolve: async (did: string) =>
+        did === dead
+          ? Promise.reject(new VericertsError(ErrorCodes.DID_NOT_FOUND))
+          : resolver.resolve(did),
+    };
+    expect((await run(d, failing)).kid).toBe(`${EXT_DID}#ka`);
+  });
+
+  it('どの参照にも保持鍵が無く、外部参照の解決に失敗していれば、その失敗を伝播する（2017 に丸めない）', async () => {
+    const dead = 'did:web:dead.example';
+    const d = await newDelegation('P-256', { keyAgreement: [`${dead}#x`] });
+    const failing = {
+      resolve: async (did: string) =>
+        did === dead
+          ? Promise.reject(new VericertsError(ErrorCodes.DID_NOT_FOUND))
+          : d.world.resolver.resolve(did),
+    };
+    expect(await failureOf(run(d, failing))).toMatchObject({ code: ErrorCodes.DID_NOT_FOUND });
+  });
+
+  it('参照先が失効していれば、その参照では鍵を認めない（2010 external_document_deactivated）', async () => {
+    const d = await newDelegation('P-256', { keyAgreement: [`${EXT_DID}#ka`] });
+    const resolver = withExternal(
+      d,
+      extDocument(
+        [{ id: `${EXT_DID}#ka`, type: 'JsonWebKey2020', controller: EXT_DID, publicKeyJwk: HELD }],
+        { deactivated: true },
+      ),
+    );
+    expect(await failureOf(run(d, resolver))).toEqual({
+      code: ErrorCodes.DID_DOC_INVALID,
+      reason: 'external_document_deactivated',
+    });
+  });
+
+  it('参照先の検証メソッドが別の鍵なら 2017 no_matching_verification_method', async () => {
+    const other = externalKey('P-256', 92).publicKeyJwk as PublicKeyJwk;
+    const d = await newDelegation('P-256', { keyAgreement: [`${EXT_DID}#ka`] });
+    const resolver = withExternal(
+      d,
+      extDocument([
+        { id: `${EXT_DID}#ka`, type: 'JsonWebKey2020', controller: EXT_DID, publicKeyJwk: other },
+      ]),
+    );
+    expect((await failureOf(run(d, resolver)))?.reason).toBe('no_matching_verification_method');
+  });
+
+  it('D の keyAgreement の X25519 など P-256 でない検証メソッドは読み飛ばし、後ろの P-256 を選ぶ', async () => {
+    const x25519 = externalKey('Ed25519', 96).publicKeyJwk;
+    const d = await newDelegation('P-256', {
+      keyAgreement: [
+        {
+          id: `${DELEGATED_DID}#x`,
+          type: 'JsonWebKey2020',
+          controller: DELEGATED_DID,
+          publicKeyJwk: x25519,
+        },
+        method(AGREEMENT_KID, HELD),
+      ],
+    });
+    expect((await verify(d)).kid).toBe(AGREEMENT_KID);
+  });
+
+  it('同じ鍵が複数の kid に載っていれば、文書順で先の kid を返す（決定的）', async () => {
+    const d = await newDelegation('P-256', {
+      keyAgreement: [
+        method(`${DELEGATED_DID}#first`, HELD),
+        method(`${DELEGATED_DID}#second`, HELD),
+      ],
+    });
+    expect((await verify(d)).kid).toBe(`${DELEGATED_DID}#first`);
   });
 });
 

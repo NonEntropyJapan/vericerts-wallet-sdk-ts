@@ -76,7 +76,10 @@ export function didOfUrl(url: string): string | undefined {
   return end === -1 ? url : url.slice(0, end);
 }
 
-/** 参照先 DID の文書から、参照した検証メソッドの実体を取り出す。 */
+/**
+ * 参照先 DID の文書から、参照した検証メソッドの実体を取り出す。返す検証メソッドの `id` は参照した絶対 DID URL にする
+ * （参照先文書が相対 id `#frag` で書いていても、後段の読み手が参照元の文書 `id` 基準で誤って絶対化しない）。
+ */
 async function dereference(
   resolver: DidResolverLike,
   did: string,
@@ -100,7 +103,7 @@ async function dereference(
   if (controller !== undefined && controller !== id && controller !== did) {
     throw invalid('external_controller_mismatch');
   }
-  return method;
+  return { ...method, id: reference };
 }
 
 /** `inlineExternalMethods` のオプション。 */

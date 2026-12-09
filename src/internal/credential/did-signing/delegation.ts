@@ -282,20 +282,50 @@ export async function verifyDelegatedKeyAgreement(
     input.controllerDid,
     budget,
   );
-  const document = await inlineExternalMethods(resolver, control.document, 'keyAgreement', {
-    all: true,
-    budget,
-  });
-  const found = methodsListedIn(document, 'keyAgreement').find(({ method }) => {
+  const holdsKey = ({ method }: { readonly method: VerificationMethod }): boolean => {
     const jwk = methodJwk(method);
     return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
-  });
-  if (found !== undefined) {
-    return { ...control, kid: found.id };
+  };
+  // 1. `D` に埋め込まれた検証メソッド・`D` の `verificationMethod` への参照だけで探す（他 DID を解決しない）。
+  const local = methodsListedIn(control.document, 'keyAgreement').find(holdsKey);
+  if (local !== undefined) {
+    return { ...control, kid: local.id };
+  }
+  // 2. 見つからなければ、他 DID の検証メソッドへの参照を DID ごとに 1 つずつ辿る。辿れない参照（解決失敗・失効・予算超過）は
+  //    その参照では鍵を証明できないだけで、他の参照で一致すれば成立する。どれも一致しなければ最初の失敗を伝播する。
+  let firstFailure: VericertsError | undefined;
+  const externalDids = new Set(
+    (relationshipEntriesOf(control.document, 'keyAgreement') ?? [])
+      .filter((entry): entry is string => typeof entry === 'string')
+      .map(didOfUrl)
+      .filter((did): did is string => did !== undefined && did !== input.delegatedDid),
+  );
+  for (const did of externalDids) {
+    let found: { readonly id: string } | undefined;
+    try {
+      const document = await inlineExternalMethods(resolver, control.document, 'keyAgreement', {
+        all: true,
+        onlyDid: did,
+        budget,
+      });
+      found = methodsListedIn(document, 'keyAgreement').find(holdsKey);
+    } catch (error) {
+      if (!(error instanceof VericertsError)) {
+        throw error;
+      }
+      firstFailure ??= error;
+      continue;
+    }
+    if (found !== undefined) {
+      return { ...control, kid: found.id };
+    }
+  }
+  if (firstFailure !== undefined) {
+    throw firstFailure;
   }
   throw new VericertsError(ErrorCodes.DID_KEY_MISMATCH, {
     context: {
-      reason: heldKeyListedElsewhere(document, publicKeyJwk)
+      reason: heldKeyListedElsewhere(control.document, publicKeyJwk)
         ? 'relationship_not_granted'
         : 'no_matching_verification_method',
       relationship: 'keyAgreement',
