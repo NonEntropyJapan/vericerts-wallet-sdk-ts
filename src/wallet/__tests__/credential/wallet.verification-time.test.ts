@@ -13,7 +13,14 @@ import { describe, expect, it } from 'bun:test';
 import { secp256k1 } from '@noble/curves/secp256k1.js';
 import { base64urlnopad } from '@scure/base';
 import { withPollutedPrototypeAsync } from '../../../internal/__tests__/prototype-pollution.fixtures.js';
+import type { NonceContext } from '../../../internal/auth/nonce/index.js';
+import { createNonceStore } from '../../../internal/auth/nonce/index.js';
 import type { VerifiableCredential } from '../../../internal/credential/index.js';
+import {
+  CNF,
+  SESSION_SIGNER,
+} from '../../../internal/credential/sdjwt/__tests__/key-binding.fixtures.js';
+import { addKeyBinding } from '../../../internal/credential/sdjwt/verify.js';
 import { decodeCompactJws } from '../../../internal/credential/vc/jws.js';
 import { ErrorCodes, VericertsError } from '../../../internal/errors.js';
 import {
@@ -366,5 +373,44 @@ describe('verificationTime: SD-JWT VC（verifySdJwt）', () => {
 
     expect(error).toBeInstanceOf(VericertsError);
     expect(validAtUrls(calls)).toEqual([]);
+  });
+});
+
+describe('verificationTime: SD-JWT VC と replay 検知（nonceStore + nonceContext）の併用', () => {
+  const NONCE = 'AQIDBAUGBwgJCgsMDQ4PEA';
+  const CLIENT = 'https://verifier.example/client';
+  const CTX: NonceContext = { flow: 'oid4vp', clientId: CLIENT };
+
+  it('verificationTime で did:ebsi を時点解決しつつ、replay 検知は従来どおり働く（1 回目は成功・2 回目は 4010）', async () => {
+    const { wallet, keyID, calls } = await setup();
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    const issued = await wallet.issueSdJwt(keyID, {
+      vct: 'urn:test:identity',
+      issuer: EBSI_DID,
+      cnf: CNF,
+      claims: { name: 'Alice' },
+      disclosureClaims: ['name'],
+    });
+    const presented = addKeyBinding(issued, SESSION_SIGNER, {
+      nonce: NONCE,
+      audience: CLIENT,
+      iatSeconds: nowSeconds,
+    });
+    const store = createNonceStore({ backend: 'memory' });
+    const opts = {
+      verificationTime: VERIFICATION_TIME,
+      nonce: NONCE,
+      nonceStore: store,
+      nonceContext: CTX,
+      nowSeconds,
+    };
+
+    const verified = await wallet.verifySdJwt(presented, opts);
+    const replay = await errorOf(() => wallet.verifySdJwt(presented, opts));
+
+    expect(verified.claims.name).toBe('Alice');
+    expect(replay?.code).toBe(ErrorCodes.REPLAY_DETECTED);
+    // 2 回とも、解決は指定時点（valid-at 付き）で、現在時点の取得は 1 度も起きない。
+    expect(validAtUrls(calls)).toHaveLength(calls.length);
   });
 });

@@ -17,7 +17,10 @@ import type {
   EvmTxParams as SdkEvmTxParams,
 } from '../../index.js';
 import * as sdk from '../../index.js';
+import { generateKey } from '../../internal/identity/webvh/__tests__/webvh-fixtures.js';
 import { updateKeyHash as internalUpdateKeyHash } from '../../internal/identity/webvh/codec.js';
+import { MemoryStorage } from '../../storage/storage.js';
+import { createWallet } from '../../wallet/factory.js';
 import type { EvmCallSource, EvmSendRequest, EvmTxEstimate, EvmTxParams } from '../asset.js';
 import type { SubmitPresentationOptions } from '../auth.js';
 import type { LimitDisclosure, TypeMetadataSchemaSource } from '../credential.js';
@@ -56,7 +59,7 @@ import type {
   WebVhUpdateOptions,
   WebVhWitnessParameter,
 } from '../identity.js';
-import { updateKeyHash } from '../identity.js';
+import { createDidWebVh, updateKeyHash } from '../identity.js';
 import type { RandomBytes } from '../issuer.js';
 import type {
   AltNames,
@@ -152,12 +155,11 @@ describe('公開エクスポート: WalletOptions の注入型（./wallet entry�
     expect(calls).toEqual(['span.setAttribute', 'span.end']);
   });
 
-  test('DidApi を名前で受けられる（Wallet が継承する DID 操作を型で参照できる）', () => {
-    const api = {
-      createDID: async () => ({ id: 'did:key:z' }),
-      resolveDID: async () => ({ id: 'did:key:z' }),
-    } as unknown as DidApi;
-    expect([typeof api.createDID, typeof api.resolveDID]).toEqual(['function', 'function']);
+  test('DidApi を名前で受けられ、createWallet の Wallet が DidApi を満たす', async () => {
+    const wallet = await createWallet({ storage: new MemoryStorage() });
+    const api: DidApi = wallet;
+    expect(api).toBe(wallet);
+    expect(typeof api.createDID).toBe('function');
   });
 
   test('ImportMnemonicOptions を名前で組み立てられる', () => {
@@ -182,16 +184,29 @@ describe('公開エクスポート: DereferenceBudget / createDereferenceBudget�
     expect(options.budget?.remaining).toBe(MAX_EXTERNAL_DEREFERENCES);
   });
 
-  test('外部参照が無い文書では inlineExternalMethods に渡した予算を消費しない', async () => {
+  test('inlineExternalMethods は外部参照を 1 件辿るごとに、渡した予算を 1 減らす（budget 引数を利用者が使える）', async () => {
     const budget = createDereferenceBudget();
+    const peer = 'did:example:peer';
+    const reference = `${peer}#key-1`;
     const resolver = {
-      resolve: async () => {
-        throw new Error('参照が無ければ解決しない');
-      },
+      resolve: async () => ({
+        id: peer,
+        verificationMethod: [{ id: reference, type: 'JsonWebKey2020', controller: peer }],
+      }),
     };
-    const document = { id: 'did:example:alice', authentication: [] };
-    await inlineExternalMethods(resolver as never, document as never, 'authentication', { budget });
-    expect(budget.remaining).toBe(MAX_EXTERNAL_DEREFERENCES);
+    const document = { id: 'did:example:alice', authentication: [reference] };
+
+    const inlined = await inlineExternalMethods(
+      resolver as never,
+      document as never,
+      'authentication',
+      { budget },
+    );
+
+    expect(budget.remaining).toBe(MAX_EXTERNAL_DEREFERENCES - 1);
+    expect(inlined.authentication).toEqual([
+      { id: reference, type: 'JsonWebKey2020', controller: peer },
+    ]);
   });
 });
 
@@ -202,20 +217,17 @@ describe('公開エクスポート: updateKeyHash（./identity entry）', () => 
     expect(updateKeyHash).toBe(internalUpdateKeyHash);
   });
 
-  test('同じ Multikey には同じハッシュ、異なる Multikey には異なるハッシュを返す', () => {
-    const k1 = 'z6MkhaXgBZDvotDkL5257faiztiGiC2QtKLGpbnnEGta2doK';
-    const k2 = 'z6MkpTHR8VNsBxYAAWHut2Geadd9jSwuBV8xRoAnwWsdvktH';
-    const h1 = updateKeyHash(k1);
-    expect(h1.length).toBeGreaterThan(0);
-    expect(updateKeyHash(k1)).toBe(h1);
-    expect(updateKeyHash(k2)).not.toBe(h1);
-  });
-});
-
-describe('公開エクスポート: MatchCredentialsOptions（./experimental entry）', () => {
-  test('PresentationRequestOptions の別名として名前で組み立てられる', () => {
-    const opts: MatchCredentialsOptions = {};
-    expect(opts).toEqual({});
+  test('呼び出し側が nextKeyHashes の値を自作して createDidWebVh に事前コミットできる', () => {
+    const next = generateKey();
+    const hash = updateKeyHash(next.multikey);
+    const { logEntry } = createDidWebVh({
+      domain: 'vericerts.io',
+      updateKeys: [generateKey().multikey],
+      nextKeyHashes: [hash],
+    });
+    expect(logEntry.parameters.nextKeyHashes).toEqual([hash]);
+    expect(updateKeyHash(next.multikey)).toBe(hash);
+    expect(updateKeyHash(generateKey().multikey)).not.toBe(hash);
   });
 });
 
@@ -260,32 +272,6 @@ describe('公開エクスポート: シグネチャに現れる型（突合で�
     expect(await source.fetchEvents(1, '0xidentity')).toEqual(events);
   });
 
-  test('./identity: did:pkh / did:ipid / did:ethr / did:webvh の入力・出力型を名前で注釈できる', () => {
-    const account: DidPkhAccount = { chainId: '1', address: `0x${'a'.repeat(40)}` };
-    const kind: IpidIdKind = 'cid';
-    const relationship: RelationshipKey = 'assertionMethod';
-    const ethrOptions: MethodEthrOptions | undefined = undefined;
-    const ipidConfig: IpidGatewayConfig | undefined = undefined;
-    const webvh: [
-      WebVhCreateOptions | undefined,
-      WebVhCreateDocument | undefined,
-      WebVhCreateResult | undefined,
-      WebVhUpdateOptions | undefined,
-      WebVhLogEntry | undefined,
-      WebVhParameters | undefined,
-      WebVhWitnessParameter | undefined,
-      WebVhProof | undefined,
-    ] = [undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined];
-    expect([account.chainId, kind, relationship, ethrOptions, ipidConfig, webvh.length]).toEqual([
-      '1',
-      'cid',
-      'assertionMethod',
-      undefined,
-      undefined,
-      8,
-    ]);
-  });
-
   test('./credential: LimitDisclosure / TypeMetadataSchemaSource を名前で注釈できる', () => {
     const limit: LimitDisclosure = 'required';
     const sources: TypeMetadataSchemaSource[] = [];
@@ -296,29 +282,38 @@ describe('公開エクスポート: シグネチャに現れる型（突合で�
     const randomBytes: RandomBytes = (length) => new Uint8Array(length).fill(7);
     expect(randomBytes(3)).toEqual(new Uint8Array([7, 7, 7]));
   });
-
-  test('./trust: X.509 / OIDF 制約型（ParsedCertificate / EntityStatement の構成要素）を名前で注釈できる', () => {
-    const subtrees: Subtrees | undefined = undefined;
-    const typed: [
-      CaConstraints | undefined,
-      NameConstraints | undefined,
-      AltNames | undefined,
-      StatementConstraints | undefined,
-      NamingConstraints | undefined,
-    ] = [undefined, undefined, undefined, undefined, undefined];
-    expect([subtrees, typed.length]).toEqual([undefined, 5]);
-  });
-
-  test('./auth・./didcomm・./gdpr・./experimental: オプション・コールバック型を名前で注釈できる', () => {
-    const optionTypes: [
-      SubmitPresentationOptions | undefined,
-      UnpackMessageOptions | undefined,
-      DashboardLogTailAnchor | undefined,
-      DpopProofContext | undefined,
-      DpopProofFactory | undefined,
-      JarFederationTrustAnchorOption | undefined,
-      EudiJarFederationTrustAnchorOption | undefined,
-    ] = [undefined, undefined, undefined, undefined, undefined, undefined, undefined];
-    expect(optionTypes).toHaveLength(7);
-  });
 });
+
+/**
+ * 値を持たない型の公開は、型として実際に使って確かめる（`bun test` は型を消去するため、欠落は
+ * `bun run typecheck` の `TS2305: Module ... has no exported member ...` が検知する）。
+ */
+export type PublicSignatureTypes = [
+  MatchCredentialsOptions,
+  DidPkhAccount,
+  IpidIdKind,
+  RelationshipKey,
+  MethodEthrOptions,
+  IpidGatewayConfig,
+  WebVhCreateOptions,
+  WebVhCreateDocument,
+  WebVhCreateResult,
+  WebVhUpdateOptions,
+  WebVhLogEntry,
+  WebVhParameters,
+  WebVhWitnessParameter,
+  WebVhProof,
+  Subtrees,
+  CaConstraints,
+  NameConstraints,
+  AltNames,
+  StatementConstraints,
+  NamingConstraints,
+  SubmitPresentationOptions,
+  UnpackMessageOptions,
+  DashboardLogTailAnchor,
+  DpopProofContext,
+  DpopProofFactory,
+  JarFederationTrustAnchorOption,
+  EudiJarFederationTrustAnchorOption,
+];

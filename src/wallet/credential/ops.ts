@@ -214,20 +214,20 @@ export async function verifySdJwtWith(
   metrics: Metrics,
   opts?: VerifySdJwtFacadeOptions,
 ): Promise<VerifiedSdJwt> {
-  // 検証時点は呼び出し側が明示した値だけを own 限定で 1 回読み、解決の前に検証する（不正は 2001）。
-  // 内部プリミティブ（`verifySdJwt` / `verifySdJwtWithReplayGuard`）のオプションではないので、以降へ流さない。
-  const { verificationTime: _verificationTime, ...primitiveOpts }: VerifySdJwtFacadeOptions =
-    opts ?? {};
-  const verificationTime = readVerificationTime(opts ?? {});
+  // 検証時点は呼び出し側が明示した値だけを own 限定で読み、解決の前に検証する（不正は 2001）。
+  const o: object = opts ?? {};
+  const verificationTime = readVerificationTime(o);
+  // `verificationTime` は内部プリミティブ（`verifySdJwt` / `verifySdJwtWithReplayGuard`）のオプションではないので、
+  // 以降へ流さない。分割代入は残りを写すためだけで、値は読まない（読んだ値は上の `readVerificationTime` の検証済みのもの）。
+  const { verificationTime: _verificationTime, ...primitiveOpts }: VerifySdJwtFacadeOptions = o;
   const issuerKey = await resolveSdJwtIssuerKey(
     resolver,
     sdJwt,
     verificationTime === undefined ? undefined : { verificationTime },
   );
-  // 分割代入はプロトタイプ鎖を辿るため、`nonceStore` / `nonceContext` を渡していない正当な
-  // 呼び出しでも汚染値で replay 検知が攻撃者提供のストアへ委譲される。
-  // `...opts` のスプレッドは自身の列挙可能プロパティだけを写すので継承値は載らない。
-  const o: object = opts ?? {};
+  // `nonceStore` / `nonceContext` は分割代入するとプロトタイプ鎖を辿るため、渡していない正当な
+  // 呼び出しでも汚染値で replay 検知が攻撃者提供のストアへ委譲される。ここは own 限定で読む。
+  // `primitiveOpts`（`...` による写し）は自身の列挙可能プロパティだけを写すので継承値は載らない。
   const nonceStore = ownProperty<NonNullable<VerifySdJwtFacadeOptions['nonceStore']>>(
     o,
     'nonceStore',

@@ -28,14 +28,11 @@ class SpyMethod extends MethodKey {
 }
 
 class SpyMethodAt extends SpyMethod {
-  override method(): string {
-    return 'key';
-  }
-
   async resolveAt(did: string, validAt: string): Promise<DIDDocument> {
     // `this` が保たれていること（プラグインのインスタンス状態を読める）。
+    // `resolve` の記録を経由しないよう、基底の実装を直接呼ぶ。
     this.calls.push(`resolveAt:${this.tag}:${validAt}`);
-    return super.resolve(did);
+    return MethodKey.prototype.resolve.call(this, did);
   }
 }
 
@@ -48,7 +45,7 @@ describe('Resolver.resolveAt', () => {
     const document = await resolver.resolveAt(KEY_DID, AT);
 
     expect(document.id).toBe(KEY_DID);
-    expect(method.calls).toEqual([`resolveAt:spy-instance:${AT}`, 'resolve']);
+    expect(method.calls).toEqual([`resolveAt:spy-instance:${AT}`]);
   });
 
   it('resolveAt を持たないプラグイン（did:key など）は resolve に倒れる', async () => {
