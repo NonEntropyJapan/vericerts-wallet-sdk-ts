@@ -65,6 +65,7 @@ export const personalSignMessageBytes: (data: string) => Uint8Array = markExperi
   personalSignMessageBytesImpl,
   'node-process',
 );
+export type { EvmSendRequest, EvmTxEstimate, EvmTxParams } from '../internal/asset/rpc.js';
 export { signSIWE } from '../internal/auth/siwe/siwe-sign.js';
 export type { StrictSiweFields } from '../internal/auth/siwe/siwe-strict-parse.js';
 export { parseSiweStrict } from '../internal/auth/siwe/siwe-strict-parse.js';
