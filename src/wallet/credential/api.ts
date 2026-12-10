@@ -154,11 +154,13 @@ export interface PresentationApi extends MatchApi, CreatePresentationApi, Verify
    * digest・KB-JWT を検証する。
    *
    * @param sdJwt 検証対象の SD-JWT。
-   * @param opts 期待 vct / KB-JWT の audience・nonce・必須要否・鮮度。`requireKeyBinding: true`
-   *             を指定する場合は `audience` / `nonce` も**必須**。
+   * @param opts 期待 vct / KB-JWT の audience・nonce・必須要否・鮮度・`verificationTime`
+   *             （did:ebsi の発行者鍵を指定時点の DID Document で解決する。`VerifySdJwtFacadeOptions` の
+   *             プロパティ JSDoc を参照）。`requireKeyBinding: true` を指定する場合は `audience` / `nonce` も**必須**。
    * @returns 復元クレームと vct / cnf / status。
    * @throws 署名不一致（code `3010`）/ holder binding 不一致（code `3012`。`requireKeyBinding: true`
-   *         で `audience` / `nonce` を指定しなかった場合を含む）等。
+   *         で `audience` / `nonce` を指定しなかった場合を含む）/ `verificationTime` 不正（code `2001`、
+   *         `context.reason: "invalid_verification_time"`。解決の前に拒否する）等。
    */
   verifySdJwt(sdJwt: string, opts?: VerifySdJwtFacadeOptions): Promise<VerifiedSdJwt>;
 }

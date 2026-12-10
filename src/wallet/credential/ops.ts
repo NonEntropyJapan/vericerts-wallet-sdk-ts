@@ -218,7 +218,8 @@ export async function verifySdJwtWith(
   const o: object = opts ?? {};
   const verificationTime = readVerificationTime(o);
   // `verificationTime` は内部プリミティブ（`verifySdJwt` / `verifySdJwtWithReplayGuard`）のオプションではないので、
-  // 以降へ流さない。分割代入は残りを写すためだけで、値は読まない（読んだ値は上の `readVerificationTime` の検証済みのもの）。
+  // 以降へ流さない。分割代入は残りを写すためだけで、値は使わない（読み取りは own 限定の `readVerificationTime` で
+  // 済んでいる。分割代入はプロトタイプ鎖も辿るが、その値は捨てる。残りの写しは own 列挙可能プロパティだけ）。
   const { verificationTime: _verificationTime, ...primitiveOpts }: VerifySdJwtFacadeOptions = o;
   const issuerKey = await resolveSdJwtIssuerKey(
     resolver,

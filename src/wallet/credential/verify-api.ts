@@ -155,9 +155,12 @@ export interface VerifyApi {
    * 名前だけ `Strict` を付けて高レベル API と分けた（破壊的変更）。
    *
    * @param jwt 検証対象のコンパクト JWT-VC 文字列。
-   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain。
+   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain・`verificationTime`
+   *             （did:ebsi の発行者鍵を指定時点の DID Document で解決する。プロパティ JSDoc を参照）。
    * @returns デコード済みヘッダ・ペイロード。
-   * @throws `clockSkewSeconds` 不正（code `4015`）/ 形式不正（code `2001`）/ `iss` 欠落（code `3002`）/
+   * @throws `clockSkewSeconds` 不正（code `4015`）/ `verificationTime` 不正（code `2001`、
+   *         `context.reason: "invalid_verification_time"`。解決の前に拒否する）/ 形式不正（code `2001`）/
+   *         `iss` 欠落（code `3002`）/
    *         未対応メソッド（code `2002`）/ 署名不一致（code `3010`）/ 未来 `iat`（code `4014`）/
    *         期限切れ（code `3024`）/ 有効化前（code `3025`）の場合（VericertsError）。
    */
@@ -200,7 +203,10 @@ export interface VerifyApi {
    * 投げる `VericertsError` の `code` と一致する。
    *
    * @param jwt 検証対象のコンパクト JWT-VC 文字列。
-   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain。
+   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain・`verificationTime`
+   *             （did:ebsi の発行者鍵を指定時点の DID Document で解決する。プロパティ JSDoc を参照）。
+   *             `verificationTime` が不正なら、解決の前に `{ valid: false, errors: [code 2001] }` を返す
+   *             （`context.reason: "invalid_verification_time"`）。
    * @returns `valid: true` なら `data` にデコード済みヘッダ・ペイロード、`valid: false` なら `errors`。
    * @throws 検証の不成立では投げない。`VericertsError` でない想定外の例外だけをそのまま伝播する。
    */
