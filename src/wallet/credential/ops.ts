@@ -42,7 +42,11 @@ import {
   traceSpan,
 } from '../../internal/observability/tracer.js';
 import { ownProperty } from '../../internal/prototype-safety/own-property.js';
-import { resolveIssuerVerifierKey, resolveSdJwtIssuerKey } from '../issuer-key.js';
+import {
+  readVerificationTime,
+  resolveIssuerVerifierKey,
+  resolveSdJwtIssuerKey,
+} from '../issuer-key.js';
 import type { VerifyCredentialFacadeOptions, VerifySdJwtFacadeOptions } from './api.js';
 import { recordNonceReplayIfDetected } from './observability.js';
 import { assertReplayInputsComplete } from './replay-opt-in.js';
@@ -149,13 +153,20 @@ async function verifyCredentialClaims(
   jwt: string,
   opts?: VerifyCredentialFacadeOptions,
 ): Promise<VerifiedCredential> {
-  const key = await resolveIssuerVerifierKey(resolver, jwt);
+  // 検証時点は呼び出し側が明示した値だけを own 限定で 1 回読み、解決の前に検証する（不正は 2001）。
+  const o: object = opts ?? {};
+  const verificationTime = readVerificationTime(o);
+  const key = await resolveIssuerVerifierKey(
+    resolver,
+    jwt,
+    'assertionMethod',
+    verificationTime === undefined ? undefined : { verificationTime },
+  );
   // 任意プロパティは自身のプロパティに限って読む。`opts?.x` はプロトタイプ鎖を
   // 辿るため、ここで継承値を新しいオブジェクトリテラルへ詰め直すと **own プロパティに化けて**
   // `verifyCredential` 側の own 限定読み取りを無意味にする。`nowSeconds` の汚染値は
   // exp 超過の失効済み JWT-VC を受理させ、`issuerTrust` の汚染値は FC-11 の鍵無効化突合を
   // 攻撃者の宣言へ差し替える。
-  const o: object = opts ?? {};
   const nowSeconds = ownProperty<number>(o, 'nowSeconds');
   const clockSkewSeconds = ownProperty<number>(o, 'clockSkewSeconds');
   const issuerTrust = ownProperty<VerifyCredentialFacadeOptions['issuerTrust']>(o, 'issuerTrust');
@@ -203,11 +214,21 @@ export async function verifySdJwtWith(
   metrics: Metrics,
   opts?: VerifySdJwtFacadeOptions,
 ): Promise<VerifiedSdJwt> {
-  const issuerKey = await resolveSdJwtIssuerKey(resolver, sdJwt);
-  // 分割代入はプロトタイプ鎖を辿るため、`nonceStore` / `nonceContext` を渡していない正当な
-  // 呼び出しでも汚染値で replay 検知が攻撃者提供のストアへ委譲される。
-  // `...opts` のスプレッドは自身の列挙可能プロパティだけを写すので継承値は載らない。
+  // 検証時点は呼び出し側が明示した値だけを own 限定で読み、解決の前に検証する（不正は 2001）。
   const o: object = opts ?? {};
+  const verificationTime = readVerificationTime(o);
+  // `verificationTime` は内部プリミティブ（`verifySdJwt` / `verifySdJwtWithReplayGuard`）のオプションではないので、
+  // 以降へ流さない。分割代入は残りを写すためだけで、値は使わない（読み取りは own 限定の `readVerificationTime` で
+  // 済んでいる。分割代入はプロトタイプ鎖も辿るが、その値は捨てる。残りの写しは own 列挙可能プロパティだけ）。
+  const { verificationTime: _verificationTime, ...primitiveOpts }: VerifySdJwtFacadeOptions = o;
+  const issuerKey = await resolveSdJwtIssuerKey(
+    resolver,
+    sdJwt,
+    verificationTime === undefined ? undefined : { verificationTime },
+  );
+  // `nonceStore` / `nonceContext` は分割代入するとプロトタイプ鎖を辿るため、渡していない正当な
+  // 呼び出しでも汚染値で replay 検知が攻撃者提供のストアへ委譲される。ここは own 限定で読む。
+  // `primitiveOpts`（`...` による写し）は自身の列挙可能プロパティだけを写すので継承値は載らない。
   const nonceStore = ownProperty<NonNullable<VerifySdJwtFacadeOptions['nonceStore']>>(
     o,
     'nonceStore',
@@ -229,7 +250,7 @@ export async function verifySdJwtWith(
     const snapshot = snapshotNonceContext(nonceContext);
     try {
       return await verifySdJwtWithReplayGuard(sdJwt, {
-        ...opts,
+        ...primitiveOpts,
         issuerKey,
         nonce,
         nonceStore,
@@ -240,5 +261,5 @@ export async function verifySdJwtWith(
       throw error;
     }
   }
-  return verifySdJwt(sdJwt, { ...opts, issuerKey });
+  return verifySdJwt(sdJwt, { ...primitiveOpts, issuerKey });
 }
