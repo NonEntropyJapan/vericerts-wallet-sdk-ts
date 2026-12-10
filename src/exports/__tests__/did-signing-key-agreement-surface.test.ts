@@ -28,10 +28,9 @@ describe('公開エクスポート: verifyDelegatedKeyAgreement', () => {
       delegatedDid: 'did:web:corp.example',
       controllerDid: 'did:key:zPersona',
     };
-    const relationship: didSigning.SigningRelationship = 'authentication';
     // @ts-expect-error `keyAgreement` は署名用の検証関係ではない
     const invalid: didSigning.SigningRelationship = 'keyAgreement';
     expect(input.delegatedDid).toBe('did:web:corp.example');
-    expect([relationship, invalid]).toHaveLength(2);
+    expect(String(invalid)).toBe('keyAgreement');
   });
 });

@@ -3,7 +3,8 @@
  *
  * 委任先 DID `D`（did:web など任意の解決可能なメソッド）を、ペルソナ `P`（DID = `P`、署名鍵 = `K`）が
  * 「`D` として」署名できる条件を、**`D` の DID Document だけ**から判定する。独自のクレーム（`act` / `on_behalf_of` など）・
- * 独自の VC 型・委任 VC は使わない。検証側が読むのも `D` の DID Document の `verificationMethod` / `authentication` だけ
+ * 独自の VC 型・委任 VC は使わない。検証側が読むのは `D` の DID Document の `verificationMethod` / `authentication`
+ * （`verifyDelegatedKeyAgreement` は `keyAgreement`）だけ
  * （`verifyPresentation` / `verifyMessageJws` / SIOPv2 id_token の検証と同じ読み方）。
  *
  * 1. **Controller 関係**（{@link verifyDelegationControl}。DID Core §5.1.2 `controller`、§5.3.5 `capabilityDelegation`）。
@@ -15,6 +16,9 @@
  *    `D` の文書の検証関係（既定 `authentication`）に、`K` と同じ公開鍵の検証メソッド `V` が列挙されている。
  *    `V` は `D` の文書に埋め込まれた検証メソッド（`kid` は `D` 配下の DID URL）でも、`P` の文書など**他 DID の
  *    検証メソッドへの DID URL 参照**（`kid` はその DID URL。参照は {@link inlineExternalMethods} で辿る）でもよい。
+ * 3. **鍵合意**（{@link verifyDelegatedKeyAgreement}。DID Core §5.3.4 `keyAgreement`）。controller 関係に加えて、`D` の文書の
+ *    `keyAgreement` に、保持鍵（P-256）と同じ公開鍵の検証メソッドが列挙されている（埋め込み・`D` 内参照・他 DID への参照のいずれも可）。
+ *    署名には使わない関係なので `SigningRelationship` には含めない。無い・他の関係にだけ載るは `2017`、保持鍵が P-256 でないは `1030`。
  *
  * どちらかを満たさなければ署名鍵を返さない（fail-closed）。コード: controller 関係なし・失効は `2006`
  * （`CONTROLLER_NOT_AUTHORIZED`）、`V` が無い・検証関係に無い・鍵不一致は `2017`（`DID_KEY_MISMATCH`）、
@@ -230,16 +234,20 @@ export interface DelegatedKeyAgreementMatch extends DelegationControl {
   readonly kid: string;
 }
 
+/** 検証メソッドが保持鍵と同じ公開鍵か。 */
+function methodHoldsKey(method: VerificationMethod, publicKeyJwk: PublicKeyJwk): boolean {
+  const jwk = methodJwk(method);
+  return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
+}
+
 /** 保持鍵が `keyAgreement` 以外（`verificationMethod` / `authentication` / `assertionMethod`）には載っているか。 */
 function heldKeyListedElsewhere(document: DIDDocument, publicKeyJwk: PublicKeyJwk): boolean {
-  const holds = (method: VerificationMethod): boolean => {
-    const jwk = methodJwk(method);
-    return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
-  };
   return (
-    verificationMethodsOf(document).some(holds) ||
+    verificationMethodsOf(document).some((method) => methodHoldsKey(method, publicKeyJwk)) ||
     SIGNING_RELATIONSHIPS.some((relationship) =>
-      methodsListedIn(document, relationship).some(({ method }) => holds(method)),
+      methodsListedIn(document, relationship).some(({ method }) =>
+        methodHoldsKey(method, publicKeyJwk),
+      ),
     )
   );
 }
@@ -286,10 +294,8 @@ export async function verifyDelegatedKeyAgreement(
     input.controllerDid,
     budget,
   );
-  const holdsKey = ({ method }: { readonly method: VerificationMethod }): boolean => {
-    const jwk = methodJwk(method);
-    return jwk !== undefined && samePublicKeyJwk(jwk, publicKeyJwk);
-  };
+  const holdsKey = ({ method }: { readonly method: VerificationMethod }): boolean =>
+    methodHoldsKey(method, publicKeyJwk);
   // 1. `D` に埋め込まれた検証メソッド・`D` の `verificationMethod` への参照だけで探す（他 DID を解決しない）。
   const local = methodsListedIn(control.document, 'keyAgreement').find(holdsKey);
   if (local !== undefined) {

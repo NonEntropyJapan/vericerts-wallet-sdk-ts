@@ -29,16 +29,14 @@ export const MAX_TX_GAS_LIMIT = 10_000_000n;
  *
  * `Map` で引くので `Object.prototype` の汚染で上限は変わらない。
  */
-export const MAX_TX_GAS_LIMIT_BY_CHAIN: ReadonlyMap<number, bigint> = new Map([
-  [314, 100_000_000n],
-]);
+const MAX_TX_GAS_LIMIT_BY_CHAIN: ReadonlyMap<number, bigint> = new Map([[314, 100_000_000n]]);
 
 /**
  * `chainId` の `gasLimit` 絶対上限を返す。
  *
  * `chainId` が数値でない・安全な整数でないときは {@link MAX_TX_GAS_LIMIT} に倒す（上限を広げる方向へ倒さない）。
  */
-export function maxTxGasLimitFor(chainId: unknown): bigint {
+function maxTxGasLimitFor(chainId: unknown): bigint {
   if (typeof chainId !== 'number' || !Number.isSafeInteger(chainId)) {
     return MAX_TX_GAS_LIMIT;
   }

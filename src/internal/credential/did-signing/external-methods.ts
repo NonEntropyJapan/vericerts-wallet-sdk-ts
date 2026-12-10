@@ -19,6 +19,9 @@
  * - 辿る参照は 1 回の**検証操作**で最大 {@link MAX_EXTERNAL_DEREFERENCES} 件（`external_references_too_many`）。
  *   1 つの操作の中で複数回呼ぶとき（controller 関係と署名鍵の両方など）は同じ {@link DereferenceBudget} を渡して共有する。
  *
+ * `onFailure` を渡したときだけ、上の制約で辿れなかった参照を例外にせず文書から外して `onFailure` に通知する（成功側は辿れた参照の実体だけで
+ * 決まる）。省略時は最初の失敗で投げる。`dereference` が返す検証メソッドの `id` は、参照先文書が相対 `#frag` で書いていても参照した絶対 DID URL。
+ *
  * 辿る参照は `kid`（JWS ヘッダ）が指す 1 件、`kid` がなければ先頭の要素が参照のときのその 1 件だけ（`all` 指定時は
  * すべて、`onlyDid` 指定時はその DID を指すものだけ）。使わない参照は文書から外す（解決しない = ネットワークを引かない）。
  */
