@@ -111,8 +111,12 @@ export function withProductionDependencies({ source, sha, run, toolchain, instal
     }
     try {
       run('bun', ['run', 'build'], workspace);
-    } catch {
-      throw new Error('SDK production audit build failed');
+    } catch (error) {
+      // execute() puts the child's stderr in the message; keep only its tail.
+      const tail = String(error?.message ?? error)
+        .trim()
+        .slice(-2000);
+      throw new Error(`SDK production audit build failed\n${tail}`, { cause: error });
     }
     // package.json is guarded by git status and bun.lock by its digest; only the build
     // metafiles are re-read for the post-check.
@@ -131,8 +135,10 @@ export function withProductionDependencies({ source, sha, run, toolchain, instal
       const names = readdirSync(workspace)
         .filter((name) => /^\.build-meta-.+\.json$/.test(name))
         .sort();
-      if (!names.includes('.build-meta-esm.json') || !names.includes('.build-meta-cjs.json')) {
-        throw new Error('SDK production audit build metadata is incomplete');
+      for (const build of ['esm', 'cjs', 'otel']) {
+        if (!names.includes(`.build-meta-${build}.json`)) {
+          throw new Error('SDK production audit build metadata is incomplete');
+        }
       }
       return names.map((name) => JSON.parse(readFileSync(join(workspace, name), 'utf8')));
     };

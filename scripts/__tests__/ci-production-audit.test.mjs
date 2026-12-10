@@ -220,7 +220,11 @@ test('the production audit report is still validated before filtering', () => {
   }
 });
 
-test('a bundled package that changes during the audit fails the post-check', () => {
+const viemMeta = { 'node_modules/viem/index.js': { bytesInOutput: 1 } };
+const writeMeta = (cwd, inputs, build = 'esm') =>
+  writeFileSync(join(cwd, `.build-meta-${build}.json`), JSON.stringify(metafile(inputs)));
+
+function withFixture(body) {
   const source = mkdtempSync(join(tmpdir(), 'sdk-production-audit-source-'));
   try {
     execute('git', ['init', '-q'], source);
@@ -229,19 +233,16 @@ test('a bundled package that changes during the audit fails the post-check', () 
     writeFileSync(join(source, '.bun-version'), '1.4.4\n');
     writeFileSync(join(source, '.gitignore'), '/.build-meta-*.json\n');
     const sha = snapshot(source, 'fixture');
-    const writeMeta = (cwd, inputs, build = 'esm') =>
-      writeFileSync(join(cwd, `.build-meta-${build}.json`), JSON.stringify(metafile(inputs)));
-    let lockReads = 0;
+    const counts = { lockReads: 0 };
     const run = (tool, args, cwd) => {
       if (args[0] === '--version') return '1.4.4\n';
       if (args[0] === 'install') return '';
       if (args[0] === 'run' && args[1] === 'build') {
-        writeMeta(cwd, { 'node_modules/viem/index.js': { bytesInOutput: 1 } });
-        writeMeta(cwd, { 'node_modules/viem/index.js': { bytesInOutput: 1 } }, 'cjs');
+        for (const build of ['esm', 'cjs', 'otel']) writeMeta(cwd, viemMeta, build);
         return '';
       }
       if (args[0] === '-e') {
-        lockReads++;
+        counts.lockReads++;
         return JSON.stringify(lockPackages);
       }
       if (args.join(' ') === 'pm ls --all') return `${cwd} node_modules\n└── viem@2.54.2\n`;
@@ -254,10 +255,18 @@ test('a bundled package that changes during the audit fails the post-check', () 
       toolchain: { node: '1.4.4', bun: '1.4.4', npm: '1.4.4' },
       installFlags: [],
     };
+    return body(options, counts);
+  } finally {
+    rmSync(source, { recursive: true, force: true });
+  }
+}
+
+test('a bundled package that changes during the audit fails the post-check', () => {
+  withFixture((options, counts) => {
     const subject = withProductionDependencies(options, (subject) => subject);
     assert.deepEqual(subject.targets.bundled, ['viem']);
     // The lock is read once; the post-check relies on its digest instead of a second read.
-    assert.equal(lockReads, 1);
+    assert.equal(counts.lockReads, 1);
     assert.throws(
       () =>
         withProductionDependencies(options, (_subject, workspace) =>
@@ -268,14 +277,38 @@ test('a bundled package that changes during the audit fails the post-check', () 
         ),
       /inputs changed/,
     );
+  });
+});
+
+for (const build of ['esm', 'cjs', 'otel']) {
+  test(`a missing ${build} build metafile fails the audit`, () => {
+    withFixture((options) => {
+      assert.throws(
+        () =>
+          withProductionDependencies(options, (_subject, workspace) =>
+            rmSync(join(workspace, `.build-meta-${build}.json`)),
+          ),
+        /build metadata is incomplete/,
+      );
+    });
+  });
+}
+
+test('a build that fails reports the tail of its stderr as the cause', () => {
+  withFixture((options) => {
+    const run = (tool, args, cwd) => {
+      if (args[0] === 'run' && args[1] === 'build') {
+        throw new Error(`bun failed (1): \nerror: cannot resolve ${'x'.repeat(3000)}TAIL`);
+      }
+      return options.run(tool, args, cwd);
+    };
     assert.throws(
-      () =>
-        withProductionDependencies(options, (_subject, workspace) =>
-          rmSync(join(workspace, '.build-meta-cjs.json')),
-        ),
-      /build metadata is incomplete/,
+      () => withProductionDependencies({ ...options, run }, (subject) => subject),
+      (error) =>
+        error.message.startsWith('SDK production audit build failed\n') &&
+        error.message.endsWith('TAIL') &&
+        error.message.length < 2100 &&
+        error.cause instanceof Error,
     );
-  } finally {
-    rmSync(source, { recursive: true, force: true });
-  }
+  });
 });

@@ -33,6 +33,17 @@ const requiredJobs = [
 ];
 const within = (value, from, to) =>
   [value, from, to].every(positive) && from <= value && value <= to;
+const nameList = (value) =>
+  Array.isArray(value) && value.every((name) => typeof name === 'string' && name !== '');
+// The producer audits bundled packages and the lock closure of dependencies and peers.
+function validTargets(targets) {
+  if (!targets) return false;
+  const { audited, bundled, dependencies, peerDependencies } = targets;
+  if (![audited, bundled, dependencies, peerDependencies].every(nameList)) return false;
+  if (audited.length === 0 || bundled.length === 0) return false;
+  const covered = new Set(audited);
+  return [...bundled, ...dependencies, ...peerDependencies].every((name) => covered.has(name));
+}
 const readbackJob = 'Verify continuous SDK evidence';
 const readbackStep = 'Verify same-attempt artifact and registry state';
 const publishStep = 'Publish verified SDK tarball';
@@ -202,7 +213,7 @@ export async function readContinuousArtifact({
       subject.arch === 'x64' &&
       subject.toolchain?.bun === expected.bun &&
       sha256.test(subject.dependencyGraphSha256) &&
-      subject.targets?.audited?.length > 0 &&
+      validTargets(subject.targets) &&
       within(audit.checkedAt, scan.from, scan.to) &&
       within(audit.checkedAt, now() - maxAgeMs, now()) &&
       Date.parse(entry.expires_at) > now(),

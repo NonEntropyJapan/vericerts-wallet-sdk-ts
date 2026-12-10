@@ -540,7 +540,7 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
     toolchain: { bun: '1.4.4' },
     lockSha256: 'e95d6fca807427380e050081a9b5ca9d7919b30662b4515b8f976954e473aff6',
     dependencyGraphSha256: 'c'.repeat(64),
-    targets: { audited: ['ws'] },
+    targets: { audited: ['ws'], bundled: ['ws'], dependencies: [], peerDependencies: [] },
   };
   const ws = {
     ws: [
@@ -840,6 +840,23 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
     read({ changedSubject: { targets: undefined } }),
     /wrong production dependency audit/,
   );
+  for (const bad of [
+    { ...subject.targets, audited: 'ws' },
+    { ...subject.targets, audited: [] },
+    { ...subject.targets, audited: [1] },
+    { ...subject.targets, bundled: undefined },
+    { ...subject.targets, bundled: [] },
+    { ...subject.targets, dependencies: 'ws' },
+    { ...subject.targets, peerDependencies: undefined },
+    { ...subject.targets, bundled: ['ws', 'other'] },
+    { ...subject.targets, dependencies: ['other'] },
+    { ...subject.targets, peerDependencies: ['other'] },
+  ]) {
+    await assert.rejects(
+      read({ changedSubject: { targets: bad } }),
+      /wrong production dependency audit/,
+    );
+  }
   await assert.rejects(read({ checkedAt: before - 86400001 }), /wrong production dependency audit/);
   await assert.rejects(read({ wrongAttempt: true }), /Wrong active SDK CI attempt/);
   const previous = await read({ priorSend: true });
