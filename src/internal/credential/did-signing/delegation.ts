@@ -18,11 +18,11 @@
  *    検証メソッドへの DID URL 参照**（`kid` はその DID URL。参照は {@link inlineExternalMethods} で辿る）でもよい。
  * 3. **鍵合意**（{@link verifyDelegatedKeyAgreement}。DID Core §5.3.4 `keyAgreement`）。controller 関係に加えて、`D` の文書の
  *    `keyAgreement` に、保持鍵（P-256）と同じ公開鍵の検証メソッドが列挙されている（埋め込み・`D` 内参照・他 DID への参照のいずれも可）。
- *    署名には使わない関係なので `SigningRelationship` には含めない。無い・他の関係にだけ載るは `2017`、保持鍵が P-256 でないは `1030`。
+ *    署名には使わない関係なので `SigningRelationship` には含めない。`keyAgreement` に無い（他の関係にだけ載る場合を含む）は `2017`、保持鍵が P-256 でないは `1030`。
  *
- * どちらかを満たさなければ署名鍵を返さない（fail-closed）。コード: controller 関係なし・失効は `2006`
+ * 1・2 のいずれかを満たさなければ署名鍵を返さない（fail-closed）。コード: controller 関係なし・失効は `2006`
  * （`CONTROLLER_NOT_AUTHORIZED`）、`V` が無い・検証関係に無い・鍵不一致は `2017`（`DID_KEY_MISMATCH`）、
- * 文書不正・参照先を辿れないは `2010`、解決失敗は `2001` / `2002` / `2003`。
+ * 文書不正・参照先を辿れないは `2010`、解決失敗は `2001` / `2002` / `2003`。`verifyDelegatedKeyAgreement` は保持鍵が P-256 でないとき `1030`。
  * `context.reason` は固定識別子のみ（DID・鍵の値は入れない）。
  */
 

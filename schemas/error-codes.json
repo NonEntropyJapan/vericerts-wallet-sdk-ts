@@ -170,7 +170,8 @@
       "related_apis": [
         "issueCredential",
         "createRemoteSigner",
-        "createKmsSigner"
+        "createKmsSigner",
+        "verifyDelegatedKeyAgreement"
       ]
     },
     {
@@ -323,6 +324,7 @@
         "detectController",
         "verifyDelegationControl",
         "verifyDelegatedKey",
+        "verifyDelegatedKeyAgreement",
         "resolveDelegatedSigner"
       ]
     },
@@ -369,6 +371,7 @@
         "updateDID",
         "verifyDelegationControl",
         "verifyDelegatedKey",
+        "verifyDelegatedKeyAgreement",
         "resolveDelegatedSigner",
         "inlineExternalMethods",
         "verifyMessageJws",
@@ -431,6 +434,7 @@
         "resolvePersonaSigner",
         "verifyMessageJws",
         "verifyDelegatedKey",
+        "verifyDelegatedKeyAgreement",
         "resolveDelegatedSigner",
         "verifyIDToken"
       ]
