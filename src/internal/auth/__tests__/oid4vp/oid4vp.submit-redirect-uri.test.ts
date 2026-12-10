@@ -211,6 +211,8 @@ describe('submitPresentation: 安全でない redirect_uri は 8035（送信済�
     expect(calls).toHaveLength(1);
     // 拒否した値は context に載せない。
     expect(JSON.stringify(error.context)).not.toContain('attacker');
+    // 送信済み（nonce 消費済み）なので、汎用リトライが VP を再送しないよう非再試行。
+    expect(error.retriable).toBe(false);
   });
 });
 
@@ -232,6 +234,7 @@ describe('submitPresentation: パーサ間で解釈が割れる redirect_uri は
     expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(error.context).toEqual({ reason: 'redirect_uri_unsafe', presentation: 'submitted' });
     expect(calls).toHaveLength(1);
+    expect(error.retriable).toBe(false);
   });
 
   it('返す値は正規化後の href（ホストの大文字・既定ポート・ドット区間を正規化）', async () => {
@@ -266,6 +269,8 @@ describe('submitPresentation: 既存の失敗面は変わらない', () => {
     const error = await rejection(submitPresentation(sampleRequest(), 'vp', { fetchImpl }));
     expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(error.context).toBeUndefined();
+    // 通常の 8035（送信失敗）はレジストリどおり再試行可能のまま。
+    expect(error.retriable).toBe(true);
   });
 
   it('ネットワーク失敗は 8035', async () => {

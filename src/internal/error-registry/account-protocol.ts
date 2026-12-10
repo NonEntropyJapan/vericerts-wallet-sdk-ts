@@ -182,7 +182,8 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // HTTP / ネットワーク要因は再送で解決し得るため再試行可能とする（VP Token は再構築不要）。
   // 例外: `context.reason: "redirect_uri_unsafe"` は、Verifier が応答に含めた `redirect_uri` が安全でない
   // （非公開ホスト・非 https・userinfo つき）ことを表す。送信は済んでおり（`context.presentation: "submitted"`）、
-  // 再送しても同じ応答が返るだけなので、呼び出し側は再試行せず `redirect_uri` に遷移しない。
+  // 再送しても nonce 消費済みで同じ応答が返るだけなので、投げる側が `retriable: false`（`VericertsErrorOptions`
+  // のインスタンス単位の上書き）を渡す。呼び出し側は再試行せず `redirect_uri` に遷移しない。
   '8035': {
     category: 'protocol',
     retriable: true,

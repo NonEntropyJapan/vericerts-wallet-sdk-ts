@@ -312,6 +312,7 @@ const AMBIGUOUS_URL_CHARS = /[\\\s]|\p{Cc}/u;
 function redirectUriUnsafe(): VericertsError {
   return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
     context: { reason: 'redirect_uri_unsafe', presentation: 'submitted' },
+    retriable: false,
   });
 }
 

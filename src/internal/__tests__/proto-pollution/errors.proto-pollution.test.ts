@@ -42,4 +42,19 @@ describe('VericertsError: Object.prototype 汚染下での own 限定読み取�
     expect(error.cause).toBeUndefined();
     expect(error.context).toBeUndefined();
   });
+
+  test('retriable の上書きは own 限定で読み、Object.prototype.retriable の汚染値を採用しない', () => {
+    // 8035 のレジストリ値は retriable: true。汚染された false を拾わない。
+    const falsePolluted = withPollutedPrototype(
+      { retriable: false },
+      () => new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { a: 1 } }),
+    );
+    expect(falsePolluted.retriable).toBe(true);
+    // 8030 のレジストリ値は retriable: false。汚染された true を拾わない。
+    const truePolluted = withPollutedPrototype(
+      { retriable: true },
+      () => new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED),
+    );
+    expect(truePolluted.retriable).toBe(false);
+  });
 });
