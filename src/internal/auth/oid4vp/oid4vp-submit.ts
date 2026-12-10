@@ -293,11 +293,26 @@ async function readRedirectUri(response: Response): Promise<SubmitPresentationRe
   }
   if (typeof redirectUri !== 'string' || !isSafeNavigationUrl(redirectUri)) {
     // 送信は済んでいる。値は呼び出し側へ返さず、`context` にも載せない。
-    throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
-      context: { reason: 'redirect_uri_unsafe', presentation: 'submitted' },
-    });
+    throw redirectUriUnsafe();
   }
-  return { redirectUri };
+  // WHATWG URL と他のパーサ（RFC 3986 / ネイティブ）で解釈が割れる文字（バックスラッシュ・空白・制御文字）を
+  // 含む値は拒否し、返すのは正規化後の href とする（userinfo / ホスト検査の迂回を防ぐ）。
+  if (AMBIGUOUS_URL_CHARS.test(redirectUri)) {
+    throw redirectUriUnsafe();
+  }
+  return { redirectUri: new URL(redirectUri).href };
+}
+
+/** `redirect_uri` に含まれていたらパーサ間で解釈が割れる文字（バックスラッシュ・空白・制御文字）。 */
+const AMBIGUOUS_URL_CHARS = /[\\\s]|\p{Cc}/u;
+
+/**
+ * 送信済みの提示に対する `redirect_uri_unsafe`（8035）を作る。VP は送信済み（nonce 消費済み）なので再送してはならない。
+ */
+function redirectUriUnsafe(): VericertsError {
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason: 'redirect_uri_unsafe', presentation: 'submitted' },
+  });
 }
 
 /**

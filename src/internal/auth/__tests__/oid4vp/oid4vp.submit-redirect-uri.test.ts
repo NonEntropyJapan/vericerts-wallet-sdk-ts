@@ -214,6 +214,36 @@ describe('submitPresentation: 安全でない redirect_uri は 8035（送信済�
   });
 });
 
+describe('submitPresentation: パーサ間で解釈が割れる redirect_uri は 8035（送信済み）', () => {
+  // WHATWG URL ではホストが verifier.example.com に正規化されるが、RFC 3986 / ネイティブのパーサでは
+  // 別ホスト（userinfo 偽装）に読まれ得る値。検査を通らないよう fail-closed にする。
+  it.each<[string, string]>([
+    ['バックスラッシュ（userinfo 偽装）', 'https://verifier.example.com\\@evil.example/'],
+    ['パス中のバックスラッシュ', 'https://verifier.example.com/a\\b'],
+    ['タブ', 'https://verifier.example.com/\tdone'],
+    ['改行', 'https://verifier.example.com/\ndone'],
+    ['NUL', 'https://verifier.example.com/\u0000done'],
+    ['先頭の空白', ' https://verifier.example.com/done'],
+    ['末尾の空白', 'https://verifier.example.com/done '],
+    ['ホスト中のタブ', 'https://verifier.exam\tple.com/done'],
+  ])('%s', async (_label, redirectUri) => {
+    const { fetchImpl, calls } = stubFetch(() => json({ redirect_uri: redirectUri }));
+    const error = await rejection(submitPresentation(sampleRequest(), 'vp', { fetchImpl }));
+    expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
+    expect(error.context).toEqual({ reason: 'redirect_uri_unsafe', presentation: 'submitted' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('返す値は正規化後の href（ホストの大文字・既定ポート・ドット区間を正規化）', async () => {
+    const { fetchImpl } = stubFetch(() =>
+      json({ redirect_uri: 'https://VERIFIER.example.com:443/a/../done?x=1' }),
+    );
+    expect(await submitPresentation(sampleRequest(), 'vp', { fetchImpl })).toEqual({
+      redirectUri: 'https://verifier.example.com/done?x=1',
+    });
+  });
+});
+
 describe('submitPresentation: 既存の失敗面は変わらない', () => {
   it.each([301, 302, 307, 308])('%s は追従せず 8035（redirect_uri を読まない）', async (status) => {
     const { fetchImpl } = stubFetch(
