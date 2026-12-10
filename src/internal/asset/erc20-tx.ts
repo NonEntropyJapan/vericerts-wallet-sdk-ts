@@ -141,7 +141,7 @@ export async function buildTransferTx(
     value,
   });
   // RPC 由来のガス値は信頼できない。侵害 RPC によるガス代名目の残高流出を署名前に拒否する。
-  assertTxFeeWithinLimits(params, ownProperty<unknown>(deps, 'maxTotalCostWei'));
+  assertTxFeeWithinLimits(params, chainId, ownProperty<unknown>(deps, 'maxTotalCostWei'));
   return {
     to: tokenAddress,
     value,
@@ -171,7 +171,12 @@ export async function signAndSendTransaction(
   deps: SignAndSendDeps,
 ): Promise<string> {
   // 署名前の最終防衛線: 手組みの Tx や RPC 由来のガス値が上限を超えるなら署名しない。
-  assertTxFeeWithinLimits(tx, ownProperty<unknown>(deps, 'maxTotalCostWei'));
+  // チェーン別の gasLimit 上限は `tx.chainId` で決める。own 限定で読む（汚染された `chainId` で上限を広げさせない）。
+  assertTxFeeWithinLimits(
+    tx,
+    ownProperty<unknown>(tx, 'chainId'),
+    ownProperty<unknown>(deps, 'maxTotalCostWei'),
+  );
   // 未署名 Tx の RLP シリアライズ（署名対象バイト列）。失敗は 1021 に正規化される。
   const unsigned = deps.serializer.serializeUnsigned(tx);
   // Signer.sign が keccak256(unsigned) を secp256k1 recoverable 署名する（65 バイト r||s||v）。
