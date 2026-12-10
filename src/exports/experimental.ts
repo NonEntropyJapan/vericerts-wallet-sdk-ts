@@ -107,6 +107,7 @@ export type {
   WuaPopOptions,
 } from '../internal/eudi/wua/index.js';
 export { WUA_CLIENT_ASSERTION_TYPE, WUA_VCT } from '../internal/eudi/wua/index.js';
+export type { MatchCredentialsOptions } from '../wallet/credential/index.js';
 
 /** 用途別 experimental entry はこの Proxy を再公開し、警告状態を共有する。 */
 export const presentEAACredential = markExperimental(
@@ -243,3 +244,8 @@ export const verifyWalletUnitAttestation = markExperimental(
   verifyWalletUnitAttestationImpl,
 );
 export const verifyWscdBinding = markExperimental('verifyWscdBinding', verifyWscdBindingImpl);
+export type { JarFederationTrustAnchorOption } from '../internal/auth/jar/jar-trust-oidf.js';
+export type {
+  DpopProofContext,
+  DpopProofFactory,
+} from '../internal/auth/oid4vci/oid4vci-credential-dpop.js';

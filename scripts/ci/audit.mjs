@@ -36,10 +36,13 @@ function runAudit(cwd, spawn, args, options = {}) {
   return result;
 }
 
-export function readProductionAuditReport(cwd, spawn = spawnSync) {
-  const { status, stdout, stderr } = runAudit(cwd, spawn, ['--production'], {
+export function readProductionAuditReport(cwd, audited, spawn = spawnSync) {
+  if (!Array.isArray(audited) || !audited.length) {
+    throw new Error('SDK production audit targets are missing');
+  }
+  const { status, stdout, stderr } = runAudit(cwd, spawn, [], {
     timeout: 30_000,
-    maxBuffer: 1024 * 1024,
+    maxBuffer: 4 * 1024 * 1024,
   });
   const report = stdout?.trim();
   const diagnostic = stderr?.trim() ?? '';
@@ -51,7 +54,15 @@ export function readProductionAuditReport(cwd, spawn = spawnSync) {
   if ((status === 0) !== (findings.length === 0)) {
     throw new Error('Inconsistent SDK production audit result');
   }
-  return report;
+  // Filtering by name is conservative: a finding for any locked version of a target is kept.
+  const targets = new Set(audited);
+  return JSON.stringify(
+    Object.fromEntries(
+      Object.entries(JSON.parse(report))
+        .filter(([name]) => targets.has(name))
+        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+    ),
+  );
 }
 
 export function audit(cwd, spawn = spawnSync) {

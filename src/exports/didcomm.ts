@@ -31,7 +31,11 @@ export {
   OUT_OF_BAND_INVITATION_TYPE,
   processOutOfBandInvitation,
 } from '../internal/didcomm/oob.js';
-export type { PackMessageOptions, UnpackedMessage } from '../internal/didcomm/pack.js';
+export type {
+  PackMessageOptions,
+  UnpackedMessage,
+  UnpackMessageOptions,
+} from '../internal/didcomm/pack.js';
 export { packMessage, unpackMessage } from '../internal/didcomm/pack.js';
 export type {
   BuildPresentationOptions,

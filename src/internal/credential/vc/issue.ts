@@ -139,9 +139,122 @@ function buildSigningInput(
   // （既存挙動）。ただし走査対象は直列化後の文字列なので、Art.9 の不変条件は保たれる。
   //
   // ガードは `signer.sign` より前に走るため、拒否時に署名鍵は一切使われない（fail-closed）。
+  // 直列化・Art.9 走査・signing-input の組み立て（上記の「一度だけ直列化」）は `signingInputFromPayload` が行う。
+  return signingInputFromPayload(header, payload);
+}
+
+/**
+ * header と payload から signing-input を組み立てる（`buildSigningInput` / `buildFlatSigningInput` 共有）。
+ *
+ * payload を**一度だけ**直列化し、その文字列を Art.9 ガードで走査したうえで同じ文字列を base64url する
+ * （検査した値と署名バイト列が一致する。詳細は `buildSigningInput` のコメント）。
+ */
+function signingInputFromPayload(header: object, payload: Record<string, unknown>): string {
   const payloadJson = JSON.stringify(payload);
   assertNoSpecialCategoryInIssuedContent(parseJsonWithoutPrototype(payloadJson));
   return buildCompactJwsSigningInputFromPayloadJson(header, payloadJson);
+}
+
+/**
+ * VC 2.0 の flat 形 JWT-VC（VC-JOSE-COSE `vc+jwt`）として発行する VC 本体。
+ *
+ * `vc` claim で包まず、payload 自体が VC 本体になる。日付は `validFrom` / `validUntil`。
+ */
+export interface FlatVerifiableCredential {
+  readonly '@context': readonly string[];
+  readonly type: readonly string[];
+  readonly issuer: string;
+  readonly credentialSubject: Readonly<Record<string, unknown>>;
+  /** 開始日時（ISO 8601）。JWT の `nbf` に対応する。 */
+  readonly validFrom: string;
+  /** 終了日時（ISO 8601、任意）。JWT の `exp` に対応する。 */
+  readonly validUntil?: string;
+  /** VC の ID（URI、任意）。JWT の `jti` に対応する。 */
+  readonly id?: string;
+}
+
+/**
+ * flat 形 VC を JWT-VC payload（本体をトップレベルに置き、envelope を本体とそろえる）にし、
+ * signing-input を組み立てる。header は `typ: 'vc+jwt'`。
+ *
+ * envelope は `verifyCredential`（`assertEnvelopeBinding`）が要求する完全一致の形で組み立てる:
+ * `iss` = `issuer`、`sub` = `credentialSubject.id`（string のとき）、`jti` = `id`（あるとき）、
+ * `nbf` = floor(`validFrom`)、`exp` = floor(`validUntil`)（あるとき）。`iat` は発行時刻。
+ * 読み取りは `buildSigningInput` と同じく own 限定で、必須欄の欠落は署名前に 3002 へ倒す。
+ */
+function buildFlatSigningInput(
+  vc: FlatVerifiableCredential,
+  signer: AnyCredentialSigner<CredentialSignerAlg>,
+  opts: IssueCredentialOptions,
+): string {
+  const issuer = ownProperty<string>(vc, 'issuer');
+  const validFrom = ownProperty<string>(vc, 'validFrom');
+  const credentialSubject = ownProperty<Readonly<Record<string, unknown>>>(vc, 'credentialSubject');
+  const context = ownProperty<unknown>(vc, '@context');
+  const type = ownProperty<unknown>(vc, 'type');
+  const iat = ownProperty<number>(opts, 'nowSeconds') ?? Math.floor(Date.now() / 1000);
+  if (
+    typeof issuer !== 'string' ||
+    issuer === '' ||
+    typeof validFrom !== 'string' ||
+    !Array.isArray(context) ||
+    !Array.isArray(type) ||
+    typeof credentialSubject !== 'object' ||
+    credentialSubject === null ||
+    Array.isArray(credentialSubject) ||
+    !isEpochSeconds(iat)
+  ) {
+    throw new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);
+  }
+  const header = buildJwsHeader(headerSourceWithDidKeyKid(issuer, signer), 'vc+jwt');
+  const payload: Record<string, unknown> = {
+    iss: issuer,
+    nbf: isoToNumericDate(validFrom),
+    iat,
+    '@context': context,
+    type,
+    issuer,
+    validFrom,
+    credentialSubject,
+  };
+  const subjectId = ownProperty<unknown>(credentialSubject, 'id');
+  if (typeof subjectId === 'string') {
+    payload.sub = subjectId;
+  }
+  const validUntil = ownProperty<string>(vc, 'validUntil');
+  if (validUntil !== undefined) {
+    payload.validUntil = validUntil;
+    payload.exp = isoToNumericDate(validUntil);
+  }
+  const vcId = ownProperty<string>(vc, 'id');
+  if (vcId !== undefined) {
+    payload.id = vcId;
+    payload.jti = vcId;
+  }
+  return signingInputFromPayload(header, payload);
+}
+
+/**
+ * flat 形 VC を VC 2.0 の `vc+jwt`（コンパクト JWS）として発行する（非同期署名対応）。
+ *
+ * 本 SDK の公開 API ではない（内部用）。`issueCredential` / `issueCredentialAsync` の `vc` claim 形とは別の
+ * 出力で、後者の出力は変えない。署名・Art.9 ガード・`kid` の扱いは `issueCredentialAsync` と共通。
+ *
+ * @param vc 発行する flat 形 VC 本体。
+ * @param signer JWT-VC 署名鍵（同期 / 非同期のどちらも可）。
+ * @param opts `iat` の基準時刻（省略時は現在時刻）。
+ * @returns コンパクト JWT-VC（`typ: vc+jwt`）。
+ * @throws 必須欄（`issuer` / `credentialSubject` / `validFrom`）が欠落・型不正、日付が解釈不能（code `3002`）、
+ *   Art.9 特別カテゴリ属性を含む（code `10607`）、署名演算が失敗した（code `1020`）。
+ */
+export async function issueFlatCredentialAsync(
+  vc: FlatVerifiableCredential,
+  signer: AnyCredentialSigner<CredentialSignerAlg>,
+  opts: IssueCredentialOptions = {},
+): Promise<string> {
+  const signingInput = buildFlatSigningInput(vc, signer, opts);
+  const signature = await signer.sign(new TextEncoder().encode(signingInput));
+  return assembleCompactJws(signingInput, signature);
 }
 
 /**

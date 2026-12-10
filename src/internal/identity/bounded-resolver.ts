@@ -44,6 +44,13 @@ export interface DidResolverLike {
   /** DID 文字列を DID Document に解決する。 */
   /** `scope` はスコープ全体の仕事量予算。受け取った実装は高コストな検証を計上してよい。 */
   resolve(did: string, scope?: ResolutionWorkBudget): Promise<DIDDocument>;
+  /**
+   * 指定時点（ISO 8601、オフセット必須）の DID Document に解決する（時点解決に対応する実装だけが持つ）。
+   *
+   * 省略可能な capability で、持たない実装（`createBoundedResolver` の戻り値など）に `verificationTime` を
+   * 渡す検証は {@link DidResolverLike.resolve} に倒れる（現在時点で解決する）。
+   */
+  resolveAt?(did: string, validAt: string, scope?: ResolutionWorkBudget): Promise<DIDDocument>;
 }
 
 /** 下位 resolver を同時に走らせる最大数。 */

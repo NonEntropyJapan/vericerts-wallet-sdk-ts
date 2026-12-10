@@ -182,6 +182,7 @@ export const PURPOSE_ENTRY_VALUES = {
     'serializeDidDocument',
     'signMessageJws',
     'updateDidWebVh',
+    'updateKeyHash',
     'verifyContentHash',
     'verifyDidContentHash',
     'verifyHeldKeyAgainstDid',
