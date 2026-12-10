@@ -1,3 +1,4 @@
+export type { RandomBytes } from '../internal/issuer/allocation/slot-allocator.js';
 export {
   type AllocatedStatusEntry,
   assertStatusValid,

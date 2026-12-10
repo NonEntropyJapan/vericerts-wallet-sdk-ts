@@ -46,6 +46,17 @@ export interface VerifyCredentialFacadeOptions {
    * SD-JWT 側は `VerifySdJwtFacadeOptions` が `VerifySdJwtOptions` を継承するため自動的に持つ。
    */
   readonly issuerTrust?: IssuerTrustOption;
+  /**
+   * 検証時点（ISO 8601、`Z` または ±hh:mm のオフセット必須）。did:ebsi のみ、この時点の DID Document で Issuer 鍵を解決する。
+   * 呼び出し側が明示した値だけを信頼する。署名前の `iat` / `nbf` / `validFrom` は DID 解決の時刻に使わない
+   * （攻撃者が制御でき、失効済みの鍵を失効前の時点で解決させられるため）。未指定なら現在時点で解決する。
+   * **時刻クレーム（`exp` 等）の評価時刻は `nowSeconds` であり、本オプションは変えない**
+   * （過去時点の検証で両方そろえたいときは呼び出し側が `nowSeconds` も指定する）。
+   * 他の DID メソッドでは時点が使われない（現在時点で解決する）。形式不正は解決の前に 2001
+   * （`context.reason: "invalid_verification_time"`）で拒否する。
+   * Issuer の検証メソッドが他 DID の検証メソッドを参照している場合、その参照先は常に現在時点で解決する。
+   */
+  readonly verificationTime?: string;
 }
 
 /**
@@ -144,9 +155,12 @@ export interface VerifyApi {
    * 名前だけ `Strict` を付けて高レベル API と分けた（破壊的変更）。
    *
    * @param jwt 検証対象のコンパクト JWT-VC 文字列。
-   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain。
+   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain・`verificationTime`
+   *             （did:ebsi の発行者鍵を指定時点の DID Document で解決する。プロパティ JSDoc を参照）。
    * @returns デコード済みヘッダ・ペイロード。
-   * @throws `clockSkewSeconds` 不正（code `4015`）/ 形式不正（code `2001`）/ `iss` 欠落（code `3002`）/
+   * @throws `clockSkewSeconds` 不正（code `4015`）/ `verificationTime` 不正（code `2001`、
+   *         `context.reason: "invalid_verification_time"`。解決の前に拒否する）/ 形式不正（code `2001`）/
+   *         `iss` 欠落（code `3002`）/
    *         未対応メソッド（code `2002`）/ 署名不一致（code `3010`）/ 未来 `iat`（code `4014`）/
    *         期限切れ（code `3024`）/ 有効化前（code `3025`）の場合（VericertsError）。
    */
@@ -189,7 +203,10 @@ export interface VerifyApi {
    * 投げる `VericertsError` の `code` と一致する。
    *
    * @param jwt 検証対象のコンパクト JWT-VC 文字列。
-   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain。
+   * @param opts 現在時刻・クロックスキュー・FC-11 の Trust Chain・`verificationTime`
+   *             （did:ebsi の発行者鍵を指定時点の DID Document で解決する。プロパティ JSDoc を参照）。
+   *             `verificationTime` が不正なら、解決の前に `{ valid: false, errors: [code 2001] }` を返す
+   *             （`context.reason: "invalid_verification_time"`）。
    * @returns `valid: true` なら `data` にデコード済みヘッダ・ペイロード、`valid: false` なら `errors`。
    * @throws 検証の不成立では投げない。`VericertsError` でない想定外の例外だけをそのまま伝播する。
    */

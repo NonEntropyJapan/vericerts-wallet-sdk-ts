@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
+const checkBitstringFlatForm = require('./smoke/bitstring-flat.cjs');
 const { checkPurposeEntries, checkVcOid4vp } = require('./smoke/purpose-entries.cjs');
 
 const distPath = path.join(__dirname, '..', 'dist', 'index.cjs');
@@ -302,6 +303,10 @@ function checkExportTargets() {
 checkPurposeEntries(sdk)
   .then(async (purposeEntryCount) => {
     await require('./smoke-asset-warning.cjs')(sdk, 'cjs');
+    await checkBitstringFlatForm(
+      sdk,
+      require('@vericerts/vericerts-wallet-sdk/bitstring-status-list'),
+    );
     checkVcOid4vp(sdk);
     const exportTargets = checkExportTargets();
     console.log(

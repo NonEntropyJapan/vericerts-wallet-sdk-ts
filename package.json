@@ -284,7 +284,10 @@
     "permissionless": "^0.2.57",
     "semver": "7.8.6",
     "typescript": "5.9.3",
-    "viem": "^2.54.2"
+    "viem": "~2.58.10"
+  },
+  "overrides": {
+    "ws": "^8.23.0"
   },
   "dependencies": {
     "@noble/curves": "^2.2.0",
