@@ -115,6 +115,35 @@ describe('委任 DID の検証で辿る他 DID への参照', () => {
     expect(resolved).toEqual([DELEGATED_DID, d.persona.did, d.persona.did]);
   });
 
+  it('参照先の文書が検証メソッドの id を相対（#frag）で書いていても、kid は参照先 DID 基準の DID URL（D 基準にならない）', async () => {
+    const d = await newDelegation('P-256');
+    const ext = 'did:web:ext.example';
+    d.publish({ verificationMethod: [], authentication: [`${ext}#k1`] });
+    const resolver = {
+      resolve: async (did: string) =>
+        did === ext
+          ? ({
+              '@context': ['https://www.w3.org/ns/did/v1'],
+              id: ext,
+              verificationMethod: [
+                {
+                  id: '#k1',
+                  type: 'JsonWebKey2020',
+                  controller: ext,
+                  publicKeyJwk: d.own.signer.publicKeyJwk,
+                },
+              ],
+            } as unknown as DIDDocument)
+          : d.world.resolver.resolve(did),
+    };
+    const match = await verifyDelegatedKey(
+      resolver,
+      { delegatedDid: DELEGATED_DID, controllerDid: d.persona.did },
+      d.own.signer.publicKeyJwk,
+    );
+    expect(match.kid).toBe(`${ext}#k1`);
+  });
+
   it(`controller 関係と署名鍵の選択で予算（${MAX_EXTERNAL_DEREFERENCES} 件）を共有する: 合計が超えると 2010`, async () => {
     const d = await newDelegation('P-256');
     const refs = Array.from({ length: MAX_EXTERNAL_DEREFERENCES - 3 }, () => d.own.kid);
