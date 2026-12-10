@@ -392,7 +392,8 @@ async function postForm(
  *
  * @param request パース済み OID4VP Authorization Request（`response_uri` / `state` / `response_mode` /
  *                `client_metadata` を含む）。
- * @param vpToken `buildVPToken` が構成した VP Token（文字列 / 文字列配列）。
+ * @param vpToken `buildVPToken` が構成した VP Token（文字列 / 文字列配列。`dcql_query` を持つ要求では
+ *                Credential Query の `id` をキーとする `DcqlVpToken`）。
  * @param options `presentation_submission` / `wallet_nonce` / `correlationContext`（いずれも任意）。
  * @returns Verifier が返した `redirect_uri`（検証済み。無ければ `{}`）。
  * @throws 未対応 response_mode / 非 https の `response_uri` / リダイレクト応答 / HTTP エラー /
