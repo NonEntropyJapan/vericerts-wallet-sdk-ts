@@ -319,8 +319,10 @@ function redirectUriUnsafe(): VericertsError {
 /**
  * 組み立て済みフォーム本文を `response_uri` へ POST する。
  *
- * 非 https の `response_uri`・リダイレクト応答・非 2xx・ネットワーク失敗・タイムアウトはすべて
+ * 非 https の `response_uri`・リダイレクト応答・非 2xx・ネットワーク失敗・タイムアウトは
  * `PRESENTATION_SUBMIT_FAILED`（8035）へ正規化する（再試行可能。VP Token は再構築不要）。
+ * 2xx 応答に安全でない `redirect_uri` が含まれる場合は、送信済みのため 8035 `redirect_uri_unsafe`
+ * （`retriable: false`。再送しない）にする。
  * 2xx 応答は {@link readRedirectUri} で `redirect_uri` を取り出して返す。
  */
 async function postForm(
@@ -397,8 +399,9 @@ async function postForm(
  * @param options `presentation_submission` / `wallet_nonce` / `correlationContext`（いずれも任意）。
  * @returns Verifier が返した `redirect_uri`（検証済み。無ければ `{}`）。
  * @throws 未対応 response_mode / 非 https の `response_uri` / リダイレクト応答 / HTTP エラー /
- *         ネットワーク失敗時、`redirect_uri` が安全でない場合（`context.reason: 'redirect_uri_unsafe'`。
- *         送信は済んでいる）（VericertsError、code `8035`）、
+ *         ネットワーク失敗時（VericertsError、code `8035`、再試行可能）、
+ *         `redirect_uri` が安全でない場合（code `8035`、`context.reason: 'redirect_uri_unsafe'`、
+ *         `retriable: false`。VP は送信済みのため再送しない）、
  *         応答暗号化パラメータを解決できない場合（`8036`）、JWE 構築に失敗した場合（`8037`）。
  */
 export async function submitPresentation(
