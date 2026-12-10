@@ -234,6 +234,17 @@ describe('VericertsError', () => {
     ).toBe(true);
   });
 
+  test('options.retriable が boolean でなければ無視してレジストリの値を使う', () => {
+    expect(
+      new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { retriable: 'false' as never })
+        .retriable,
+    ).toBe(true);
+    expect(
+      new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, { retriable: 1 as never })
+        .retriable,
+    ).toBe(false);
+  });
+
   // ErrorCodes の全値がレジストリに登録され new できることの回帰検知。
   // ErrorCodes と ERROR_REGISTRY のキー集合がズレると、未登録コードの
   // コンストラクタが実行時 TypeError になるため、その追加漏れを検出する。

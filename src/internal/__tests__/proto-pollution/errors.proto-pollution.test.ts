@@ -53,7 +53,7 @@ describe('VericertsError: Object.prototype 汚染下での own 限定読み取�
     // 8030 のレジストリ値は retriable: false。汚染された true を拾わない。
     const truePolluted = withPollutedPrototype(
       { retriable: true },
-      () => new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED),
+      () => new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, { context: { a: 1 } }),
     );
     expect(truePolluted.retriable).toBe(false);
   });
