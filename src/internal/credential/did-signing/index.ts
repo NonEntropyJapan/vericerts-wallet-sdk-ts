@@ -38,8 +38,12 @@ export {
 } from './did-document-export.js';
 export type { PrivateKeyJwk } from './external-key.js';
 export { createExternalEip191Signer, createExternalKeySigner } from './external-key.js';
-export type { InlineExternalMethodsOptions } from './external-methods.js';
-export { inlineExternalMethods, MAX_EXTERNAL_DEREFERENCES } from './external-methods.js';
+export type { DereferenceBudget, InlineExternalMethodsOptions } from './external-methods.js';
+export {
+  createDereferenceBudget,
+  inlineExternalMethods,
+  MAX_EXTERNAL_DEREFERENCES,
+} from './external-methods.js';
 export type {
   ImportedKeySource,
   ImportPersonaDeps,

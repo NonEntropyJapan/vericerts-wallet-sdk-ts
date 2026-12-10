@@ -9,6 +9,7 @@
  */
 
 import { ErrorCodes, VericertsError } from '../errors.js';
+import { nonObjectPrototypeProperty } from '../prototype-safety/own-property.js';
 import type { DIDDocument, DIDMethod, UpdateOptions } from './did.js';
 import { extractDidMethod, isDidWithinLengthLimit } from './did-format.js';
 import type { ResolutionWorkBudget } from './resolution-budget.js';
@@ -61,6 +62,37 @@ export class Resolver {
    */
   async resolve(did: string, scope?: ResolutionWorkBudget): Promise<DIDDocument> {
     return this.methodOf(did).resolve(did, scope);
+  }
+
+  /**
+   * DID 文字列を指定時点（`validAt`）の DID Document に解決する。
+   *
+   * 選ばれたプラグインが `resolveAt` を持つとき（did:ebsi）はそれで時点解決し、持たないメソッド（did:web など）は
+   * 従来どおり {@link resolve} と同じ解決に倒す（時点は無視される）。`resolveAt` の有無は
+   * `nonObjectPrototypeProperty` で判定し、`Object.prototype` 汚染で全メソッドが「対応」に化けないようにする。
+   *
+   * `validAt` は**信頼できる入力**（呼び出し側が明示した検証時刻）でなければならない。署名検証前の
+   * `iat` / `nbf` / `validFrom` など攻撃者制御の値を渡すと、失効済みの鍵を失効前の時点で解決させられる。
+   * 形式検証は呼び出し側（`readVerificationTime`）とプラグイン（`MethodEbsi`）が担う。
+   *
+   * @param did DID 文字列。
+   * @param validAt 時点（ISO 8601、オフセット必須）。
+   * @param scope 解決スコープ全体の仕事量予算。
+   * @returns DID Document。
+   * @throws {@link resolve} と同じ。`validAt` 不正は時点解決に対応するプラグインが `2001` を投げる。
+   */
+  async resolveAt(
+    did: string,
+    validAt: string,
+    scope?: ResolutionWorkBudget,
+  ): Promise<DIDDocument> {
+    const method = this.methodOf(did);
+    const resolveAt = nonObjectPrototypeProperty<
+      (did: string, validAt: string, scope?: ResolutionWorkBudget) => Promise<DIDDocument>
+    >(method, 'resolveAt');
+    return typeof resolveAt === 'function'
+      ? resolveAt.call(method, did, validAt, scope)
+      : method.resolve(did, scope);
   }
 
   /**

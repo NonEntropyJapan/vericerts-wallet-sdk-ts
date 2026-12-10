@@ -60,6 +60,10 @@ export {
 } from '../internal/trust/etsi-tsl/index.js';
 export { isPinnedJwkSet } from '../internal/trust/federation/anchor-pin/pinned-jwks.js';
 export type {
+  NamingConstraints,
+  StatementConstraints,
+} from '../internal/trust/federation/constraints/parse.js';
+export type {
   BuildTrustChainDeps,
   BuildTrustChainOptions,
   EntityConfiguration,
@@ -121,3 +125,9 @@ export {
   type VerifyRpAccessOptions,
   verifyRpAccessCertificate,
 } from '../internal/trust/rp-access/index.js';
+export type { CaConstraints } from '../internal/trust/x509/ca-constraints.js';
+export type {
+  AltNames,
+  NameConstraints,
+  Subtrees,
+} from '../internal/trust/x509/name-constraints.js';

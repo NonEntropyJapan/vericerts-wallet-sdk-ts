@@ -44,3 +44,4 @@ export {
   resolveDeletionRecords,
   verifyDashboardLogChain,
 } from '../internal/gdpr/index.js';
+export type { DashboardLogTailAnchor } from '../internal/gdpr/log-integrity/tail-anchor.js';
