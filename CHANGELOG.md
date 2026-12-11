@@ -60,3 +60,15 @@
   - yarn: add `"resolutions": { "ws": "^8.23.0" }` to your `package.json`.
   - pnpm: add `"pnpm": { "overrides": { "ws": "^8.23.0" } }` to your `package.json`.
   - Then reinstall (`npm install`, `bun install`, `yarn install` or `pnpm install`) and check with `npm ls ws` (or `bun pm ls --all`, `yarn why ws`, `pnpm why ws`) that every `ws` is `>=8.23.0`.
+
+## 0.1.2 - 2026-12-04
+
+- First release built and published by this repository's CI. The SDK source is the same as 0.1.1; the package was rebuilt here, so its packed files differ.
+
+## 0.1.1 - 2026-12-02
+
+- Published before this repository's CI took over releases. No changelog entry was kept.
+
+## 0.1.0 - 2026-11-26
+
+- First stable release. No changelog entry was kept.
