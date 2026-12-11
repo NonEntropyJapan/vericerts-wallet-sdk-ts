@@ -213,7 +213,7 @@ and a reviewed activation of the single authorized publisher.
 
 `package.json`, `SDK_VERSION` in `src/index.ts` and `generatedFrom` in
 `schemas/conformance-vectors.json` hold the version last set by hand: the
-base of the current release line (currently `0.1.2`). A continuous release
+base of the current release line (currently `0.2.0`). A continuous release
 projects them to the planned version in a temporary workspace and does not
 write the result back, so they stay at the base after a continuous patch or
 `next` release. A continuous release that would publish stops when the three
