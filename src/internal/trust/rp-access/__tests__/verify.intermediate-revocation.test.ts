@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ErrorCodes } from '../../../errors.js';
 import type { QtspServiceCertificate } from '../../etsi-tsl/tsl.js';
+import { certificateSerialHex, parseRpAccessCertificate } from '../cert.js';
 import { verifyRpAccessCertificate } from '../verify.js';
 import { makeRpCertificate, type RpCertFixture } from './fixtures.js';
 
@@ -65,6 +66,7 @@ function verify(
   chain: ReturnType<typeof buildChain>,
   revokedSerials: ReadonlySet<string> | undefined,
   intermediatesDer: readonly Uint8Array[] = chain.intermediatesDer,
+  now?: number,
 ) {
   return verifyRpAccessCertificate({
     certDer: chain.rp.der,
@@ -72,6 +74,7 @@ function verify(
     trustAnchors: chain.anchors,
     intermediatesDer,
     ...(revokedSerials === undefined ? {} : { revokedSerials }),
+    ...(now === undefined ? {} : { now }),
   });
 }
 
@@ -137,5 +140,61 @@ describe('verifyRpAccessCertificate: 中間証明書の失効照合', () => {
     expect(result.errors).toContain(ErrorCodes.RP_ACCESS_CERT_SIG_INVALID);
     expect(result.errors).not.toContain(ErrorCodes.RP_ACCESS_CERT_REVOKED);
     expect(result.revocation).toMatchObject({ checked: true, revoked: false });
+  });
+
+  test('解析できない中間証明書が正しいチェーンに混ざっても、本物の中間の失効は見逃さない', async () => {
+    const chain = buildChain(1);
+    const garbage = new Uint8Array([0x30, 0x03, 0x01, 0x02]);
+    const result = await verify(chain, new Set(['c8']), [...chain.intermediatesDer, garbage]);
+    expect(result.valid).toBe(false);
+    expect(result.revocation.revoked).toBe(true);
+    expect(result.errors).toContain(ErrorCodes.RP_ACCESS_CERT_REVOKED);
+  });
+
+  test('有効期間外の早期戻りでも、中間のシリアルの失効を revoked:true で返す', async () => {
+    const chain = buildChain(1);
+    const farFuture = Math.floor(Date.now() / 1000) + 10 * 365 * 86_400;
+    const result = await verify(chain, new Set(['c8']), chain.intermediatesDer, farFuture);
+    expect(result.valid).toBe(false);
+    expect(result.errors).toContain(ErrorCodes.RP_ACCESS_CERT_OUT_OF_VALIDITY);
+    expect(result.revocation).toMatchObject({ checked: true, revoked: true });
+  });
+
+  test('チェーン上にない有効な CA が intermediatesDer に混ざっていても、そのシリアルの失効で拒否される', async () => {
+    const chain = buildChain(1);
+    const strayWithOtherSerial = makeRpCertificate({
+      kind: 'ec',
+      serial: 77,
+      ca: true,
+      subject: { organizationName: 'Stray CA', country: 'DE' },
+    });
+    const result = await verify(chain, new Set(['4d']), [
+      ...chain.intermediatesDer,
+      strayWithOtherSerial.der,
+    ]);
+    expect(result.revocation.revoked).toBe(true);
+    expect(result.valid).toBe(false);
+  });
+
+  test('配列でない intermediatesDer でも例外を出さず valid:false の結果に正規化する', async () => {
+    const chain = buildChain(1);
+    const result = await verify(chain, new Set(['ff']), 'not-an-array' as unknown as Uint8Array[]);
+    expect(result.valid).toBe(false);
+  });
+});
+
+describe('certificateSerialHex: リーフの serialHex と同じ正規化', () => {
+  test.each([1, 127, 128, 255, 256, 0x8000, 0x01_0000, 0xff_ffff])('シリアル %p', (serial) => {
+    const cert = makeRpCertificate({
+      kind: 'ec',
+      serial,
+      subject: { organizationName: 'X', country: 'DE' },
+    });
+    expect(certificateSerialHex(cert.der)).toBe(parseRpAccessCertificate(cert.der).serialHex);
+  });
+
+  test('構造を読めない DER は undefined（例外なし）', () => {
+    expect(certificateSerialHex(new Uint8Array([0x30, 0x00]))).toBeUndefined();
+    expect(certificateSerialHex(new Uint8Array([]))).toBeUndefined();
   });
 });

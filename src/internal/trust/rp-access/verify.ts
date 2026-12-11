@@ -20,7 +20,7 @@
 
 import { ErrorCodes } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
-import { verifyCertificateChain } from '../etsi-tsl/chain.js';
+import { MAX_INTERMEDIATES, verifyCertificateChain } from '../etsi-tsl/chain.js';
 import { grantedTrustAnchors, type QtspServiceCertificate } from '../etsi-tsl/tsl.js';
 import { derEquals } from '../etsi-tsl/x509.js';
 import { allClaimsAuthorized, authorizeClaims, isCrossBorder } from './authorization.js';
@@ -106,13 +106,22 @@ function revocationStatus(
   };
 }
 
-/** リーフと中間証明書のシリアル（失効照合の対象）。読めない中間証明書は除く。 */
+/**
+ * リーフと中間証明書のシリアル（失効照合の対象）。読めない中間証明書は除く。
+ * 失効情報源が無い（`revokedSerials` 未指定）ときは照合しないので、中間証明書を解析しない。
+ * 配列でない `intermediatesDer` はここでは触らない（チェーン検証が `trusted:false` に倒す）。
+ */
 function chainSerials(
   leafSerialHex: string,
   intermediatesDer: readonly Uint8Array[] | undefined,
+  revokedSerials: ReadonlySet<string> | undefined,
 ): string[] {
   const serials = [leafSerialHex];
-  for (const der of intermediatesDer ?? []) {
+  if (revokedSerials === undefined || !Array.isArray(intermediatesDer)) {
+    return serials;
+  }
+  // `verifyCertificateChain` は MAX_INTERMEDIATES を超える入力を解析前に拒否するので、ここも同じ上限で打ち切る。
+  for (const der of intermediatesDer.slice(0, MAX_INTERMEDIATES + 1)) {
     const serial = certificateSerialHex(der);
     if (serial !== undefined) {
       serials.push(serial);
@@ -153,7 +162,7 @@ export async function verifyRpAccessCertificate(
   if (parsed === undefined) {
     return invalidResult(options.requestedClaims, now, ErrorCodes.RP_ACCESS_CERT_SIG_INVALID);
   }
-  const serials = chainSerials(parsed.serialHex, intermediatesDer);
+  const serials = chainSerials(parsed.serialHex, intermediatesDer, revokedSerials);
   const rp: RpDescriptor = { ...parsed.identity };
   const crossBorderWarning = isCrossBorder(rp.country);
   const errors: string[] = [];
