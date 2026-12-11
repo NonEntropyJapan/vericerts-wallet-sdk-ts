@@ -1,6 +1,6 @@
 {
   "name": "@vericerts/vericerts-wallet-sdk",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "type": "module",
   "description": "VeriCerts Wallet SDK — did:key/did:ethr, VC/VP (SD-JWT / JWT-VC), OID4VCI/OID4VP を扱うウォレット SDK",
   "license": "Apache-2.0",
