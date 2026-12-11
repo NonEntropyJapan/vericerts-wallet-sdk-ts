@@ -6,7 +6,7 @@
  * - `external-key.ts`: 取り込んだ秘密鍵 JWK から署名鍵を作る。
  * - `persona-signer.ts`: ペルソナから `kid` 付きの署名鍵を解決する。
  * - `sign-message.ts`: `did_signMessage` のコンパクト JWS 署名・検証。
- * - `delegation.ts`: 標準（DID Core）だけによる委任 DID の controller 検証・署名鍵の解決。
+ * - `delegation.ts`: 標準（DID Core）だけによる委任 DID の controller 検証・署名鍵の解決・`keyAgreement` の確認。
  * - `external-methods.ts`: 検証関係が参照する他 DID の検証メソッドの解決。
  * - `did-document-export.ts`: DID Core 文書・did:web `did.json` の書き出し（書き込みなし）。
  * - `import-persona.ts`: 既存 DID をペルソナとして取り込む。
@@ -14,6 +14,8 @@
 
 export { requireStandardSigner } from '../vc/signer.js';
 export type {
+  DelegatedKeyAgreementInput,
+  DelegatedKeyAgreementMatch,
   DelegatedKeyInput,
   DelegatedKeyMatch,
   DelegatedSigner,
@@ -24,6 +26,7 @@ export type {
 export {
   resolveDelegatedSigner,
   verifyDelegatedKey,
+  verifyDelegatedKeyAgreement,
   verifyDelegationControl,
 } from './delegation.js';
 export type { DidCoreDocumentInput, DidWebExport, DidWebLocation } from './did-document-export.js';

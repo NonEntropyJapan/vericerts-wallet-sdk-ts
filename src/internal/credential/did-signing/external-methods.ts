@@ -19,6 +19,9 @@
  * - 辿る参照は 1 回の**検証操作**で最大 {@link MAX_EXTERNAL_DEREFERENCES} 件（`external_references_too_many`）。
  *   1 つの操作の中で複数回呼ぶとき（controller 関係と署名鍵の両方など）は同じ {@link DereferenceBudget} を渡して共有する。
  *
+ * `onFailure` を渡したときだけ、上の制約で辿れなかった参照を例外にせず文書から外して `onFailure` に通知する（成功側は辿れた参照の実体だけで
+ * 決まる）。省略時は最初の失敗で投げる。`dereference` が返す検証メソッドの `id` は、参照先文書が相対 `#frag` で書いていても参照した絶対 DID URL。
+ *
  * 辿る参照は `kid`（JWS ヘッダ）が指す 1 件、`kid` がなければ先頭の要素が参照のときのその 1 件だけ（`all` 指定時は
  * すべて、`onlyDid` 指定時はその DID を指すものだけ）。使わない参照は文書から外す（解決しない = ネットワークを引かない）。
  */
@@ -76,7 +79,10 @@ export function didOfUrl(url: string): string | undefined {
   return end === -1 ? url : url.slice(0, end);
 }
 
-/** 参照先 DID の文書から、参照した検証メソッドの実体を取り出す。 */
+/**
+ * 参照先 DID の文書から、参照した検証メソッドの実体を取り出す。返す検証メソッドの `id` は参照した絶対 DID URL にする
+ * （参照先文書が相対 id `#frag` で書いていても、後段の読み手が参照元の文書 `id` 基準で誤って絶対化しない）。
+ */
 async function dereference(
   resolver: DidResolverLike,
   did: string,
@@ -100,7 +106,7 @@ async function dereference(
   if (controller !== undefined && controller !== id && controller !== did) {
     throw invalid('external_controller_mismatch');
   }
-  return method;
+  return { ...method, id: reference };
 }
 
 /** `inlineExternalMethods` のオプション。 */
@@ -113,6 +119,11 @@ export interface InlineExternalMethodsOptions {
   readonly onlyDid?: string;
   /** 検証操作で共有する予算。省略時はこの呼び出し専用の新しい予算。 */
   readonly budget?: DereferenceBudget;
+  /**
+   * 指定すると、辿れなかった参照（解決失敗・失効・不一致・予算超過）で例外を投げず、その参照だけを文書から外して続け、
+   * 失敗を通知する。成功側（鍵が選ばれる）は辿れた参照の実体だけで決まるので、fail-closed は保たれる。省略時は最初の失敗で投げる。
+   */
+  readonly onFailure?: (error: VericertsError) => void;
 }
 
 /**
@@ -153,6 +164,7 @@ export async function inlineExternalMethods(
   const all = ownProperty<boolean>(opts, 'all') === true;
   const onlyDid = ownProperty<string>(opts, 'onlyDid');
   const budget = ownProperty<DereferenceBudget>(opts, 'budget') ?? createDereferenceBudget();
+  const onFailure = ownProperty<(error: VericertsError) => void>(opts, 'onFailure');
   const result: (string | VerificationMethod)[] = [];
   for (const [index, entry] of entries.entries()) {
     if (!isExternal(entry)) {
@@ -170,10 +182,23 @@ export async function inlineExternalMethods(
       continue;
     }
     if (budget.remaining <= 0) {
-      throw invalid('external_references_too_many');
+      const failure = invalid('external_references_too_many');
+      if (onFailure === undefined) {
+        throw failure;
+      }
+      onFailure(failure);
+      continue;
     }
     budget.remaining -= 1;
-    result.push(await dereference(resolver, did, entry));
+    try {
+      result.push(await dereference(resolver, did, entry));
+    } catch (error) {
+      // 辿れなかった参照だけを文書から外して続ける（`VericertsError` 以外は握りつぶさない）。
+      if (onFailure === undefined || !(error instanceof VericertsError)) {
+        throw error;
+      }
+      onFailure(error);
+    }
   }
   return { ...document, [relationship]: result } as DIDDocument;
 }
