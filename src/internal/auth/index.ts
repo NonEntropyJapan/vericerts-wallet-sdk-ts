@@ -20,14 +20,32 @@ export {
 export {
   type CredentialMatch,
   type DcqlClaim,
+  type DcqlClaimPathElement,
+  type DcqlClaimSet,
   type DcqlCredential,
+  type DcqlCredentialSet,
   type DcqlMeta,
   type DcqlQuery,
+  type DcqlTrustedAuthority,
   evaluateDcql,
   parseDcqlQuery,
   type QueryableCredential,
   SUPPORTED_DCQL_FORMATS,
 } from './dcql/dcql.js';
+export {
+  type DcqlCandidate,
+  type DcqlCredentialSelection,
+  type DcqlOptionPlan,
+  type DcqlPresentationChoice,
+  type DcqlPresentationPlan,
+  type DcqlQueryPlan,
+  type DcqlResolvedSelection,
+  type DcqlSelection,
+  type DcqlSetPlan,
+  type DcqlSetSelection,
+  planDcqlPresentation,
+  resolveDcqlSelection,
+} from './dcql/plan.js';
 export {
   bindAccessTokenToDpopKey,
   type CreateDpopProofOptions,
@@ -204,8 +222,10 @@ export {
   RESPONSE_MODE_DIRECT_POST,
   RESPONSE_MODE_DIRECT_POST_JWT,
   type SubmitPresentationOptions,
+  type SubmitPresentationResult,
   submitPresentation,
 } from './oid4vp/oid4vp-submit.js';
+export type { DcqlVpToken, VpToken } from './oid4vp/vp-token.js';
 export {
   type OID4VPPARRequest,
   type OID4VPPARResponse,

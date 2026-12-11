@@ -169,6 +169,25 @@ export function isPublicHttpsUrl(value: string): boolean {
 }
 
 /**
+ * ユーザーのナビゲーション先として安全な URL か（公開ホストの https で、userinfo を持たない絶対 URL）。
+ *
+ * Verifier（相手）が応答で返す `redirect_uri`（OID4VP §8.2 / HAIP §5.1 same-device フロー）のように、
+ * **相手が選んだ URL へ Wallet の利用者を遷移させる**経路のための判定。{@link isPublicHttpsUrl}（https・
+ * 非公開ホスト拒否）に加えて、`https://trusted.example@attacker.example/` のように見かけ上のホストを
+ * 偽装できる userinfo（`user:pass@`）を拒否する。
+ *
+ * @param value 検証対象の URL 文字列。
+ * @returns 公開ホスト宛の https 絶対 URL で、userinfo を持たなければ `true`。
+ */
+export function isSafeNavigationUrl(value: string): boolean {
+  if (!isPublicHttpsUrl(value)) {
+    return false;
+  }
+  const url = new URL(value);
+  return url.username === '' && url.password === '';
+}
+
+/**
  * `redirect: 'manual'` で送った POST の応答が「リダイレクトされた / 追従された」かの判定。
  *
  * 秘密を含む本文（pre-authorized_code・code_verifier・client_assertion・access_token 等）を持つ POST は、

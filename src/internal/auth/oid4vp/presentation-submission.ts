@@ -16,6 +16,7 @@ import { base64urlnopad } from '@scure/base';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { FORMAT_JWT_VC } from '../matcher.js';
 import type { PresentationRequest } from '../request.js';
+import type { VpToken } from './vp-token.js';
 
 /** 外側 VP の format 識別子（OID4VP の format レジストリ）。VC 側は `FORMAT_JWT_VC`。 */
 const FORMAT_JWT_VP = 'jwt_vp_json';
@@ -61,7 +62,7 @@ function inputDescriptorIds(presentationDefinition: Readonly<Record<string, unkn
  */
 function buildDefaultPresentationSubmission(
   request: PresentationRequest,
-  vpToken: string | string[],
+  vpToken: VpToken,
 ): Record<string, unknown> | undefined {
   const presentationDefinition = ownProperty<Readonly<Record<string, unknown>>>(
     request,
@@ -100,7 +101,7 @@ function buildDefaultPresentationSubmission(
  */
 export function resolvePresentationSubmission(
   request: PresentationRequest,
-  vpToken: string | string[],
+  vpToken: VpToken,
   options: { readonly presentationSubmission?: Readonly<Record<string, unknown>> },
 ): Readonly<Record<string, unknown>> | undefined {
   return (

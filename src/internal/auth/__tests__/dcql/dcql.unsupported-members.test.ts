@@ -47,21 +47,17 @@ describe('parseDcqlQuery: 評価できない条件は 8030（unsupported_dcql_me
     expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', meta }] });
   });
 
-  it.each(['claim_sets', 'trusted_authorities'])('要件の %s', (member) => {
-    expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', [member]: [] }] });
-  });
-
-  // `multiple: true`（複数提示の要求）は評価できないので拒否する。boolean 以外も意味を決められない
-  // 以上は拒否する。いっぽう `false` は既定値と同じで要求を緩めないので受理する。
-  it.each([true, 'yes', 1])('要件の multiple: %p は拒否する', (multiple) => {
+  // `multiple` は boolean だけを受理する（`true` の評価は `dcql.credential-sets.test.ts`）。boolean 以外は
+  // 意味を決められないので拒否する。
+  it.each([['yes'], [1], [null], [[]]])('要件の multiple: %p は拒否する', (multiple) => {
     expectUnsupported({ credentials: [{ id: 'q', format: 'jwt_vc_json', multiple }] });
   });
 
-  it('要件の multiple: false は受理して無視する（既定値と同じで要求を緩めない）', () => {
+  it.each([true, false])('要件の multiple: %p は受理する', (multiple) => {
     const query = parseDcqlQuery({
-      credentials: [{ id: 'q', format: 'dc+sd-jwt', multiple: false, meta: { vct_values: ['x'] } }],
+      credentials: [{ id: 'q', format: 'dc+sd-jwt', multiple, meta: { vct_values: ['x'] } }],
     });
-    expect(query.credentials).toHaveLength(1);
+    expect(query.credentials[0]?.multiple).toBe(multiple);
   });
 
   // OID4VP 1.0 では jwt_vc_json の meta.type_values が必須メンバなので、拒否すると仕様どおりの
@@ -89,13 +85,6 @@ describe('parseDcqlQuery: 評価できない条件は 8030（unsupported_dcql_me
   ])('meta.type_values: %p は構造不正として 8030', (typeValues) => {
     expectParseError({
       credentials: [{ id: 'q', format: 'jwt_vc_json', meta: { type_values: typeValues } }],
-    });
-  });
-
-  it('クエリの credential_sets', () => {
-    expectUnsupported({
-      credential_sets: [{ options: [['q']] }],
-      credentials: [{ id: 'q', format: 'jwt_vc_json' }],
     });
   });
 

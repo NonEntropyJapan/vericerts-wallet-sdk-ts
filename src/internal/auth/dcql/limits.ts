@@ -25,6 +25,36 @@ export const MAX_DCQL_PATH_LENGTH = 16;
 export const MAX_DCQL_ARRAY_LENGTH = 128;
 
 /**
+ * `credential_sets` の最大件数。評価は集合ごとに選択肢を先頭から 1 回ずつ走査し、各 Credential Query の
+ * 候補は 1 回の評価で使い回す（組み合わせを展開しない）ので、仕事量は集合数 × 選択肢数 × 選択肢の長さに比例する。
+ */
+export const MAX_DCQL_CREDENTIAL_SETS = 64;
+
+/** `credential_sets[].options` の最大件数（選択肢の数）。 */
+export const MAX_DCQL_CREDENTIAL_SET_OPTIONS = 64;
+
+/** `credential_sets[].options[]` の 1 選択肢が持てる Credential Query `id` の最大件数（要件数の上限と同じ）。 */
+export const MAX_DCQL_OPTION_LENGTH = MAX_DCQL_CREDENTIALS;
+
+/**
+ * `claim_sets` の最大件数（選択肢の数）。評価は選択肢を先頭から 1 回ずつ走査し、各クレームの結果は
+ * 1 回の評価で使い回す（組み合わせを展開しない）ので、仕事量は選択肢数 × 各選択肢の長さに比例する。
+ */
+export const MAX_DCQL_CLAIM_SETS = 64;
+
+/** `claim_sets` の 1 選択肢が持てる `id` の最大件数（要件 1 件あたりの `claims` 上限と同じ）。 */
+export const MAX_DCQL_CLAIM_SET_LENGTH = MAX_DCQL_CLAIMS_PER_CREDENTIAL;
+
+/** `trusted_authorities` の最大件数（要素の件数と、各要素の `values` の件数の両方に使う）。 */
+export const MAX_DCQL_TRUSTED_AUTHORITIES = MAX_DCQL_ARRAY_LENGTH;
+
+/**
+ * `trusted_authorities[].values` の各値（base64url 文字列）の最大長。AKI の `keyIdentifier` は SHA-1 等の
+ * 数十バイトが通例で、192 バイト（256 文字）あれば足りる。文字列の長さは評価の比較量にも効くため縛る。
+ */
+export const MAX_DCQL_AKI_VALUE_LENGTH = 256;
+
+/**
  * 配列が `max` 件を超えるなら 8030（`dcql_too_large`）。配列でない値は何もしない（形の検証は呼び出し側）。
  * 要素を走査・評価する前に件数だけで拒否するため、評価量を入力サイズへ比例させない。
  * PEx の `input_descriptors` 上限も `reason` を替えて共有する。

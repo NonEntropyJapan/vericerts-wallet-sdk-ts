@@ -9,7 +9,10 @@
  */
 
 import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
-import type { PresentDeps } from '../../internal/auth/eudi/presentation/index.js';
+import type {
+  PresentCallOptions,
+  PresentDeps,
+} from '../../internal/auth/eudi/presentation/index.js';
 import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import type { ClientAttestation, WalletUnitAttestation } from '../../internal/eudi/wua/index.js';
 import {
@@ -104,17 +107,31 @@ export async function buildReceiveDeps(
  * 提示フローの依存を組み立てる。`SubmitFetchLike` は `FetchLike` より init が 1 フィールド
  * 広いだけなので後者をそのまま渡せる（`jarTrust` の根拠は `rp-trust.ts`）。
  *
+ * @param call 呼び出しごとの提示オプション（`redirect_uri` の通知・`dcql_query` への選択）。指定しなかった
+ *        メンバはキー自体を生やさない。
  * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
  */
-export async function buildPresentDeps(ctx: EudiDepsContext): Promise<PresentDeps> {
+export async function buildPresentDeps(
+  ctx: EudiDepsContext,
+  call: PresentCallOptions = {},
+): Promise<PresentDeps> {
   const { signer } = await resolveActiveHolder(
     ctx.personas,
     ctx.keymanager,
     ownProperty<ActiveSignerOptions>(ctx, 'signing'),
   );
+  const onVerifierRedirect = ownProperty<PresentCallOptions['onVerifierRedirect']>(
+    call,
+    'onVerifierRedirect',
+  );
+  const selection = ownProperty<PresentCallOptions['selection']>(call, 'selection');
   return {
     signer,
     fetchImpl: nonObjectPrototypeProperty<EudiDepsContext['fetchImpl']>(ctx, 'fetchImpl'),
     jarTrust: jarTrustOf(ownProperty<EudiDepsContext['rpTrustAnchors']>(ctx, 'rpTrustAnchors')),
+    // 未指定ならキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。`call` は
+    // 素のオブジェクトなので、メンバは own 限定で読む（鎖読みだと汚染された継承値を拾う）。
+    ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
+    ...(selection !== undefined ? { selection } : {}),
   };
 }

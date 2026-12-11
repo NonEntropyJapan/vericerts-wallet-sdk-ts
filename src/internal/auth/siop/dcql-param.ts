@@ -9,6 +9,7 @@
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
+import { ownProperty } from '../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../prototype-safety/parse-json.js';
 import type { DcqlQuery } from '../dcql/dcql.js';
 import { parseDcqlQuery } from '../dcql/dcql-parse.js';
@@ -22,7 +23,8 @@ function malformed(reason: string): VericertsError {
  * 省略・`null`・空白のみの文字列は「載っていない」として `undefined`。
  *
  * @throws JSON 構文不正・JSON オブジェクトでない場合（VericertsError、code `4001`）。
- *   DCQL として不正・評価できない条件（`credential_sets` 等）を含む場合は `parseDcqlQuery` の
+ *   DCQL として不正・SIOP 経路で評価できない条件（`credential_sets`・`multiple: true`・`trusted_authorities`。
+ *   `reason: 'unsupported_dcql_member'`）を含む場合は `parseDcqlQuery` の
  *   `8030`（`OID4VP_REQUEST_PARSE_FAILED`）をそのまま返す。
  */
 export function parseDcqlQueryParam(raw: unknown): DcqlQuery | undefined {
@@ -39,5 +41,23 @@ export function parseDcqlQueryParam(raw: unknown): DcqlQuery | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw malformed('dcql_query_shape');
   }
-  return parseDcqlQuery(value as Record<string, unknown>);
+  const query = parseDcqlQuery(value as Record<string, unknown>);
+  // SIOP ログイン経路の評価（`vc-selection.ts`）は全 Credential Query の AND で、`credential_sets` の選択肢・
+  // `required: false` も `multiple: true` も扱わない（#31 の D1 で「今のまま」）。黙って AND に倒すと要求を取り違えるので、
+  // 従来どおり `unsupported_dcql_member` で拒否する。DCQL 形の応答・選択を持つのは OID4VP / EUDI の提示だけである。
+  // `trusted_authorities`（aki）も同じ扱い: 評価には保持 VC の `x5c`（raw）が要るが、SIOP 経路は raw を渡さないので、
+  // 通すと必ず合致なし（3080）になり要求を取り違える。
+  if (
+    ownProperty<unknown>(query, 'credential_sets') !== undefined ||
+    query.credentials.some(
+      (credential) =>
+        ownProperty<unknown>(credential, 'multiple') === true ||
+        ownProperty<unknown>(credential, 'trusted_authorities') !== undefined,
+    )
+  ) {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: { reason: 'unsupported_dcql_member' },
+    });
+  }
+  return query;
 }
