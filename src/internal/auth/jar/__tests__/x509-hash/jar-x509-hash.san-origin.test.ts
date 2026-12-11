@@ -124,6 +124,21 @@ describe('bindX509HashResponseUriToSanOrigin: true で origin が食い違う', 
   });
 });
 
+describe('bindX509HashResponseUriToSanOrigin: SAN 側の正規化', () => {
+  it('SAN URI の大文字ホスト・既定ポート・パス付きでも、同じ origin の response_uri を受理する', async () => {
+    const signer = makeJarSigner({ origin: 'https://PORTAL.example.com:443/' });
+    const jar = jarWithResponseUri('https://portal.example.com/cb', signer);
+    await verifyJarSignature(jar, { trustAnchors: signer.anchors, now: NOW, ...BIND_FLAG });
+  });
+
+  it('末尾ドット付きホストは別 origin として拒否する（fail-closed）', async () => {
+    await expectReason(
+      verifyJarSignature(jarWithResponseUri('https://portal.example.com./cb'), BIND),
+      'jar_x509_hash_response_uri_origin_mismatch',
+    );
+  });
+});
+
 describe('bindX509HashResponseUriToSanOrigin: true で SAN URI が使えない', () => {
   const MISSING = 'jar_x509_hash_san_origin_missing';
 
