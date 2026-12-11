@@ -32,7 +32,6 @@
 - BREAKING CHANGE: `buildVPToken` for a request with `dcql_query` throws `8035` with `context.reason` `credential_query_unresolved` (several Credential Queries and no `credentialQueryId` on the input), `credential_query_unknown` or `multiple_not_allowed`. Set `credentialQueryId` on each input. The return type is now the union `VpToken` (`string | string[] | DcqlVpToken`).
 - BREAKING CHANGE: `submitPresentation` throws `8035` (`context.reason: redirect_uri_unsafe`, `context.presentation: 'submitted'`, `retriable: false`) when a 2xx JSON response carries an unsafe `redirect_uri` (not a public https URL, with userinfo, containing a raw backslash, whitespace or control character, or not a string). The returned `redirectUri` is the normalized URL `href`. The presentation has already been sent; do not resend it.
 - BREAKING CHANGE: the `8030` `context.reason` `duplicate_credential_id` is renamed `invalid_credential_query_id`.
-- BREAKING CHANGE: SIOP login now parses `trusted_authorities`, `claim_sets` and integer / `null` path elements instead of rejecting them with `8030`. SIOP login does not pass `raw` to the matcher, so an `aki` query matches no credential and the request fails as no matching credential (`3080`, `context.reason: credential_not_matching`) rather than `8030`.
 - These are breaking changes for 0.x, so the next release raises the minor version.
 
 ### Changed
