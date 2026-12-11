@@ -208,3 +208,28 @@ readback produces `eligible-for-review` metadata. This workflow has no active
 publishing endpoint. Production handoff still needs an authoritative
 pre-send/attempted-send record that survives incomplete or expired history
 and a reviewed activation of the single authorized publisher.
+
+## Versions
+
+`package.json`, `SDK_VERSION` in `src/index.ts` and `generatedFrom` in
+`schemas/conformance-vectors.json` hold the version last set by hand: the
+base of the current release line (currently `0.1.2`). A continuous release
+projects them to the planned version in a temporary workspace and does not
+write the result back, so they stay at the base after a continuous patch or
+`next` release. A continuous release that would publish stops when the three
+disagree, and an explicit tag must be `v` plus the `package.json` version.
+For a minor or major release, raise all
+three in the commit the tag points at. When main receives a breaking change,
+raise them to the next minor before or in that commit. Main then holds with
+`manual-release-pending` until the tag, instead of publishing a patch.
+
+The ledger seed stays at `0.1.1` (`baseline` in `scripts/release-plan.mjs` and
+`firstReleaseBaseline` in `first-release-plan.mjs`; both must change together).
+It is the verified state before this repository's first release, and `0.1.2`
+is the first record after it. Raising the seed to `0.1.2` would make that
+record fail the history check. The first-release scripts
+(`scripts/sdk-first-release.mjs`, `first-release-*.mjs`) did their job when
+`0.1.2` was published. They stay because `continuous-release.mjs` reads the
+seed from `first-release-plan.mjs`, and `prepare-workspace.mjs` and `ci.yml`
+still use them. `.github/workflows/sdk-publish.yml` also stays, unchanged.
+Do not dispatch `sdk-publish.yml` again.

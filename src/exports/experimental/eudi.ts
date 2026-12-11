@@ -1,7 +1,12 @@
 /** EUDI 受領・提示の実験的な公開 API。警告ラップは `../experimental.ts` の実体を共有する。 */
 
 export type { ReceiveDeps } from '../../internal/auth/eudi/issuance/types.js';
-export type { PresentDeps, PresentOptions } from '../../internal/auth/eudi/presentation/types.js';
+export type {
+  OnVerifierRedirect,
+  PresentDeps,
+  PresentEAAOptions,
+  PresentOptions,
+} from '../../internal/auth/eudi/presentation/types.js';
 export type { JarTrustOptions } from '../../internal/auth/jar/index.js';
 export type { JarFederationTrustAnchorOption } from '../../internal/auth/jar/jar-trust-oidf.js';
 export type { SubmitFetchLike } from '../../internal/auth/oid4vp/oid4vp-submit.js';

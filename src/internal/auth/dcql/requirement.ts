@@ -1,34 +1,73 @@
 /**
  * DCQL 要件 1 件 × クレデンシャル 1 件の評価（`dcql.ts` の `evaluateDcql` / `findMatchingCredentialIndexes` が使う）。
  *
- * 一致した識別子を返し、`matchedClaims` は要件ごとに一度だけ作る。
+ * 一致した識別子を返し、`matchedClaims` は要件（と採った `claim_sets` の組）ごとに一度だけ作る。
  */
 
 import type { WorkBudget } from '../../primitives/work-budget.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { chargeDcqlWork } from './budget.js';
-import type { DcqlClaim, DcqlCredential, DcqlMeta, QueryableCredential } from './dcql.js';
+import type {
+  DcqlClaim,
+  DcqlClaimPathElement,
+  DcqlCredential,
+  DcqlMeta,
+  DcqlTrustedAuthority,
+  QueryableCredential,
+} from './dcql.js';
 import { hasUnsupportedMetaMember } from './dcql-parse.js';
 
-/** path 配列でクレーム object を辿る。途中が object でなければ `{ found: false }`。キー 1 件ごとに計上する。 */
+/**
+ * Claims Path Pointer（OID4VP §7）でクレーム object を辿り、選ばれた値の一覧を返す。
+ *
+ * 文字列はオブジェクトのキー、非負整数は配列の添字、`null` は配列の全要素を選ぶ。選択中の要素が
+ * 想定の型（文字列ならオブジェクト、整数・`null` なら配列）でなければ辿れない。キー・添字が無い要素は
+ * 選択から外し、選択が空になれば辿れない。いずれも `undefined`（= 存在しない）を返す。
+ * キー・添字は own だけを読む。仕事量は path の 1 要素と、`null` で展開した配列の要素ごとに計上する。
+ */
 function resolvePath(
   claims: Readonly<Record<string, unknown>>,
-  path: readonly string[],
+  path: readonly unknown[],
   budget: WorkBudget,
-): { found: boolean; value: unknown } {
+): readonly unknown[] | undefined {
   chargeDcqlWork(budget, 1 + path.length);
-  let current: unknown = claims;
-  for (const key of path) {
-    if (typeof current !== 'object' || current === null || Array.isArray(current)) {
-      return { found: false, value: undefined };
+  let selected: readonly unknown[] = [claims];
+  for (const element of path) {
+    const next: unknown[] = [];
+    for (const current of selected) {
+      if (typeof element === 'string') {
+        if (typeof current !== 'object' || current === null || Array.isArray(current)) {
+          return undefined;
+        }
+        if (Object.hasOwn(current, element)) {
+          next.push((current as Record<string, unknown>)[element]);
+        }
+      } else if (typeof element === 'number' || element === null) {
+        if (!Array.isArray(current)) {
+          return undefined;
+        }
+        if (element === null) {
+          // 配列の全要素。展開した要素数ぶんを走査の前に計上する。
+          chargeDcqlWork(budget, current.length);
+          for (let index = 0; index < current.length; index += 1) {
+            if (Object.hasOwn(current, index)) {
+              next.push(current[index]);
+            }
+          }
+        } else if (Object.hasOwn(current, element)) {
+          next.push(current[element]);
+        }
+      } else {
+        // 文字列・整数・null 以外は評価できない（パースを経ない手組みのクエリ）。
+        return undefined;
+      }
     }
-    const obj = current as Record<string, unknown>;
-    if (!Object.hasOwn(obj, key)) {
-      return { found: false, value: undefined };
+    if (next.length === 0) {
+      return undefined;
     }
-    current = obj[key];
+    selected = next;
   }
-  return { found: true, value: current };
+  return selected;
 }
 
 /**
@@ -63,11 +102,138 @@ function valueMatches(value: unknown, values: readonly unknown[], budget: WorkBu
 }
 
 /**
- * 1 要件 × 1 クレデンシャルの一致（識別子だけ）。`matchedClaims` は要件ごとに 1 つ共有するため持たない。
+ * クレーム条件 1 件が保持 VC に対して満たされるか。
+ *
+ * path で選ばれた値がすべて `values` のいずれかに一致する必要がある（`null` で複数選ばれるとき、
+ * 一致しない要素が 1 つでもあれば満たさない）。`values` が無ければ、選ばれた値が存在すれば足りる。
+ */
+function claimSatisfied(
+  claim: unknown,
+  claimsObject: Readonly<Record<string, unknown>>,
+  budget: WorkBudget,
+): boolean {
+  if (typeof claim !== 'object' || claim === null) {
+    return false;
+  }
+  const path = ownProperty<unknown>(claim, 'path');
+  if (!Array.isArray(path)) {
+    return false;
+  }
+  const selected = resolvePath(claimsObject, path, budget);
+  if (selected === undefined) {
+    return false;
+  }
+  const values = ownProperty<unknown>(claim, 'values');
+  if (values === undefined) {
+    return true;
+  }
+  return Array.isArray(values) && selected.every((value) => valueMatches(value, values, budget));
+}
+
+/**
+ * `claim_sets` を先頭から順に調べ、含まれる全クレームを満たす最初の組の番号を返す（OID4VP §6.4.1）。
+ *
+ * クレームの評価結果は 1 回の呼び出しの中で使い回す（同じクレームが複数の組に現れても評価は 1 回）。
+ * 組の展開はしないので、仕事量は「組の件数 × 各組の長さ」と「クレーム数」に比例する。どの組も満たさなければ
+ * `undefined`。手組みのクエリで、`id` を持たない・重複する・存在しない `id`、空の組、穴あきの組は、
+ * その組を満たせないものとして飛ばす（fail-closed）。
+ */
+function firstSatisfiedClaimSet(
+  claims: readonly unknown[],
+  claimSets: unknown,
+  claimsObject: Readonly<Record<string, unknown>>,
+  budget: WorkBudget,
+): number | undefined {
+  if (!Array.isArray(claimSets)) {
+    return undefined;
+  }
+  chargeDcqlWork(budget, claims.length);
+  // `id` → `claims` の添字。重複する `id` は曖昧なので参照できないものにする（-1）。
+  const indexById = new Map<string, number>();
+  for (let index = 0; index < claims.length; index += 1) {
+    const id = Object.hasOwn(claims, index)
+      ? ownProperty<unknown>(claims[index] as object, 'id')
+      : undefined;
+    if (typeof id === 'string') {
+      indexById.set(id, indexById.has(id) ? -1 : index);
+    }
+  }
+  const results = new Map<number, boolean>();
+  const satisfied = (id: unknown): boolean => {
+    const index = typeof id === 'string' ? indexById.get(id) : undefined;
+    if (index === undefined || index < 0) {
+      return false;
+    }
+    let result = results.get(index);
+    if (result === undefined) {
+      result = claimSatisfied(claims[index], claimsObject, budget);
+      results.set(index, result);
+    }
+    return result;
+  };
+  for (let setIndex = 0; setIndex < claimSets.length; setIndex += 1) {
+    const set: unknown = Object.hasOwn(claimSets, setIndex) ? claimSets[setIndex] : undefined;
+    if (!Array.isArray(set) || set.length === 0) {
+      continue;
+    }
+    chargeDcqlWork(budget, set.length);
+    let all = true;
+    for (let position = 0; position < set.length && all; position += 1) {
+      all = Object.hasOwn(set, position) && satisfied(set[position]);
+    }
+    if (all) {
+      return setIndex;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 保持 VC の AKI がいずれかの `aki` 要素の値のいずれかと一致するか（`trusted_authorities` は OR）。
+ *
+ * 比較は base64url 文字列の完全一致（大文字小文字を区別）。**`aki` 以外の type・形の崩れた要素は一致させない**
+ * （パースを経ない手組みのクエリでも、評価できない条件を黙って無視せず fail-closed。`aki` だけの
+ * `trusted_authorities` を要求した要件が、評価不能な要素のために素通りしない）。`authorityKeyIds` が
+ * 未指定・空の VC は一致しない。比較回数（VC の AKI 数 × 値の数）を予算に計上する。
+ */
+function matchesTrustedAuthorities(
+  authorities: unknown,
+  credential: QueryableCredential,
+  budget: WorkBudget,
+): boolean {
+  const authorityKeyIds = ownProperty<unknown>(credential, 'authorityKeyIds');
+  if (
+    !Array.isArray(authorityKeyIds) ||
+    authorityKeyIds.length === 0 ||
+    !Array.isArray(authorities)
+  ) {
+    return false;
+  }
+  chargeDcqlWork(budget, authorities.length);
+  for (const authority of authorities as readonly DcqlTrustedAuthority[]) {
+    if (typeof authority !== 'object' || authority === null) {
+      continue;
+    }
+    const values = ownProperty<unknown>(authority, 'values');
+    if (ownProperty<unknown>(authority, 'type') !== 'aki' || !Array.isArray(values)) {
+      continue;
+    }
+    chargeDcqlWork(budget, authorityKeyIds.length * values.length);
+    if (values.some((value) => authorityKeyIds.includes(value))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 1 要件 × 1 クレデンシャルの一致（識別子と採った `claim_sets` の番号だけ）。`matchedClaims` は要件・組ごとに 1 つ共有するため持たない。
  */
 export interface RequirementHit {
   readonly credentialId: string;
   readonly queryId: string;
+  /** 採った `claim_sets` の番号。要件が `claim_sets` を持たなければ無い。 */
+  readonly claimSetIndex?: number;
 }
 
 /**
@@ -129,17 +295,26 @@ export function evaluateCredentialRequirement(
   if (typeValues !== undefined && !matchesTypeValues(typeValues, claimsObject, budget)) {
     return undefined;
   }
-  for (const claim of ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? []) {
-    const path = ownProperty<readonly string[]>(claim, 'path');
-    if (path === undefined) {
-      return undefined;
-    }
-    const { found, value } = resolvePath(claimsObject, path, budget);
-    if (!found) {
-      return undefined;
-    }
-    const values = ownProperty<readonly unknown[]>(claim, 'values');
-    if (values !== undefined && !valueMatches(value, values, budget)) {
+  // `trusted_authorities` は追加の絞り込み条件（AND）。指定されていれば（空配列でも）一致を必須とする。
+  const trustedAuthorities = ownProperty<unknown>(requirement, 'trusted_authorities');
+  if (
+    trustedAuthorities !== undefined &&
+    !matchesTrustedAuthorities(trustedAuthorities, credential, budget)
+  ) {
+    return undefined;
+  }
+  const claims = ownProperty<readonly unknown[]>(requirement, 'claims') ?? [];
+  if (!Array.isArray(claims)) {
+    return undefined;
+  }
+  // `claim_sets` があれば先頭の満たせる組を採り（OID4VP §6.4.1）、無ければ `claims` 全件の AND。
+  const claimSets = ownProperty<unknown>(requirement, 'claim_sets');
+  if (claimSets !== undefined) {
+    const claimSetIndex = firstSatisfiedClaimSet(claims, claimSets, claimsObject, budget);
+    return claimSetIndex === undefined ? undefined : { credentialId, queryId, claimSetIndex };
+  }
+  for (const claim of claims) {
+    if (!claimSatisfied(claim, claimsObject, budget)) {
       return undefined;
     }
   }
@@ -147,17 +322,47 @@ export function evaluateCredentialRequirement(
   return { credentialId, queryId };
 }
 
+/** 一致した要件のクレーム path（`CredentialMatch.matchedClaims` / `matchedClaimPaths`）。変更不能。 */
+export interface MatchedClaims {
+  /** `a.b.c` 形式に連結した path。整数は 10 進数、`null`（配列の全要素）は `*`。 */
+  readonly joined: readonly string[];
+  /** 整数・`null` の要素を型のまま保った path（`joined` と同じ順序）。 */
+  readonly paths: readonly (readonly DcqlClaimPathElement[])[];
+}
+
 /**
- * 要件の `claims[].path` を `a.b.c` 形式へ連結した一覧（`CredentialMatch.matchedClaims`）。
+ * 一致した要件のクレーム path を返す。`claim_sets` を持つ要件では、採った組（`claimSetIndex`）に含まれる
+ * クレームだけを組の順に並べる（採られなかったクレームは含めない）。持たない要件は `claims` 全件。
  *
- * 一致した要件はすべての claim を満たしているので、一覧は要件だけで決まりクレデンシャルに依存しない。
- * 一致のたびに連結文字列を確保しない（保有数 H に比例して増えない）よう、要件ごとに 1 度だけ作って
- * その要件の全一致で共有する（変更不能）。
+ * 一致した要件はそのクレームをすべて満たしているので、一覧は要件と組だけで決まりクレデンシャルに依存しない。
+ * 一致のたびに連結文字列を確保しない（保有数 H に比例して増えない）よう、要件・組ごとに 1 度だけ作って
+ * その全一致で共有する（変更不能）。
  */
-export function matchedClaimPaths(requirement: DcqlCredential): readonly string[] {
-  const paths: string[] = [];
-  for (const claim of ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? []) {
-    paths.push((ownProperty<readonly string[]>(claim, 'path') ?? []).join('.'));
+export function matchedClaimPaths(
+  requirement: DcqlCredential,
+  claimSetIndex?: number,
+): MatchedClaims {
+  const claims = ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? [];
+  let adopted: readonly DcqlClaim[] = claims;
+  if (claimSetIndex !== undefined) {
+    const set = (ownProperty<readonly (readonly string[])[]>(requirement, 'claim_sets') ?? [])[
+      claimSetIndex
+    ];
+    const seen = new Set<string>();
+    adopted = (set ?? []).flatMap((id) => {
+      const claim = claims.find((candidate) => ownProperty<string>(candidate, 'id') === id);
+      if (claim === undefined || seen.has(id)) {
+        return [];
+      }
+      seen.add(id);
+      return [claim];
+    });
   }
-  return Object.freeze(paths);
+  const paths = adopted.map((claim) =>
+    Object.freeze([...(ownProperty<readonly DcqlClaimPathElement[]>(claim, 'path') ?? [])]),
+  );
+  const joined = paths.map((path) =>
+    path.map((element) => (element === null ? '*' : String(element))).join('.'),
+  );
+  return { joined: Object.freeze(joined), paths: Object.freeze(paths) };
 }

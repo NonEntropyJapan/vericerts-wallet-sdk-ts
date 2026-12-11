@@ -157,7 +157,34 @@ export function presentDeps(
   };
 }
 
-/** 送信された body から `vp_token` を取り出す。 */
-export function submittedVpToken(call: SubmitCall | undefined): string {
+/** 送信された body の `vp_token` パラメータ（文字列のまま）。 */
+export function submittedVpTokenParam(call: SubmitCall | undefined): string {
   return new URLSearchParams(call?.body ?? '').get('vp_token') ?? '';
+}
+
+/**
+ * 送信された body から、提示 1 件の `vp_token` を取り出す。
+ *
+ * `dcql_query` に答える提示は DCQL 形（Credential Query の `id` をキーとする JSON オブジェクト）なので、
+ * 提示がちょうど 1 件のときはその文字列を返す。2 件以上なら例外（`submittedVpTokenObject` を使う）。
+ */
+export function submittedVpToken(call: SubmitCall | undefined): string {
+  const param = submittedVpTokenParam(call);
+  if (!param.startsWith('{')) {
+    return param;
+  }
+  const presentations = Object.values(
+    JSON.parse(param) as Record<string, string | string[]>,
+  ).flat();
+  if (presentations.length !== 1) {
+    throw new Error(`提示が ${presentations.length} 件ある（1 件を期待）`);
+  }
+  return presentations[0] as string;
+}
+
+/** 送信された body の DCQL 形 `vp_token`（Credential Query の `id` → 提示 / 提示の配列）。 */
+export function submittedVpTokenObject(
+  call: SubmitCall | undefined,
+): Record<string, string | string[]> {
+  return JSON.parse(submittedVpTokenParam(call)) as Record<string, string | string[]>;
 }

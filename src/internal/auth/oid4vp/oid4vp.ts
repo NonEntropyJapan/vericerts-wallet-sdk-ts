@@ -13,7 +13,9 @@
  *   （sdjwt-verify.ts）に委譲する。SD-JWT VC の format 識別子は JWS ヘッダの `typ` と同一文字列で、
  *   既定は `dc+sd-jwt`、移行期間中は旧 `vc+sd-jwt` も受理する（`sdjwt/typ.ts` が SSOT）。
  *
- * VP Token は単一クレデンシャルなら文字列、複数なら JSON 配列で表現する。
+ * VP Token は、`dcql_query` に答える提示では DCQL 形（Credential Query の `id` をキーとする JSON オブジェクト。
+ * `multiple: true` の Query の値は配列）にする。それ以外（`presentation_definition` と、どちらも持たない要求）は
+ * 従来どおり単一クレデンシャルなら文字列、複数なら JSON 配列で表現する（`vp-token.ts`）。
  *
  * スコープ外（HAIP に関連する別処理）:
  * - PEx v2 Presentation Submission の**構築**（`presentation_submission`）。DCQL 提示を対象とする。
@@ -45,6 +47,7 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import { addKeyBindingWithTransactionData } from '../../eudi/transaction-data/hashes.js';
 import type { TransactionDataEntry } from '../../eudi/transaction-data/types.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { DcqlQuery } from '../dcql/dcql.js';
 import type { FORMAT_JWT_VC } from '../matcher.js';
 import type { PresentationRequest } from '../request.js';
 import {
@@ -52,6 +55,7 @@ import {
   resolveTransactionDataBindings,
   transactionDataBindingFailure,
 } from '../transaction-data-binding/binding.js';
+import type { DcqlVpToken, VpToken } from './vp-token.js';
 
 /**
  * `jwt_vc_json`（W3C JWT-VP）形式で提示する 1 クレデンシャル分の入力。
@@ -66,6 +70,11 @@ export interface JwtVcPresentationInput {
   readonly holder: string;
   /** 提示する VC（JWT-VC コンパクト JWS 文字列 / JSON-LD VC object）の配列。 */
   readonly verifiableCredentials: ReadonlyArray<string | Readonly<Record<string, unknown>>>;
+  /**
+   * 対応する DCQL 要件の `id`。DCQL 形の `vp_token` のキーになる（省略時は要件 1 件のときその `id`）。
+   * `transaction_data` は SD-JWT VC の KB-JWT にだけ束縛でき、JWT-VP への束縛は拒否する。
+   */
+  readonly credentialQueryId?: string;
   /** VP の ID（URI）。指定時は JWT-VP の `jti` に対応する。 */
   readonly presentationId?: string;
   /** Holder の署名鍵（`holder` DID の鍵）。 */
@@ -89,7 +98,10 @@ export interface SdJwtPresentationInput {
   readonly signer: CredentialSigner;
   /** KB-JWT の `iat`（エポック秒）。既定は現在時刻。テストの決定性のため注入可能。 */
   readonly iatSeconds?: number;
-  /** 対応する DCQL 要件の `id`。`transaction_data` の `credential_ids` と突き合わせる（省略時は要件 1 件のときその `id`）。 */
+  /**
+   * 対応する DCQL 要件の `id`。DCQL 形の `vp_token` のキーになり、`transaction_data` の `credential_ids` と
+   * 突き合わせる（省略時は要件 1 件のときその `id`）。
+   */
   readonly credentialQueryId?: string;
 }
 
@@ -179,6 +191,68 @@ function buildVPTokenEntry(
   return issuePresentation(vp, signer, opts);
 }
 
+/** 提示の構成失敗（8035）。理由は固定識別子のみ。 */
+function vpTokenFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+}
+
+/** DCQL の Credential Query の `id` → `multiple`（own 限定）。 */
+function credentialQueries(dcqlQuery: DcqlQuery): ReadonlyMap<string, boolean> {
+  const queries = new Map<string, boolean>();
+  const credentials = ownProperty<readonly object[]>(dcqlQuery, 'credentials');
+  for (const credential of Array.isArray(credentials) ? credentials : []) {
+    const id = ownProperty<unknown>(credential, 'id');
+    if (typeof id === 'string') {
+      queries.set(id, ownProperty<unknown>(credential, 'multiple') === true);
+    }
+  }
+  return queries;
+}
+
+/**
+ * 提示入力 1 件が答える Credential Query の `id` を決める（`credentialQueryId`。省略時は要件 1 件のときその `id`）。
+ *
+ * @throws 決められない・クエリに無い `id` のとき（VericertsError、code `8035`）。
+ */
+function resolveQueryId(input: PresentationInput, queries: ReadonlyMap<string, boolean>): string {
+  const explicit = ownProperty<unknown>(input, 'credentialQueryId');
+  const queryId = explicit ?? (queries.size === 1 ? [...queries.keys()][0] : undefined);
+  if (typeof queryId !== 'string') {
+    throw vpTokenFailure('credential_query_unresolved');
+  }
+  if (!queries.has(queryId)) {
+    throw vpTokenFailure('credential_query_unknown');
+  }
+  return queryId;
+}
+
+/**
+ * 提示（入力順）を Credential Query の `id` ごとに束ねて DCQL 形の `vp_token` にする。
+ *
+ * `multiple: true` の Query の値は配列（1 件でも配列）、`multiple: false` は文字列 1 件。`multiple: false` の
+ * Query に複数の提示が束ねられる入力は、署名の前に拒否する（Verifier が求めていない複数提示を送らない）。
+ * キーは Verifier が選んだ文字列なので、`__proto__` 等でも通常のキーとして載せられるよう
+ * `Object.prototype` を継承しないオブジェクトに載せる。
+ */
+function toDcqlVpToken(
+  inputs: readonly PresentationInput[],
+  queries: ReadonlyMap<string, boolean>,
+  entries: readonly string[],
+): DcqlVpToken {
+  const grouped = new Map<string, string[]>();
+  inputs.forEach((input, i) => {
+    const queryId = resolveQueryId(input, queries);
+    const presentations = grouped.get(queryId) ?? [];
+    presentations.push(entries[i] as string);
+    grouped.set(queryId, presentations);
+  });
+  const token: Record<string, string | readonly string[]> = Object.create(null);
+  for (const [queryId, presentations] of grouped) {
+    token[queryId] = queries.get(queryId) === true ? presentations : (presentations[0] as string);
+  }
+  return token;
+}
+
 /**
  * OID4VP VP Token を構成する。
  *
@@ -186,25 +260,43 @@ function buildVPTokenEntry(
  * Holder Binding として各提示クレデンシャルに束縛する。提示クレデンシャルは format ごとに
  * `jwt_vc_json`（JWT-VP）/ `dc+sd-jwt`・`vc+sd-jwt`（SD-JWT + KB-JWT）を構成する。
  *
- * 戻り値は単一クレデンシャルなら文字列、複数なら文字列配列とする。
+ * **`dcql_query` を持つ要求には DCQL 形で答える**: 各提示を `credentialQueryId`（省略時は要件 1 件のときその
+ * `id`）で束ね、Credential Query の `id` をキーとするオブジェクトを返す（`multiple: true` の Query の値は配列、
+ * `multiple: false` は文字列。`vp-token.ts`）。旧形（文字列・文字列配列）では返さない。`dcql_query` を持たない
+ * 要求（`presentation_definition` 等）は従来どおり、単一クレデンシャルなら文字列、複数なら文字列配列とする。
  *
  * @param request パース済み OID4VP Authorization Request（`request.ts`）。
  * @param inputs 提示するクレデンシャル（`matcher.ts` の選定結果から呼び出し側が構成する）。
- * @returns VP Token（単一なら string、複数なら string[]）。
+ * @returns VP Token（DCQL 形のオブジェクト / 単一なら string / 複数なら string[]）。
  * 要求が `transaction_data` を持つときは各提示の KB-JWT に `transaction_data_hashes` を束縛し、束縛できない要求は
  * 1 件も署名せず拒否する（`transaction-data-binding/binding.ts`）。
  *
- * @throws 入力が空の場合・`transaction_data` を束縛できない場合（VericertsError、code `8035`）、`transaction_data` 不正（`8030`）、
- *         VP / SD-JWT 構造不正・署名失敗時（各プリミティブ由来）。
+ * @throws 入力が空の場合・`transaction_data` を束縛できない場合・DCQL 形で `credentialQueryId` を決められない /
+ *         クエリに無い / `multiple: false` の Query に複数の提示が束ねられる場合（VericertsError、code `8035`）、
+ *         `transaction_data` 不正（`8030`）、VP / SD-JWT 構造不正・署名失敗時（各プリミティブ由来）。
  */
 export function buildVPToken(
   request: PresentationRequest,
   inputs: readonly PresentationInput[],
-): string | string[] {
+): VpToken {
   if (inputs.length === 0) {
-    throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
-      context: { reason: 'no_presentation_input' },
-    });
+    throw vpTokenFailure('no_presentation_input');
+  }
+  // `dcql_query` を持つ要求だけ DCQL 形で答える。持たない（own に無い）要求は従来の形。
+  const dcqlQuery = ownProperty<DcqlQuery>(request, 'dcqlQuery');
+  const queries = dcqlQuery === undefined ? undefined : credentialQueries(dcqlQuery);
+  // 署名の前に、DCQL 形へ束ねられる入力かを確かめる（束ねられない入力を 1 件も署名しない）。
+  if (queries !== undefined) {
+    const counts = new Map<string, number>();
+    for (const input of inputs) {
+      const queryId = resolveQueryId(input, queries);
+      counts.set(queryId, (counts.get(queryId) ?? 0) + 1);
+    }
+    for (const [queryId, count] of counts) {
+      if (count > 1 && queries.get(queryId) !== true) {
+        throw vpTokenFailure('multiple_not_allowed');
+      }
+    }
   }
   // `transaction_data` を提示ごとに割り当てる。束縛できない要求は 1 件も署名せず拒否する。
   const bindings = resolveTransactionDataBindings(request, inputs, (input) =>
@@ -213,6 +305,9 @@ export function buildVPToken(
   const entries = inputs.map((input, i) =>
     buildVPTokenEntry(request, input, bindings[i] as readonly TransactionDataEntry[]),
   );
+  if (queries !== undefined) {
+    return toDcqlVpToken(inputs, queries, entries);
+  }
   // 単一クレデンシャルは文字列、複数は配列で送る。
   return entries.length === 1 ? (entries[0] as string) : entries;
 }

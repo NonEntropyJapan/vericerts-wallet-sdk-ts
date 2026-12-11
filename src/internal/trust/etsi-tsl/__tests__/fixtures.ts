@@ -130,6 +130,11 @@ function opaqueExtension(extOid: string, critical: boolean): number[] {
   return tlv(0x30, [...oid(extOid), ...criticalField, ...octetString(tlv(0x05, []))]);
 }
 
+/** authorityKeyIdentifier 拡張（OID 2.5.29.35）。`extnValue` の DER をそのまま載せる。 */
+function authorityKeyIdentifierExtension(extnValue: readonly number[]): number[] {
+  return tlv(0x30, [...oid('2.5.29.35'), ...octetString([...extnValue])]);
+}
+
 /** extensions [3] EXPLICIT SEQUENCE OF Extension（1 件も無ければ空）。 */
 function buildExtensions(opts: CertExtensionOptions): number[] {
   const exts: number[] = [];
@@ -147,6 +152,13 @@ function buildExtensions(opts: CertExtensionOptions): number[] {
   }
   if (opts.nameConstraints !== undefined) {
     exts.push(...nameConstraintsExtension(opts.nameConstraints));
+  }
+  if (opts.authorityKeyId !== undefined) {
+    // AuthorityKeyIdentifier ::= SEQUENCE { keyIdentifier [0] IMPLICIT OCTET STRING, ... }
+    exts.push(...authorityKeyIdentifierExtension(tlv(0x30, tlv(0x80, [...opts.authorityKeyId]))));
+  }
+  if (opts.rawAuthorityKeyIdExtnValue !== undefined) {
+    exts.push(...authorityKeyIdentifierExtension(opts.rawAuthorityKeyIdExtnValue));
   }
   if (opts.criticalExtensionOid !== undefined) {
     exts.push(...opaqueExtension(opts.criticalExtensionOid, true));
@@ -176,6 +188,13 @@ export interface CertExtensionOptions {
   readonly sanDnsNames?: readonly string[];
   /** nameConstraints を載せる（配下へ課す名前空間の制限）。 */
   readonly nameConstraints?: NameConstraintsFixture;
+  /** authorityKeyIdentifier に `keyIdentifier [0]` として載せるバイト列。 */
+  readonly authorityKeyId?: readonly number[];
+  /**
+   * authorityKeyIdentifier の `extnValue` の DER を生バイト列で載せる（`keyIdentifier` を持たない・
+   * SEQUENCE でない等の構造不正の再現用）。
+   */
+  readonly rawAuthorityKeyIdExtnValue?: readonly number[];
   /** この OID の拡張を `critical:TRUE` で載せる（RFC 5280 §6.1.4 (f) のテスト用）。 */
   readonly criticalExtensionOid?: string;
   /** この OID の拡張を `critical` 無しで載せる（上と対にして criticality の効きを見る）。 */

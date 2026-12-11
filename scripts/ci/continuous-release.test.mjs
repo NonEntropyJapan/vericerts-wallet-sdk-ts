@@ -101,6 +101,74 @@ function planFixture({ kind = 'main', version = '0.1.1', identical = false, targ
   };
 }
 
+function continuousSource(
+  t,
+  {
+    kind = 'main',
+    manifestVersion,
+    sdkVersion = manifestVersion,
+    vectorsVersion = manifestVersion,
+  },
+) {
+  const root = mkdtempSync(join(tmpdir(), 'sdk-continuous-source-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execute('git', ['init', '-q', '--initial-branch=main'], root);
+  mkdirSync(join(root, 'src'));
+  mkdirSync(join(root, 'schemas'));
+  writeFileSync(
+    join(root, 'package.json'),
+    JSON.stringify({ name: packageName, version: manifestVersion }),
+  );
+  writeFileSync(
+    join(root, 'src/index.ts'),
+    `export const SDK_VERSION = '${sdkVersion}' as const;\n`,
+  );
+  writeFileSync(
+    join(root, 'schemas/conformance-vectors.json'),
+    JSON.stringify({ generatedFrom: `${packageName}@${vectorsVersion}` }),
+  );
+  const head = snapshot(root, 'Continuous source');
+  const desired = planFixture({ kind, version: manifestVersion, target: head });
+  const event = {
+    repository: repo,
+    ref: desired.run.ref,
+    after: head,
+    forced: false,
+    deleted: false,
+  };
+  const eventDir = mkdtempSync(join(tmpdir(), 'sdk-continuous-event-'));
+  t.after(() => rmSync(eventDir, { recursive: true, force: true }));
+  const eventPath = join(eventDir, 'event.json');
+  writeFileSync(eventPath, JSON.stringify(event));
+  const env = {
+    GITHUB_SHA: head,
+    GITHUB_REF: desired.run.ref,
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REPOSITORY: repository,
+    GITHUB_WORKFLOW_SHA: head,
+    GITHUB_WORKFLOW_REF: `${repository}/${workflow}@${desired.run.ref}`,
+    GITHUB_REF_PROTECTED: 'true',
+    GITHUB_RUN_ID: '21',
+    GITHUB_RUN_NUMBER: '3',
+    GITHUB_RUN_ATTEMPT: '1',
+  };
+  const project = (plan) => {
+    const text = plan === undefined ? '' : JSON.stringify(plan);
+    const result = prepareWorkspace({
+      source: root,
+      env: {
+        ...env,
+        GITHUB_EVENT_PATH: eventPath,
+        SDK_CONTINUOUS_PLAN: text,
+        SDK_CONTINUOUS_PLAN_SHA256: text && digest(text),
+      },
+    });
+    t.after(() => rmSync(join(result.workspace, '..'), { recursive: true, force: true }));
+    return result;
+  };
+  return { root, desired, event, env, project };
+}
+
 test('normal develop and main pushes, verified minor and major tags, no-change and manual hold', async () => {
   for (const [options, version, channel] of [
     [{ kind: 'develop' }, '0.1.3-next.1', 'next'],
@@ -297,58 +365,20 @@ test('the authoritative 0.1.2 digest survives a failed old publishing run and de
 });
 
 test('protected push context and workspace bind source, plan and projection to attempt 1', async (t) => {
-  const root = mkdtempSync(join(tmpdir(), 'sdk-continuous-source-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  execute('git', ['init', '-q', '--initial-branch=main'], root);
-  writeFileSync(
-    join(root, 'package.json'),
-    JSON.stringify({ name: packageName, version: '0.1.1' }),
-  );
-  mkdirSync(join(root, 'src'));
-  mkdirSync(join(root, 'schemas'));
-  writeFileSync(join(root, 'src/index.ts'), "export const SDK_VERSION = '0.1.1' as const;\n");
-  writeFileSync(
-    join(root, 'schemas/conformance-vectors.json'),
-    JSON.stringify({ generatedFrom: `${packageName}@0.1.1` }),
-  );
-  const newest = snapshot(root, 'Continuous source');
-  const desired = planFixture({ target: newest });
-  const event = {
-    repository: repo,
-    ref: desired.run.ref,
-    after: newest,
-    forced: false,
-    deleted: false,
-  };
-  const env = {
-    GITHUB_SHA: newest,
-    GITHUB_REF: desired.run.ref,
-    GITHUB_EVENT_NAME: 'push',
-    GITHUB_REPOSITORY: repository,
-    GITHUB_WORKFLOW_SHA: newest,
-    GITHUB_WORKFLOW_REF: `${repository}/${workflow}@${desired.run.ref}`,
-    GITHUB_REF_PROTECTED: 'true',
-    GITHUB_RUN_ID: '21',
-    GITHUB_RUN_NUMBER: '3',
-    GITHUB_RUN_ATTEMPT: '1',
-  };
+  const { root, desired, event, env, project } = continuousSource(t, { manifestVersion: '0.1.1' });
   assert.deepEqual(requireContinuousRun({ env, event, source: root }), desired.run);
   for (const changes of [
     { GITHUB_EVENT_NAME: 'pull_request' },
     { GITHUB_RUN_ATTEMPT: '2' },
     { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_REF: 'refs/heads/sdk-release-linux-rehearsal' },
-    { SDK_FIRST_RELEASE_APPROVED_SHA: newest },
+    { SDK_FIRST_RELEASE_APPROVED_SHA: desired.run.sha },
   ])
     assert.throws(
       () => requireContinuousRun({ env: { ...env, ...changes }, event, source: root }),
       /Expected the exact protected SDK push/,
     );
   const prepared = await createContinuousPlan(desired);
-  const eventDir = mkdtempSync(join(tmpdir(), 'sdk-continuous-event-'));
-  t.after(() => rmSync(eventDir, { recursive: true, force: true }));
-  const eventPath = join(eventDir, 'event.json');
-  writeFileSync(eventPath, JSON.stringify(event));
   const refused = await createContinuousPlan({
     ...desired,
     readRegistry: () => {
@@ -367,35 +397,52 @@ test('protected push context and workspace bind source, plan and projection to a
     }),
     /history is incomplete/,
   );
-  const unprojected = prepareWorkspace({
-    source: root,
-    env: {
-      ...env,
-      GITHUB_EVENT_PATH: eventPath,
-      SDK_CONTINUOUS_PLAN: '',
-      SDK_CONTINUOUS_PLAN_SHA256: '',
-    },
-  });
-  t.after(() => rmSync(join(unprojected.workspace, '..'), { recursive: true, force: true }));
+  const unprojected = project();
   assert.equal(unprojected.releasePlan, undefined);
   assert.equal(
     JSON.parse(readFileSync(join(unprojected.workspace, 'package.json'))).version,
     '0.1.1',
   );
 
-  const plan = JSON.stringify(prepared);
-  const result = prepareWorkspace({
-    source: root,
-    env: {
-      ...env,
-      GITHUB_EVENT_PATH: eventPath,
-      SDK_CONTINUOUS_PLAN: plan,
-      SDK_CONTINUOUS_PLAN_SHA256: digest(plan),
-    },
-  });
-  t.after(() => rmSync(join(result.workspace, '..'), { recursive: true, force: true }));
+  const result = project(prepared);
   assert.equal(JSON.parse(readFileSync(join(result.workspace, 'package.json'))).version, '0.1.3');
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'))).version, '0.1.1');
+});
+
+test('package.json, SDK_VERSION, vectors and the release tag must agree before a continuous projection', async (t) => {
+  const release = async (options, plannedVersion) => {
+    const source = continuousSource(t, { manifestVersion: '0.1.2', ...options });
+    const prepared = await createContinuousPlan(source.desired);
+    // Planning passes; only the projection may stop the release.
+    assert.equal(prepared.plan?.version, plannedVersion);
+    return () => source.project(prepared);
+  };
+
+  const { workspace } = (await release({}, '0.1.3'))();
+  assert.equal(JSON.parse(readFileSync(join(workspace, 'package.json'))).version, '0.1.3');
+  assert.match(readFileSync(join(workspace, 'src/index.ts'), 'utf8'), /SDK_VERSION = '0\.1\.3'/);
+  assert.equal(
+    JSON.parse(readFileSync(join(workspace, 'schemas/conformance-vectors.json'))).generatedFrom,
+    `${packageName}@0.1.3`,
+  );
+
+  assert.throws(
+    await release({ sdkVersion: '0.1.1' }, '0.1.3'),
+    /SDK version source and baseline manifest differ/,
+  );
+  assert.throws(
+    await release({ vectorsVersion: '0.1.1' }, '0.1.3'),
+    /consistent package manifest and vectors/,
+  );
+  assert.throws(
+    await release({ kind: 'tag', manifestVersion: '0.2.0', sdkVersion: '0.1.2' }, '0.2.0'),
+    /SDK version source and baseline manifest differ/,
+  );
+  const wrongTag = await createContinuousPlan({
+    ...planFixture({ kind: 'tag', version: '0.2.0' }),
+    manifest: { name: packageName, version: '0.2.1' },
+  });
+  assert.deepEqual(wrongTag, { action: 'stop', reason: 'manual-provenance-mismatch' });
 });
 
 test('the actual Actions history adapter proves a contiguous interval and identifies prior green main', async (t) => {

@@ -11,7 +11,10 @@
  * クラスは素通しに保つこと。分岐や加工が要るものは素通しではないので `wallet.ts` 側へ書く。
  */
 
-import type { PresentOptions } from '../internal/auth/eudi/presentation/index.js';
+import type {
+  PresentEAAOptions,
+  PresentOptions,
+} from '../internal/auth/eudi/presentation/index.js';
 import type { VerifiablePresentation } from '../internal/credential/index.js';
 import type {
   EAACredential,
@@ -88,8 +91,12 @@ export abstract class WalletFacadeDelegates {
   receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential> {
     return this.eudi.receiveEAA(offerURI, opts);
   }
-  presentEAA(requestURI: string, vctFilter: string): Promise<VerifiablePresentation> {
-    return this.eudi.presentEAA(requestURI, vctFilter);
+  presentEAA(
+    requestURI: string,
+    vctFilter: string,
+    opts?: PresentEAAOptions,
+  ): Promise<VerifiablePresentation> {
+    return this.eudi.presentEAA(requestURI, vctFilter, opts);
   }
   obtainWalletAttestation(providerEndpoint: string): Promise<WalletUnitAttestation> {
     return this.eudi.obtainWalletAttestation(providerEndpoint);
