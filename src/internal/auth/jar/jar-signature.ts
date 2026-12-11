@@ -144,6 +144,10 @@ export interface JarTrustOptions {
    * / `arfTrustAnchor` を渡さない）呼び出しでのみ使う（`jar-trust-evaluation.ts` 参照）。
    */
   readonly rpCertJudgmentCache?: TtlCache<boolean>;
+  /**
+   * `x509_hash` の `response_uri` の origin をリーフ SAN URI の origin に縛る。既定 `false`（OID4VP 1.0 §5.9.3 / HAIP は origin 一致を求めず、別ホストの Verifier を壊すため）。`true` は SAN URI 無し・origin 不一致を 8030 で拒否（`jar-x509-hash.ts`）。
+   */
+  readonly bindX509HashResponseUriToSanOrigin?: boolean;
 }
 
 /**
