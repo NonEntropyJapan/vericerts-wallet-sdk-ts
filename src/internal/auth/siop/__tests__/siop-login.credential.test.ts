@@ -271,6 +271,42 @@ describe('anchor ログイン: dcql_query の解析失敗は拒否する', () =>
     );
   });
 
+  // `trusted_authorities`（aki）の評価には保持 VC の `x5c`（raw）が要るが、SIOP ログイン経路は raw を渡さない。
+  // 黙って「合致なし（3080）」に倒さず、`credential_sets` / `multiple: true` と同じく 8030 で拒否する。
+  const queryWithTrustedAuthorities = () => ({
+    credentials: OPERATOR_DCQL_QUERY.credentials.map((credential) => ({
+      ...credential,
+      trusted_authorities: [{ type: 'aki', values: ['c29tZS1ha2k'] }],
+    })),
+  });
+
+  test('trusted_authorities（aki）も SIOP 経路では unsupported_dcql_member の 8030', () => {
+    expect(() =>
+      parseSIOPv2Request(loginWithDcql({ dcql_query: queryWithTrustedAuthorities() })),
+    ).toThrow(
+      expect.objectContaining({
+        code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
+        context: { reason: 'unsupported_dcql_member' },
+      }),
+    );
+  });
+
+  test('trusted_authorities を含む dcql_query は VC を渡しても 3080 ではなく 8030 で拒否し、署名しない', async () => {
+    const counting = countingSigner();
+    await expect(
+      processSIOPv2Request(
+        loginWithDcql({ dcql_query: queryWithTrustedAuthorities() }),
+        HOLDER_DID,
+        counting.signer,
+        { nowSeconds: NOW, credential: operatorVc },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
+      context: { reason: 'unsupported_dcql_member' },
+    });
+    expect(counting.calls.sign).toBe(0);
+  });
+
   test('multiple: false は従来どおり受理する', () => {
     const query = {
       ...OPERATOR_DCQL_QUERY,
