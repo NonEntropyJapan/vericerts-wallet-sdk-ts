@@ -65,7 +65,7 @@ export interface ReceivedVerifiableCredential {
  *
  * 文字列や相関 ID などのデータは自身のプロパティから読み取る。関数値は
  * プロトタイプメソッドも採用する（`nonObjectPrototypeProperty`）。`Object.prototype` 由来（汚染）の値は
- * 全 19 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
+ * 全 20 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
  *
  * @experimental 挙動・シグネチャが変わることがある（v1.0 で `@stable` 昇格予定）。
  */
@@ -148,10 +148,12 @@ export interface ReceiveCredentialDeps {
    * Wallet Attestation（OID4VCI 1.0 Appendix E。HAIP 1.0 §4.4.1）の供給元。`authorization_code` 経路で、PAR と Token Request の
    * 両方に `OAuth-Client-Attestation` / `OAuth-Client-Attestation-PoP` ヘッダで載せる。**SDK は Client Attestation を作らない**
    * （Wallet Provider の責務）。`ctx.audience`（送り先 AS の issuer identifier）を渡して受領のたびに呼び、SDK はキャッシュしない
-   * （Issuer ごとに別の Attestation を要求できる = 再利用禁止を呼び出し側が守れる形）。PoP は SDK が `signer` で組み立てる
-   * （署名鍵は Attestation の `cnf.jwk` と一致しなければならない）。`client_id` は Attestation の `sub` を使い、`clientId` を
-   * 別の値で渡すと PAR の前に拒否する（省略できる）。
+   * （Issuer ごとに別の Attestation を要求できる = 再利用禁止を呼び出し側が守れる形）。PoP は SDK が
+   * {@link ReceiveCredentialDeps.clientAttestationSigner}（Wallet Instance 鍵）で組み立てる。**persona 鍵（`signer`）は PoP に
+   * 使わない**（使うと Issuer ごとに別の persona 公開鍵が見え、Issuer 間の突き合わせに使える）。`client_id` は Attestation の
+   * `sub` を使い、`clientId` を別の値で渡すと PAR の前に拒否する（省略できる）。
    *
+   * - `clientAttestationSigner` が無いとき（指定なしで `getClientAttestation` だけ渡したとき）は、通信前に 8010 `invalid_receive_deps`。
    * - `profile: 'haip'` の `authorization_code` 経路では**必須**（無ければ送信前に 8010 `client_authentication_required`。無認証の
    *   PAR / Token を送らない）。`profile` 未指定は必須にしない（従来どおり）。
    * - `clientAssertion`（ARF の WUA を `client_assertion` で送る入力）とは併用できない（両方渡すと通信前に 8010 `client_assertion_conflict`）。
@@ -160,6 +162,14 @@ export interface ReceiveCredentialDeps {
    *   `client_attestation_key_mismatch` / `client_id_attestation_sub_mismatch`。期限切れ・鍵不一致に `10103` / `10104` は使わない。
    */
   readonly getClientAttestation?: ClientAttestationProvider;
+  /**
+   * Wallet Attestation の PoP の署名者（Wallet Instance 鍵。`getClientAttestation` を使うときは**必須**）。`publicKeyJwk` は
+   * Attestation の `cnf.jwk` と一致しなければならない。一致しなければ、PAR を含め何も送らず 8010
+   * （`client_attestation_key_mismatch`）で拒否する。persona 鍵（`signer`）を渡すと、通常はこの不一致になる。
+   * 鍵の生成・保管・寿命は呼び出し側（Wallet Provider / 鍵保管）の責務で、SDK は鍵を持たない。
+   * `getClientAttestation` を渡さないときは使わない。
+   */
+  readonly clientAttestationSigner?: CredentialSigner;
   /**
    * 受領した VC の署名検証フック。
    *

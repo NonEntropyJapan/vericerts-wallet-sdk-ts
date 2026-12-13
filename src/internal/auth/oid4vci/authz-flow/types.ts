@@ -224,4 +224,10 @@ export interface AuthorizationCodeFlowDeps {
    * 詳細・`reason` は `client-attestation.ts`。
    */
   readonly getClientAttestation?: ClientAttestationProvider;
+  /**
+   * Wallet Attestation の PoP の署名者（Wallet Instance 鍵。`getClientAttestation` を使うときは**必須**）。`publicKeyJwk` が
+   * Attestation の `cnf.jwk` と一致しなければ、PAR の前に 8010（`client_attestation_key_mismatch`）で拒否する。
+   * **persona 鍵（`signer`）は PoP に使わない**（Issuer ごとに別の persona 公開鍵が見えるため）。
+   */
+  readonly clientAttestationSigner?: CredentialSigner;
 }

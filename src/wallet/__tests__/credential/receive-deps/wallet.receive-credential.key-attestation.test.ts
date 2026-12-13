@@ -30,6 +30,10 @@ import {
   TOKEN_URL,
   tokenResponse,
 } from '../../../../internal/auth/oid4vci/facade/__tests__/facade-fixtures.js';
+import {
+  type CredentialSigner,
+  createPrivateKeySigner,
+} from '../../../../internal/credential/vc/signer.js';
 import type { PublicKeyJwk } from '../../../../internal/identity/did.js';
 import { setupWallet } from '../receive-credential-fixtures.js';
 
@@ -90,8 +94,10 @@ describe('Wallet.receiveCredential: getClientAttestation（Wallet Attestation。
       [TOKEN_URL]: tokenResponse(),
       [CREDENTIAL_URL]: credentialResponse,
     });
+    // PoP の署名者は Wallet Instance 鍵（persona 鍵ではない）。Attestation の `cnf.jwk` はその公開鍵。
+    const walletInstance = createPrivateKeySigner(new Uint8Array(32).fill(7), 'ES256');
     class WalletAttestingOpts {
-      constructor(readonly holderKey: PublicKeyJwk) {}
+      constructor(readonly instanceSigner: CredentialSigner) {}
       readonly receivers: unknown[] = [];
       readonly redirectUri = REDIRECT_URI;
       readonly verifyReceived = (): void => {};
@@ -103,36 +109,16 @@ describe('Wallet.receiveCredential: getClientAttestation（Wallet Attestation。
           iss: AS,
         });
       }
+      get clientAttestationSigner(): CredentialSigner {
+        return this.instanceSigner;
+      }
       getClientAttestation(): string {
         this.receivers.push(this);
-        return buildClientAttestationJwt(this.holderKey);
+        return buildClientAttestationJwt(this.instanceSigner.publicKeyJwk);
       }
     }
     const wallet = await setupWallet();
-    // PoP の署名鍵はアクティブペルソナの鍵で、Attestation の `cnf.jwk` と一致しなければならない。鍵は Key Attestation の
-    // 供給元に渡る `attestedKeys[0]`（= その署名鍵の公開鍵）から得る。
-    let holderKey: PublicKeyJwk | undefined;
-    const keyStub = createStubFetch({
-      [ISSUER_METADATA_URL]: () =>
-        issuerMetadataResponse({
-          credential_configurations_supported: {
-            [CONFIGURATION_ID]: {
-              proof_types_supported: { jwt: { key_attestations_required: {} } },
-            },
-          },
-        }),
-      [TOKEN_URL]: tokenResponse(),
-      [CREDENTIAL_URL]: credentialResponse,
-    });
-    await wallet.receiveCredential(preAuthorizedOfferURI(), {
-      fetchImpl: keyStub.fetchImpl,
-      verifyReceived: () => {},
-      keyAttestationProvider: (ctx) => {
-        holderKey = ctx.attestedKeys[0];
-        return buildKeyAttestation(ctx.attestedKeys[0] as PublicKeyJwk, ctx.nonce);
-      },
-    });
-    const opts = new WalletAttestingOpts(holderKey as PublicKeyJwk);
+    const opts = new WalletAttestingOpts(walletInstance);
     await wallet.receiveCredential(authorizationCodeOfferURI(), opts);
     expect(opts.receivers).toEqual([opts]);
     expect(stub.callTo(PAR_URL)?.headers['OAuth-Client-Attestation']).toBeString();

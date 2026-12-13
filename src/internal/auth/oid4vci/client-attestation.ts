@@ -17,6 +17,9 @@
  * - ヘッダ `typ` が `oauth-client-attestation+jwt`、`alg` が `none` でない、`x5c` があり末尾が自己署名でない（Trust Anchor を含まない）。
  * - `sub` が非空、`cnf.jwk` がオブジェクト、`exp` が数値で期限切れでない。
  * - PoP の署名鍵が `cnf.jwk` と一致する（`eudi/wua/proof.ts` の `assertSignerBoundToCnf` と同じ規則 `publicKeyJwkMatches`）。
+ *   **PoP の署名者は Wallet Instance 鍵**（Attestation の `cnf.jwk` に束縛された鍵。呼び出し側が `clientAttestationSigner` で渡す）で、
+ *   persona 鍵（JWT Proof の署名鍵 `signer`）は PoP に使わない。persona 鍵で PoP を作ると、AS / Issuer ごとに別の persona 公開鍵が
+ *   見え、Issuer 間で persona を突き合わせる材料になる。署名者の公開 JWK が `cnf.jwk` と違えば、何も送らず拒否する。
  *
  * 失敗は新規コードを採番せず `8010`（`TOKEN_REQUEST_FAILED`）の `context.reason`（固定識別子のみ。JWT・鍵は載せない）:
  * `client_attestation_unavailable`（供給元の失敗）/ `invalid_client_attestation`（構造不正）/ `client_attestation_expired`（期限切れ）/
@@ -46,7 +49,10 @@ export const CLIENT_ATTESTATION_HEADER = 'OAuth-Client-Attestation';
 /** Client Attestation PoP を運ぶヘッダ名（draft-07 §6.1）。 */
 export const CLIENT_ATTESTATION_POP_HEADER = 'OAuth-Client-Attestation-PoP';
 
-/** {@link ClientAttestationProvider} へ渡す文脈。 */
+/**
+ * {@link ClientAttestationProvider} へ渡す文脈。Wallet Attestation の `cnf.jwk` に入れる Wallet Instance の公開鍵は
+ * 供給元（Wallet Provider）が決める。SDK は PoP の署名者（`clientAttestationSigner`）を供給元へ渡さない。
+ */
 export interface ClientAttestationContext {
   /** 送り先 AS の issuer identifier（AS Metadata の `issuer`。PoP の `aud` と同じ値）。 */
   readonly audience: string;
@@ -137,6 +143,25 @@ export interface ClientAttestationPopOptions {
 }
 
 /**
+ * PoP の署名者の公開 JWK が Attestation の `cnf.jwk` と一致することを確かめる。
+ *
+ * @throws `8010`（`client_attestation_key_mismatch`）。公開 JWK が無い署名者も不一致として拒否する。
+ */
+function assertSignerBoundToCnf(
+  attestation: ParsedClientAttestation,
+  signer: CredentialSigner,
+): void {
+  const signerJwk = nonObjectPrototypeProperty<unknown>(signer, 'publicKeyJwk');
+  if (
+    typeof signerJwk !== 'object' ||
+    signerJwk === null ||
+    !publicKeyJwkMatches(attestation.cnfJwk, signerJwk as Record<string, unknown>)
+  ) {
+    throw failure('client_attestation_key_mismatch');
+  }
+}
+
+/**
  * Client Attestation PoP JWT を組み立てる（draft-07 §5.2）。
  *
  * header `{ typ: 'oauth-client-attestation-pop+jwt', alg, kid? }`、payload `{ iss, aud, jti, iat, challenge? }`
@@ -144,7 +169,7 @@ export interface ClientAttestationPopOptions {
  *
  * @param attestation 検査済みの Client Attestation。
  * @param options `aud` と任意の `challenge` / `jti`。
- * @param signer Attestation の `cnf.jwk` に対応する鍵の署名抽象。
+ * @param signer Attestation の `cnf.jwk` に対応する鍵（Wallet Instance 鍵）の署名抽象。persona 鍵は渡さない。
  * @param nowSeconds 現在時刻（秒。`iat`）。
  * @throws `8010`（`client_attestation_key_mismatch`）、`audience` が空のとき `8010`（`invalid_client_attestation`）、
  *         `jti` が UUIDv4 でないとき `4013`、署名演算の失敗は `1020`。
@@ -155,14 +180,7 @@ export function buildClientAttestationPop(
   signer: CredentialSigner,
   nowSeconds: number,
 ): string {
-  const signerJwk = nonObjectPrototypeProperty<unknown>(signer, 'publicKeyJwk');
-  if (
-    typeof signerJwk !== 'object' ||
-    signerJwk === null ||
-    !publicKeyJwkMatches(attestation.cnfJwk, signerJwk as Record<string, unknown>)
-  ) {
-    throw failure('client_attestation_key_mismatch');
-  }
+  assertSignerBoundToCnf(attestation, signer);
   const audience = ownProperty<unknown>(options, 'audience');
   const challenge = ownProperty<unknown>(options, 'challenge');
   if (!isNonBlankString(audience) || (challenge !== undefined && !isNonBlankString(challenge))) {
@@ -206,15 +224,19 @@ export async function obtainClientAttestation(
 /**
  * 検査済みの Attestation から、送信のたびに新しい PoP を作るヘッダ生成関数を作る。
  *
+ * 署名者が `cnf.jwk` と一致するかは、関数を作る時点（= 最初の送信より前）で確かめる。
+ *
  * @param attestation 検査済みの Client Attestation。
  * @param audience 送り先 AS の issuer identifier（PoP の `aud`）。
- * @param signer PoP の署名鍵（Attestation の `cnf.jwk` に対応する鍵）。
+ * @param signer PoP の署名鍵（Attestation の `cnf.jwk` に対応する Wallet Instance 鍵。persona 鍵は渡さない）。
+ * @throws `8010`（`client_attestation_key_mismatch`）。
  */
 export function clientAttestationHeaderFactory(
   attestation: ParsedClientAttestation,
   audience: string,
   signer: CredentialSigner,
 ): ClientAttestationHeaderFactory {
+  assertSignerBoundToCnf(attestation, signer);
   return () => {
     const nowSeconds = Math.floor(Date.now() / 1000);
     // 送信の直前にも期限を確かめる（認可 UI の待ち時間の間に切れ得る）。

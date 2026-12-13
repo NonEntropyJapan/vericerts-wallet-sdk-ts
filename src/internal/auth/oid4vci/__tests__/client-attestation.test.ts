@@ -196,6 +196,17 @@ describe('clientAttestationHeaderFactory', () => {
     expect(first[CLIENT_ATTESTATION_POP_HEADER]).not.toBe(second[CLIENT_ATTESTATION_POP_HEADER]);
   });
 
+  test('署名者の公開鍵が cnf.jwk と違えば、ヘッダ生成関数を作る時点（最初の送信より前）で 8010 client_attestation_key_mismatch', () => {
+    const other = createPrivateKeySigner(new Uint8Array(32).fill(5), 'ES256');
+    const attestation = parseClientAttestation(
+      buildClientAttestationJwt(signer.publicKeyJwk),
+      now(),
+    );
+    expect(
+      reasonOf(() => clientAttestationHeaderFactory(attestation, AS_ISSUER, other)).reason,
+    ).toBe('client_attestation_key_mismatch');
+  });
+
   test('作成後に期限が切れたら送信前に 8010 client_attestation_expired', () => {
     const jwt = buildClientAttestationJwt(signer.publicKeyJwk, { payload: { exp: now() + 1 } });
     const attestation = parseClientAttestation(jwt, now());

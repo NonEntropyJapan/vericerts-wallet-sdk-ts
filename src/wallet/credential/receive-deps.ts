@@ -11,6 +11,7 @@
 
 import type { ReceiveCredentialDeps } from '../../internal/auth/index.js';
 import type { RECEIVE_DEPS_KEYS } from '../../internal/auth/oid4vci/facade/deps.js';
+import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import { resolveInjectedFetch } from '../../internal/fetch-di.js';
 import {
   nonObjectPrototypeProperty,
@@ -88,6 +89,10 @@ export function buildReceiveDeps(
     profile: readData(source, 'profile'),
     keyAttestationProvider: readBoundFunction(source, 'keyAttestationProvider'),
     getClientAttestation: readBoundFunction(source, 'getClientAttestation'),
+    clientAttestationSigner: nonObjectPrototypeProperty<CredentialSigner>(
+      source,
+      'clientAttestationSigner',
+    ),
     verifyReceived,
     fetchImpl: readBoundFunction(source, 'fetchImpl'),
     txCode: readData(source, 'txCode'),

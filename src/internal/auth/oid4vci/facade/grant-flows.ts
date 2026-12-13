@@ -104,6 +104,7 @@ export async function viaAuthorizationCode(
       createDpopProof: deps.createDpopProof,
       keyAttestationProvider: deps.keyAttestationProvider,
       getClientAttestation: deps.getClientAttestation,
+      clientAttestationSigner: deps.clientAttestationSigner,
       // 相関 ID は下位フローがそのまま PAR / Token / Credential の 3 経路へ載せる。
       correlationContext: deps.correlationContext,
     },

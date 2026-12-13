@@ -45,6 +45,8 @@ export interface ResolvedFlowDeps {
   readonly keyAttestationProvider: KeyAttestationProvider | undefined;
   /** Wallet Attestation の供給元（未指定なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
   readonly getClientAttestation: ClientAttestationProvider | undefined;
+  /** Wallet Attestation の PoP 署名者（Wallet Instance 鍵。`getClientAttestation` があるときは必ず存在する）。 */
+  readonly clientAttestationSigner: CredentialSigner | undefined;
   /** フロー全体で共有する相関 ID（未指定なら `undefined`）。 */
   readonly correlationContext: CorrelationContext | undefined;
 }
@@ -135,6 +137,21 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
       ? (ctx) => (clientAttestationFn as ClientAttestationProvider).call(deps, ctx)
       : undefined;
 
+  // PoP は Wallet Instance 鍵で署名する。無ければ persona 鍵（`signer`）へ黙って落とさず拒否する。
+  const clientAttestationSigner = nonObjectPrototypeProperty<CredentialSigner>(
+    deps,
+    'clientAttestationSigner',
+  );
+  if (
+    (clientAttestationSigner !== undefined &&
+      (typeof clientAttestationSigner !== 'object' ||
+        clientAttestationSigner === null ||
+        hasExplicitNonCallableProperty(clientAttestationSigner, 'sign'))) ||
+    (getClientAttestation !== undefined && clientAttestationSigner === undefined)
+  ) {
+    throw depsFailure('invalid_flow_deps');
+  }
+
   return {
     signer,
     holderDid,
@@ -144,6 +161,7 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
     createDpopProof,
     keyAttestationProvider,
     getClientAttestation,
+    clientAttestationSigner,
     correlationContext: optionalCorrelationContext(deps),
   };
 }

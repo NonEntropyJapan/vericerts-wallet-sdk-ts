@@ -11,7 +11,10 @@
  *
  * 1. PKCE ペア生成（`generatePkcePair`、S256 固定）
  * 2. CSRF 防止 `state` 生成（`generateNonce` の 128-bit）
- * 3. PAR push → `request_uri` 取得（`pushAuthorizationRequest`）
+ * 3. PAR push → `request_uri` 取得（`pushAuthorizationRequest`）。`deps.getClientAttestation` があれば、PAR の前に
+ *    Wallet Attestation を 1 回取り、`cnf.jwk` と署名者（`deps.clientAttestationSigner` = Wallet Instance 鍵）の公開 JWK の
+ *    一致を確かめる（不一致は何も送らず `client_attestation_key_mismatch`）。PoP は PAR と Token Request で、この Wallet Instance
+ *    鍵だけで署名する（persona 鍵 `deps.signer` は PoP に使わない）
  * 4. 認可 URL 組み立て（`buildAuthorizationUrl`。載るのは `client_id` と `request_uri` のみ）
  * 5. ブラウザ / Custom Tab で認可（`deps.authorize` で DI。プラットフォーム層の責務）
  * 6. `state` 完全一致の照合（不一致は fail-closed）
@@ -176,7 +179,8 @@ export async function receiveCredentialViaAuthorizationCode(
 
   // Wallet Attestation（OID4VCI 1.0 Appendix E）は PAR の前に 1 回だけ取る（SDK はキャッシュしない。このフローの PAR と
   // Token Request にだけ使う）。`client_id` はその `sub` を使い、別の値が渡されていれば何も送らずに拒否する。
-  // ARF の WUA（`clientAssertion`）とは併用しない（Q17）。
+  // PoP は Attestation の `cnf.jwk` の Wallet Instance 鍵（`deps.clientAttestationSigner`）で署名し、persona 鍵は使わない
+  // （署名者が `cnf.jwk` と違えば PAR の前に拒否）。ARF の WUA（`clientAssertion`）とは併用しない（Q17）。
   let clientId = opts.clientId;
   let clientAttestation: ClientAttestationHeaderFactory | undefined;
   if (resolved.getClientAttestation !== undefined) {
@@ -192,10 +196,15 @@ export async function receiveCredentialViaAuthorizationCode(
       throw flowFailure('client_id_attestation_sub_mismatch');
     }
     clientId = attestation.sub;
+    // PoP の署名者は Wallet Instance 鍵（`clientAttestationSigner`）。persona 鍵（`resolved.signer`）は使わない。
+    // 公開 JWK が Attestation の `cnf.jwk` と違えば、ここ（PAR の前）で `client_attestation_key_mismatch` になる。
+    if (resolved.clientAttestationSigner === undefined) {
+      throw flowFailure('invalid_flow_deps');
+    }
     clientAttestation = clientAttestationHeaderFactory(
       attestation,
       opts.authorizationServerIssuer,
-      resolved.signer,
+      resolved.clientAttestationSigner,
     );
   }
   if (clientId === undefined) {

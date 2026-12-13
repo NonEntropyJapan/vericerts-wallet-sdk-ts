@@ -7,6 +7,7 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import { createPublicKey, verify } from 'node:crypto';
 import { base64urlnopad } from '@scure/base';
 import { createPrivateKeySigner } from '../../../../../credential/vc/signer.js';
 import { ErrorCodes } from '../../../../../errors.js';
@@ -21,6 +22,7 @@ import {
   asMetadataResponse,
   authorizationCodeDeps,
   authorizationCodeOfferURI,
+  buildOfferURI,
   CONFIGURATION_ID,
   CONFIGURATION_SCOPE,
   CREDENTIAL_URL,
@@ -29,6 +31,7 @@ import {
   facadeDeps,
   ISSUER_METADATA_URL,
   issuerMetadataResponse,
+  json,
   PAR_URL,
   parResponse,
   preAuthorizedOfferURI,
@@ -39,9 +42,13 @@ import {
 
 const ATTESTATION_HEADER = 'OAuth-Client-Attestation';
 const POP_HEADER = 'OAuth-Client-Attestation-PoP';
-const HOLDER_PUBLIC_KEY = createPrivateKeySigner(new Uint8Array(32).fill(9), 'ES256').publicKeyJwk;
+/** persona 鍵（`facadeDeps` の `signer`。JWT Proof の署名鍵）。PoP には使わない。 */
+const PERSONA_PUBLIC_KEY = createPrivateKeySigner(new Uint8Array(32).fill(9), 'ES256').publicKeyJwk;
 const OTHER_PUBLIC_KEY = createPrivateKeySigner(new Uint8Array(32).fill(8), 'ES256').publicKeyJwk;
-const ATTESTATION = buildClientAttestationJwt(HOLDER_PUBLIC_KEY);
+/** Wallet Instance 鍵（Attestation の `cnf.jwk`。PoP の署名者）。 */
+const WALLET_INSTANCE_SIGNER = createPrivateKeySigner(new Uint8Array(32).fill(7), 'ES256');
+const WALLET_INSTANCE_KEY = WALLET_INSTANCE_SIGNER.publicKeyJwk;
+const ATTESTATION = buildClientAttestationJwt(WALLET_INSTANCE_KEY);
 
 function authorizationCodeStub(): StubFetch {
   return createStubFetch({
@@ -76,7 +83,12 @@ function attestedDeps(
   overrides: Record<string, unknown> = {},
 ) {
   const { clientId: _omitted, ...deps } = authorizationCodeDeps(stub);
-  return { ...deps, getClientAttestation, ...overrides };
+  return {
+    ...deps,
+    getClientAttestation,
+    clientAttestationSigner: WALLET_INSTANCE_SIGNER,
+    ...overrides,
+  };
 }
 
 describe('receiveCredential: authorization_code 経路の Wallet Attestation', () => {
@@ -162,7 +174,7 @@ describe('receiveCredential: authorization_code 経路の Wallet Attestation', (
   test.each([
     [
       '期限切れ（10103 ではない）',
-      buildClientAttestationJwt(HOLDER_PUBLIC_KEY, { payload: { exp: 1 } }),
+      buildClientAttestationJwt(WALLET_INSTANCE_KEY, { payload: { exp: 1 } }),
       'client_attestation_expired',
     ],
     [
@@ -172,7 +184,7 @@ describe('receiveCredential: authorization_code 経路の Wallet Attestation', (
     ],
     [
       'x5c が無い',
-      buildClientAttestationJwt(HOLDER_PUBLIC_KEY, { header: { x5c: null } }),
+      buildClientAttestationJwt(WALLET_INSTANCE_KEY, { header: { x5c: null } }),
       'invalid_client_attestation',
     ],
   ])('%s は PAR の前に 8010 %#', async (_label, attestation, reason) => {
@@ -266,7 +278,11 @@ describe("receiveCredential: profile: 'haip' は Wallet Attestation を必須に
     const stub = authorizationCodeStub();
     await receiveCredential(
       authorizationCodeOfferURI(),
-      haipDeps(stub, { getClientAttestation: () => ATTESTATION, clientId: undefined }),
+      haipDeps(stub, {
+        getClientAttestation: () => ATTESTATION,
+        clientAttestationSigner: WALLET_INSTANCE_SIGNER,
+        clientId: undefined,
+      }),
     );
     expect(stub.callTo(PAR_URL)?.headers[ATTESTATION_HEADER]).toBe(ATTESTATION);
     expect(stub.callTo(TOKEN_URL)?.headers[ATTESTATION_HEADER]).toBe(ATTESTATION);
@@ -295,6 +311,7 @@ describe("receiveCredential: profile: 'haip' は Wallet Attestation を必須に
           called = true;
           return ATTESTATION;
         },
+        clientAttestationSigner: WALLET_INSTANCE_SIGNER,
       }),
     );
     expect(called).toBe(false);
@@ -321,5 +338,138 @@ describe('receiveCredential: clientAssertion と getClientAttestation の併用'
       context: { reason: 'client_assertion_conflict' },
     });
     expect(stub.calls).toHaveLength(0);
+  });
+});
+
+/** PoP（コンパクト JWS）の署名が、その公開鍵で検証できるか（ES256 / P-256。実際に署名を検証する）。 */
+function popSignedBy(pop: string | undefined, jwk: Record<string, unknown>): boolean {
+  const [h, p, sig] = (pop ?? '').split('.');
+  return verify(
+    'sha256',
+    new TextEncoder().encode(`${h}.${p}`),
+    { key: createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' },
+    base64urlnopad.decode(sig ?? ''),
+  );
+}
+
+describe('receiveCredential: Wallet Attestation の PoP は Wallet Instance 鍵で署名し、persona 鍵は使わない', () => {
+  test('(a) Wallet Instance 鍵（cnf.jwk）を clientAttestationSigner に渡すと通り、PAR と Token の PoP はその鍵で検証できる', async () => {
+    const stub = authorizationCodeStub();
+    await receiveCredential(
+      authorizationCodeOfferURI(),
+      attestedDeps(stub, () => ATTESTATION),
+    );
+    for (const url of [PAR_URL, TOKEN_URL]) {
+      const pop = stub.callTo(url)?.headers[POP_HEADER];
+      expect(popSignedBy(pop, WALLET_INSTANCE_KEY)).toBe(true);
+      expect(popSignedBy(pop, PERSONA_PUBLIC_KEY)).toBe(false);
+    }
+  });
+
+  test('(b) persona 鍵を clientAttestationSigner に渡すと、通信前に 8010 client_attestation_key_mismatch（通信 0 回）', async () => {
+    const stub = authorizationCodeStub();
+    const persona = facadeDeps(stub).signer;
+    await expect(
+      receiveCredential(
+        authorizationCodeOfferURI(),
+        attestedDeps(stub, () => ATTESTATION, { clientAttestationSigner: persona }),
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.TOKEN_REQUEST_FAILED,
+      context: { reason: 'client_attestation_key_mismatch' },
+    });
+    expect(stub.calls.filter((c) => c.url === PAR_URL || c.url === TOKEN_URL)).toHaveLength(0);
+  });
+
+  test('clientAttestationSigner が無ければ persona 鍵へ落とさず、通信前に 8010 invalid_receive_deps', async () => {
+    const stub = authorizationCodeStub();
+    await expect(
+      receiveCredential(
+        authorizationCodeOfferURI(),
+        attestedDeps(stub, () => ATTESTATION, { clientAttestationSigner: undefined }),
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.TOKEN_REQUEST_FAILED,
+      context: { reason: 'invalid_receive_deps' },
+    });
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  test('(c) 別々の Issuer / AS に対して、見える PoP の公開鍵は常に Wallet Instance 鍵で、persona 鍵はどこにも見えない', async () => {
+    // 2 つ目の Issuer / AS（URL もすべて別）。
+    const issuerB = 'https://issuer-b.example.eu';
+    const asB = 'https://as-b.example.eu';
+    const parB = `${asB}/par`;
+    const tokenB = `${issuerB}/token`;
+    const stubB = createStubFetch({
+      [`${issuerB}/.well-known/openid-credential-issuer`]: () =>
+        json({
+          credential_issuer: issuerB,
+          credential_endpoint: `${issuerB}/credential`,
+          authorization_servers: [asB],
+          credential_configurations_supported: {
+            [CONFIGURATION_ID]: { scope: CONFIGURATION_SCOPE },
+          },
+        }),
+      [`${asB}/.well-known/oauth-authorization-server`]: () =>
+        asMetadataResponse({
+          issuer: asB,
+          pushed_authorization_request_endpoint: parB,
+          authorization_endpoint: `${asB}/authorize`,
+          token_endpoint: tokenB,
+        }),
+      [parB]: parResponse,
+      [tokenB]: tokenResponse(),
+      [`${issuerB}/credential`]: credentialResponse,
+    });
+    const offerB = buildOfferURI({
+      credential_issuer: issuerB,
+      credential_configuration_ids: [CONFIGURATION_ID],
+      grants: { authorization_code: {} },
+    });
+    const stubA = authorizationCodeStub();
+    const audiences: string[] = [];
+    // Issuer ごとに別の Attestation（別の `sub`）を返しても、PoP の署名鍵は同じ Wallet Instance 鍵。
+    const provider = (ctx: { audience: string }): string => {
+      audiences.push(ctx.audience);
+      return buildClientAttestationJwt(WALLET_INSTANCE_KEY, {
+        payload: { sub: `client-for-${ctx.audience}` },
+      });
+    };
+    await receiveCredential(authorizationCodeOfferURI(), attestedDeps(stubA, provider));
+    await receiveCredential(offerB, {
+      ...attestedDeps(stubB, provider),
+      authorize: () =>
+        Promise.resolve({
+          code: 'authz-code-value',
+          state: stubB.formTo(parB)?.get('state') ?? '',
+          iss: asB,
+        }),
+    });
+
+    expect(audiences).toEqual([AS, asB]);
+    const pops = [
+      stubA.callTo(PAR_URL),
+      stubA.callTo(TOKEN_URL),
+      stubB.callTo(parB),
+      stubB.callTo(tokenB),
+    ].map((c) => c?.headers[POP_HEADER]);
+    expect(pops).toHaveLength(4);
+    expect(popPayload(pops[2]).aud).toBe(asB);
+    for (const pop of pops) {
+      expect(popSignedBy(pop, WALLET_INSTANCE_KEY)).toBe(true);
+      expect(popSignedBy(pop, PERSONA_PUBLIC_KEY)).toBe(false);
+    }
+    // persona の公開鍵（x / y）は、どの Issuer / AS 宛てのヘッダ・本文にも現れない。
+    const personaCoordinates = [PERSONA_PUBLIC_KEY.x, PERSONA_PUBLIC_KEY.y].filter(
+      (v): v is string => typeof v === 'string',
+    );
+    expect(personaCoordinates).toHaveLength(2);
+    for (const call of [...stubA.calls, ...stubB.calls]) {
+      const wire = JSON.stringify(call.headers) + call.body;
+      for (const coordinate of personaCoordinates) {
+        expect(wire.includes(coordinate)).toBe(false);
+      }
+    }
   });
 });

@@ -51,6 +51,8 @@ export interface ResolvedReceiveDeps {
   readonly profile: ReceiveProfile | undefined;
   readonly keyAttestationProvider: KeyAttestationProvider | undefined;
   readonly getClientAttestation: ClientAttestationProvider | undefined;
+  /** Wallet Attestation の PoP 署名者（Wallet Instance 鍵）。`getClientAttestation` があるときは必ず存在する。 */
+  readonly clientAttestationSigner: CredentialSigner | undefined;
   readonly verifyReceived: ((raw: string) => void | Promise<void>) | undefined;
   readonly fetchImpl: FetchLike | undefined;
   readonly correlationContext: CorrelationContext | undefined;
@@ -78,6 +80,7 @@ export const RECEIVE_DEPS_KEYS = [
   'profile',
   'keyAttestationProvider',
   'getClientAttestation',
+  'clientAttestationSigner',
   'verifyReceived',
   'fetchImpl',
   // 純データ。
@@ -208,6 +211,20 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
   if (getClientAttestation !== undefined && clientAssertion !== undefined) {
     throw facadeFailure('client_assertion_conflict');
   }
+  // PoP は Wallet Instance 鍵で署名する。無ければ persona 鍵へ黙って落とさず、通信の前に拒否する。
+  const clientAttestationSigner = nonObjectPrototypeProperty<CredentialSigner>(
+    deps,
+    'clientAttestationSigner',
+  );
+  if (
+    (clientAttestationSigner !== undefined &&
+      (typeof clientAttestationSigner !== 'object' ||
+        clientAttestationSigner === null ||
+        hasExplicitNonCallableProperty(clientAttestationSigner, 'sign'))) ||
+    (getClientAttestation !== undefined && clientAttestationSigner === undefined)
+  ) {
+    throw facadeFailure('invalid_receive_deps');
+  }
   return {
     signer,
     holderDid,
@@ -229,6 +246,7 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
     ) as ResolvedReceiveDeps['createDpopProof'],
     profile,
     getClientAttestation: getClientAttestation as ResolvedReceiveDeps['getClientAttestation'],
+    clientAttestationSigner,
     keyAttestationProvider: optionalFunction(
       deps,
       'keyAttestationProvider',

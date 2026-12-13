@@ -44,8 +44,8 @@ import { buildReceiveDeps } from './receive-deps.js';
  * 落とす）、キーごとに 1 回だけ読む**（`receive-deps.ts`）。関数 DI（`authorize` /
  * `createDpopProof` / `verifyReceived` / `fetchImpl`）はプロトタイプメソッド・継承でも採用し、元の `opts` を
  * `this` に束縛して呼ぶ（グローバル `fetch` そのものには束縛しない）。純データ DI は own 限定で、
- * クラスのプロトタイプ値は採用しない。`signer` / `holderDid` / `keyId` は `opts` で上書きできない。
- * `ReceiveCredentialDeps` の 19 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
+ * クラスのプロトタイプ値は採用しない。`signer` / `holderDid` / `keyId`（persona 鍵）は `opts` で上書きできない。Wallet Attestation の PoP 署名者 `clientAttestationSigner`（Wallet Instance 鍵）は `opts` で渡す（persona 鍵は PoP に使わない）。
+ * `ReceiveCredentialDeps` の 20 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
  * と同じく `8010` / `invalid_receive_deps` で**拒否**する（`Wallet` は `resolveActiveHolder` の前）。
  */
 export async function receiveCredentialWith(
