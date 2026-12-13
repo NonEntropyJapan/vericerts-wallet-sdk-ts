@@ -48,6 +48,7 @@ import {
   findMatchingCredentialIndexes,
   type QueryableCredential,
 } from './dcql/dcql.js';
+import { planDcqlPresentation, usableCandidateIndexes, usableQueryIds } from './dcql/plan.js';
 
 /** JWT-VC（W3C）の DCQL format 識別子。 */
 export const FORMAT_JWT_VC = 'jwt_vc_json';
@@ -200,6 +201,10 @@ export function toQueryableFromSdJwt(sdJwt: string): QueryableCredential {
  * クレデンシャルの index 一覧（重複排除済み）を返す。呼び出し側はこの index を使って元の
  * クレデンシャル（VC 文字列 / オブジェクト）を VP Token 構築へ渡せる。
  *
+ * `credential_sets` を持つクエリは、`matchCredentialsAgainstRequest` と同じく §6.4.2 に従う。必須集合を満たせなければ
+ * 全体として「マッチしない」（どちらも空）で、満たせるなら提示に使い得る Credential Query（満たせる選択肢に含まれるもの）
+ * の一致だけを返す。どの選択肢を採るかは `planDcqlPresentation` の担当で、本関数は選ばない。
+ *
  * @param query パース済み DCQL クエリ。
  * @param credentials 正規化済み保持クレデンシャル（呼び出し側の元クレデンシャルと同順）。
  * @returns マッチ結果と、マッチしたクレデンシャルの index 一覧。
@@ -213,6 +218,35 @@ export function selectMatchingCredentials(
 ): { matches: CredentialMatch[]; matchedIndexes: number[] } {
   // 2 回の評価（一致の列挙と index の確定）は同じ Presentation Request の処理なので 1 つの予算を共有する。
   const budget = createDcqlWorkBudget();
+
+  // `credential_sets` は `evaluateDcql` / `findMatchingCredentialIndexes` が見ない。持つクエリは計画（候補を 1 回だけ評価する）
+  // から、提示に使い得る Credential Query の一致だけを取り出す（`matchCredentialsAgainstRequest` と同じ基準）。
+  // オブジェクトでない `query` は下の `gateRequirements`（8030）に任せる。
+  if (
+    typeof query === 'object' &&
+    query !== null &&
+    ownProperty<unknown>(query, 'credential_sets') !== undefined
+  ) {
+    const plan = planDcqlPresentation(query, credentials, budget);
+    const usable = usableQueryIds(plan);
+    const matches: CredentialMatch[] = plan.queries
+      .filter((queryPlan) => usable.has(queryPlan.queryId))
+      .flatMap((queryPlan) =>
+        queryPlan.candidates.map(
+          (candidate): CredentialMatch => ({
+            credentialId: candidate.credentialId,
+            queryId: queryPlan.queryId,
+            matchedClaims: candidate.matchedClaims,
+            matchedClaimPaths: candidate.matchedClaimPaths,
+            ...(candidate.claimSetIndex !== undefined
+              ? { claimSetIndex: candidate.claimSetIndex }
+              : {}),
+          }),
+        ),
+      );
+    return { matches, matchedIndexes: usableCandidateIndexes(plan) };
+  }
+
   // 要件ごとの一致結果を CredentialMatch の配列として返す。
   const matches = evaluateDcql(query, credentials, budget);
 

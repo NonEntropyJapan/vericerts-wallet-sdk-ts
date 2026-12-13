@@ -22,9 +22,11 @@
 
 ### Fixed
 
+- `selectMatchingCredentials` now handles `credential_sets` like `matchCredentialsAgainstRequest`: a required set that cannot be satisfied gives no matches, otherwise only the candidates a satisfiable option can use are returned.
+- Picking the claims of a `claim_sets` option (`matchedClaimPaths`) now counts its `claims` lookups against the DCQL work budget, so a very large `claims` list stops at the limit (`8030`, `context.reason: dcql_work_budget_exceeded`).
 - `evaluateDcql` and `findMatchingCredentialIndexes` read the requirement array own-only; a hole in a sparse array is rejected with `8030` instead of evaluating a value from `Array.prototype`.
 
-### Breaking
+### Changed
 
 - BREAKING CHANGE: the `vp_token` that answers a `dcql_query` is now the DCQL form only: an object keyed by the Credential Query `id` (an array of presentations for `multiple: true`). The old forms (a string, or an array of strings) are no longer sent for `dcql_query`. SIOP login and Presentation Exchange responses are unchanged.
 - BREAKING CHANGE: `submitPresentation` resolves to `{ redirectUri?: string }` instead of `void`; the return type of `buildVPToken` is the union `VpToken` (`string | string[] | DcqlVpToken`), and for a request with `dcql_query` the value is a `DcqlVpToken` at runtime.
@@ -34,9 +36,8 @@
 - BREAKING CHANGE: `submitPresentation` throws `8035` (`context.reason: redirect_uri_unsafe`, `context.presentation: 'submitted'`, `retriable: false`) when a 2xx JSON response carries an unsafe `redirect_uri` (not a public https URL, with userinfo, containing a raw backslash, whitespace or control character, or not a string). The returned `redirectUri` is the normalized URL `href`. The presentation has already been sent; do not resend it.
 - BREAKING CHANGE: the `8030` `context.reason` `duplicate_credential_id` is renamed `invalid_credential_query_id`.
 - These are breaking changes for 0.x, so the next release raises the minor version.
-
-### Changed
-
+- `8035` with `context.reason` `selection_out_of_range`, `invalid_selection` or `no_matching_credential` (from `planDcqlPresentation` / `resolveDcqlSelection`, and so from `Wallet.presentPID` / `Wallet.presentEAA`) is now `retriable: false`: repeating the same input fails the same way. `redirect_uri_unsafe` stays `retriable: false`; the other `8035` failures (send failures) stay retriable. `schemas/error-codes.json` is updated to match.
+- The `./oid4vp` entry now also exports the types `DcqlClaimPathElement`, `DcqlClaimSet`, `DcqlCredentialSet` and `DcqlTrustedAuthority`.
 - `revokedSerials` (`JarTrustOptions` on `verifyJarSignature` / `fetchJAR` / `parsePresentationRequest`, and `VerifyRpAccessOptions` on `verifyRpAccessCertificate`) is now also checked against the serial of every intermediate certificate passed in `x5c` / `intermediatesDer`, not only the leaf. If any one of them is listed, `verifyRpAccessCertificate` returns `valid: false` with `revocation.revoked: true` and `RP_ACCESS_CERT_REVOKED`, and a JAR is rejected with `8030` (`context.reason: rp_cert_untrusted`), for both `x509_hash` and URL-type `client_id`. Serials are compared in the same normalized form as the leaf (lowercase hex without the leading sign byte); an intermediate that cannot be parsed is left to the chain check (`trusted: false`) and adds no new error. The Trust Anchor itself is not checked. Without `revokedSerials` the revocation state stays unchecked (`checked: false`) and intermediates are accepted as before. Only the TSL layer checks intermediates; the OIDF and ARF layers are unchanged and still check the leaf serial only (they use no intermediates). The `rpCertJudgmentCache` key already includes the `revokedSerials` fingerprint, so a cached acceptance is not reused after an intermediate serial is added.
 - References from a verification relationship to another DID's verification method now return a `kid` based on the referenced DID even when that DID's document writes the method `id` as a relative `#fragment` (before, `verifyDelegatedKey` / `resolveDelegatedSigner` could return a `kid` under the delegated DID).
 - EOA transfers on Filecoin (chainId `314`) may now use a `gasLimit` up to 100M (`buildTransferTx` / `signAndSendTransaction`). All other chains keep the 10M limit, as does any non-integer `chainId`. The `gasPrice` limit, the total-fee limit and the UserOperation `callGasLimit` limit are unchanged.
