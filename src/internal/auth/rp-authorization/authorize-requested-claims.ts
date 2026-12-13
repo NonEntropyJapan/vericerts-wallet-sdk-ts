@@ -120,8 +120,8 @@ export function authorizeRequestedClaims(
   const results = authorizeClaims(requestedClaimsOf(request), scope);
   if (!allClaimsAuthorized(results)) {
     const denied = results.filter((r) => !(r.authorized && r.purposeAligned && r.categoryAllowed));
-    // 属性 / category の拒否（10310）を purpose のみの拒否（10311）より優先する（`reason` は `authorizeClaims` が決める）。
-    const code = denied.some((r) => r.reason === ErrorCodes.RP_ACCESS_SCOPE_VIOLATION)
+    // 属性 / category の拒否（10310）を purpose のみの拒否（10311）より優先する（`authorizeClaims` の `denialReason` と同じ順）。
+    const code = denied.some((r) => !r.authorized || !r.categoryAllowed)
       ? ErrorCodes.RP_ACCESS_SCOPE_VIOLATION
       : ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION;
     throw new VericertsError(code, {
