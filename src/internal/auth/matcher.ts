@@ -232,17 +232,16 @@ export function selectMatchingCredentials(
     const matches: CredentialMatch[] = plan.queries
       .filter((queryPlan) => usable.has(queryPlan.queryId))
       .flatMap((queryPlan) =>
-        queryPlan.candidates.map(
-          (candidate): CredentialMatch => ({
+        queryPlan.candidates.map((candidate): CredentialMatch => {
+          const claimSetIndex = ownProperty<number>(candidate, 'claimSetIndex');
+          return {
             credentialId: candidate.credentialId,
             queryId: queryPlan.queryId,
             matchedClaims: candidate.matchedClaims,
             matchedClaimPaths: candidate.matchedClaimPaths,
-            ...(candidate.claimSetIndex !== undefined
-              ? { claimSetIndex: candidate.claimSetIndex }
-              : {}),
-          }),
-        ),
+            ...(claimSetIndex !== undefined ? { claimSetIndex } : {}),
+          };
+        }),
       );
     return { matches, matchedIndexes: usableCandidateIndexes(plan) };
   }
