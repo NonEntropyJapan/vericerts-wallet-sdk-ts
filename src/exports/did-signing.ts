@@ -12,6 +12,7 @@
  */
 
 export type {
+  AddWalletKeyToDidPlcPersonaInput,
   DelegatedKeyAgreementInput,
   DelegatedKeyAgreementMatch,
   DelegatedKeyInput,
@@ -38,6 +39,7 @@ export type {
   VerifyMessageOptions,
 } from '../internal/credential/did-signing/index.js';
 export {
+  addWalletKeyToDidPlcPersona,
   algForPublicKeyJwk,
   buildDidCoreDocument,
   buildDidWebDocument,
