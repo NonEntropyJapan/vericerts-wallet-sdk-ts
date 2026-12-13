@@ -12,27 +12,31 @@ import { readReceipt, requireReleaseChecks, saveReceipt } from '../packed-consum
 // default, so this file alone gets an explicit budget; the global default is left unchanged.
 const SLOW_PROCESS_TIMEOUT_MS = 30_000;
 
-let artifact: ReturnType<typeof fixture>;
+let artifact: ReturnType<typeof fixture> | undefined;
 beforeAll(() => {
   artifact = fixture();
 }, SLOW_PROCESS_TIMEOUT_MS);
 afterAll(() => {
-  rmSync(artifact.root, { recursive: true, force: true });
+  if (artifact) rmSync(artifact.root, { recursive: true, force: true });
 });
 
 test(
   'a complete receipt cannot promote its development origin',
   () => {
-    expect(() => requireReleaseChecks(readReceipt(artifact.receiptPath))).not.toThrow();
-    const origin = { ...artifact.receipt.source, validationOrigin: 'development-snapshot' };
-    saveReceipt(artifact.receiptPath, { ...artifact.receipt, source: origin });
-    expect(() => requireReleaseChecks(readReceipt(artifact.receiptPath))).toThrow('Development');
+    const fixtureArtifact = artifact;
+    if (!fixtureArtifact) throw new Error('receipt fixture was not created');
+    expect(() => requireReleaseChecks(readReceipt(fixtureArtifact.receiptPath))).not.toThrow();
+    const origin = { ...fixtureArtifact.receipt.source, validationOrigin: 'development-snapshot' };
+    saveReceipt(fixtureArtifact.receiptPath, { ...fixtureArtifact.receipt, source: origin });
+    expect(() => requireReleaseChecks(readReceipt(fixtureArtifact.receiptPath))).toThrow(
+      'Development',
+    );
     for (const validationOrigin of [undefined, 'unknown']) {
-      saveReceipt(artifact.receiptPath, {
-        ...artifact.receipt,
+      saveReceipt(fixtureArtifact.receiptPath, {
+        ...fixtureArtifact.receipt,
         source: { ...origin, validationOrigin },
       });
-      expect(() => readReceipt(artifact.receiptPath)).toThrow('validation origin');
+      expect(() => readReceipt(fixtureArtifact.receiptPath)).toThrow('validation origin');
     }
   },
   SLOW_PROCESS_TIMEOUT_MS,
@@ -66,11 +70,10 @@ test('requires the same origin on every file-complete suite fragment', () => {
   );
 });
 
-let snapshotRoot: string;
-const snapshotRepository = () => path.join(snapshotRoot, 'producer');
+let snapshotRoot = '';
 beforeAll(() => {
   snapshotRoot = mkdtempSync(path.join(tmpdir(), 'sdk-snapshot-test-'));
-  const repository = snapshotRepository();
+  const repository = path.join(snapshotRoot, 'producer');
   const runGit = (...args: string[]) =>
     execFileSync('git', args, { cwd: repository, encoding: 'utf8' });
   mkdirSync(path.join(repository, 'sdk'), { recursive: true });
@@ -92,13 +95,13 @@ beforeAll(() => {
   );
 }, SLOW_PROCESS_TIMEOUT_MS);
 afterAll(() => {
-  rmSync(snapshotRoot, { recursive: true, force: true });
+  if (snapshotRoot) rmSync(snapshotRoot, { recursive: true, force: true });
 });
 
 test(
   'working-tree snapshot uses actual SDK bytes, includes untracked inputs, and rejects staleness',
   () => {
-    const sdk = path.join(snapshotRepository(), 'sdk');
+    const sdk = path.join(snapshotRoot, 'producer', 'sdk');
     const output = path.join(snapshotRoot, 'snapshot');
     writeFileSync(path.join(sdk, 'base.txt'), 'after');
     writeFileSync(path.join(sdk, 'new.txt'), 'new');
