@@ -178,7 +178,8 @@ export interface AuthorizationCodeFlowDeps {
    */
   readonly correlationContext?: CorrelationContext;
   /**
-   * DPoP proof（RFC 9449）を生成する関数（HAIP では任意）。
+   * DPoP proof（RFC 9449）を生成する関数（このフロー単体では任意。HAIP の必須化は
+   * `receiveCredential` / `receivePID` / `receiveEAA` の呼び出し単位 `profile: 'haip'` が入口で行う）。
    *
    * **proof ごとに `htu` が違うため、値ではなく関数で受け取る。** RFC 9449 §4.3 は proof を
    * 送信先 URL に束縛すると定めるため、送信先ごとに別々の proof が必要になる（1 つの値を

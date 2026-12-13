@@ -1,5 +1,5 @@
 /**
- * ファサード `receiveCredential` も、`ReceiveCredentialDeps` の全 16 キーについて
+ * ファサード `receiveCredential` も、`ReceiveCredentialDeps` の全 17 キーについて
  * `Object.prototype` 由来の値（データ汚染・アクセサ汚染）を `8010` / `invalid_receive_deps` で拒否する。
  *
  * 以前は未指定扱いで黙って無視していた（`Wallet.receiveCredential` だけが拒否）。`Wallet` と同じ規則に
@@ -43,6 +43,7 @@ function pollutedValues(invoked: string[]): Record<keyof ReceiveCredentialDeps, 
     format: 'polluted-format',
     credentialRequestVersion: '1.0',
     createDpopProof: fn('createDpopProof'),
+    profile: 'haip',
     verifyReceived: fn('verifyReceived'),
     correlationContext: { traceparent: 'polluted' },
     fetchImpl: fn('fetchImpl'),
@@ -77,8 +78,8 @@ describe('receiveCredential（ファサード）: Object.prototype 汚染の拒�
 
   const keys = Object.keys(pollutedValues([])) as (keyof ReceiveCredentialDeps)[];
 
-  test('拒否対象のキーは ReceiveCredentialDeps の全 16 キー', () => {
-    expect(keys).toHaveLength(16);
+  test('拒否対象のキーは ReceiveCredentialDeps の全 17 キー', () => {
+    expect(keys).toHaveLength(17);
   });
 
   for (const key of keys) {

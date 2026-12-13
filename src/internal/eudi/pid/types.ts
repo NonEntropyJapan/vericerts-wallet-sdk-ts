@@ -14,6 +14,8 @@
  * SDK の発行経路は PID 生データの属性名を `10607 GDPR_SPECIAL_CATEGORY_ISSUANCE` で拒否する。
  */
 
+import type { DpopProofFactory } from '../../auth/oid4vci/oid4vci-credential-dpop.js';
+
 /** PID の VC Type URI（ARF v1.5、`urn:eudi:pid:1`）。 */
 export const PID_VCT = 'urn:eudi:pid:1' as const;
 
@@ -135,6 +137,19 @@ export interface PIDReceiveOptions {
   readonly walletAttestation?: boolean;
   /** Issuer 署名の既定検証を置換する検証フック（省略時は既定検証）。 */
   readonly verifyReceived?: VerifyReceivedAttestation;
+  /**
+   * `htu` ごとの DPoP proof 生成（RFC 9449 §4.3）。Token Endpoint と Credential Endpoint に proof を付ける
+   * （Credential Endpoint 用は `token_type: "DPoP"` のときだけで、`ctx.accessToken`（`ath` 用）が渡る。`use_dpop_nonce` や
+   * Nonce Endpoint の `DPoP-Nonce` があれば `ctx.nonce` も渡る）。**SDK は DPoP 鍵を持たず、既定の `createDpopProof` を
+   * 組み立てない**。鍵の生成・保管・寿命は呼び出し側の責務。未指定なら DPoP を使わず、従来どおり Bearer で受領する。
+   */
+  readonly createDpopProof?: DpopProofFactory;
+  /**
+   * 呼び出し単位のプロファイル指定（HAIP 1.0 §4）。`'haip'` のとき `createDpopProof` が関数でなければ、通信の前に
+   * `8010`（`context.reason: "dpop_proof_required"`）で拒否する。`'haip'` 以外の値は `3002`
+   * （`context.reason: "unknown_profile"`）で拒否する。未指定は従来どおり。
+   */
+  readonly profile?: 'haip';
 }
 
 /**
@@ -147,6 +162,19 @@ export interface PIDReceiveOptions {
 export interface EAAReceiveOptions {
   /** Issuer 署名の既定検証を置換する検証フック（省略時は既定検証）。 */
   readonly verifyReceived?: VerifyReceivedAttestation;
+  /**
+   * `htu` ごとの DPoP proof 生成（RFC 9449 §4.3）。Token Endpoint と Credential Endpoint に proof を付ける
+   * （Credential Endpoint 用は `token_type: "DPoP"` のときだけで、`ctx.accessToken`（`ath` 用）が渡る。`use_dpop_nonce` や
+   * Nonce Endpoint の `DPoP-Nonce` があれば `ctx.nonce` も渡る）。**SDK は DPoP 鍵を持たず、既定の `createDpopProof` を
+   * 組み立てない**。鍵の生成・保管・寿命は呼び出し側の責務。未指定なら DPoP を使わず、従来どおり Bearer で受領する。
+   */
+  readonly createDpopProof?: DpopProofFactory;
+  /**
+   * 呼び出し単位のプロファイル指定（HAIP 1.0 §4）。`'haip'` のとき `createDpopProof` が関数でなければ、通信の前に
+   * `8010`（`context.reason: "dpop_proof_required"`）で拒否する。`'haip'` 以外の値は `3002`
+   * （`context.reason: "unknown_profile"`）で拒否する。未指定は従来どおり。
+   */
+  readonly profile?: 'haip';
 }
 
 /**

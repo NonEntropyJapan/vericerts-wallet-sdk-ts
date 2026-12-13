@@ -81,6 +81,7 @@ export function buildReceiveDeps(
     keyId: resolved.keyId,
     authorize: readBoundFunction(source, 'authorize'),
     createDpopProof: readBoundFunction(source, 'createDpopProof'),
+    profile: readData(source, 'profile'),
     verifyReceived,
     fetchImpl: readBoundFunction(source, 'fetchImpl'),
     txCode: readData(source, 'txCode'),

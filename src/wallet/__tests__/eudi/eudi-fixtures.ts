@@ -216,6 +216,8 @@ export interface FetchCall {
   readonly url: string;
   /** 送信された body。 */
   readonly body: string;
+  /** 送信されたヘッダ。 */
+  readonly headers: Readonly<Record<string, string>>;
 }
 
 /** URL でルーティングするスタブ fetch と、その呼び出し記録。 */
@@ -239,11 +241,13 @@ export function jsonResponse(body: Readonly<Record<string, unknown>>): Response 
  *
  * @param sdJwt Credential Endpoint が返す SD-JWT VC。
  * @param extraRoutes 追加の URL → 応答（WUA 発行エンドポイント等。既定の 4 経路が優先）。
+ * @param tokenType Token Endpoint が返す `token_type`（既定は `Bearer`。DPoP 束縛の受領を再現するときは `DPoP`）。
  * @returns 注入する `fetchImpl` と呼び出し記録。
  */
 export function createStub(
   sdJwt: string,
   extraRoutes: Readonly<Record<string, () => Response>> = {},
+  tokenType = 'Bearer',
 ): StubFetch {
   const calls: FetchCall[] = [];
   const routes: Readonly<Record<string, () => Response>> = {
@@ -261,7 +265,7 @@ export function createStub(
     [TOKEN_URL]: () =>
       jsonResponse({
         access_token: 'access-token-abc',
-        token_type: 'Bearer',
+        token_type: tokenType,
         expires_in: 300,
         c_nonce: 'c-nonce-xyz',
         c_nonce_expires_in: 300,
@@ -270,7 +274,7 @@ export function createStub(
     [RESPONSE_URI]: () => new Response('', { status: 200 }),
   };
   const fetchImpl: FetchLike = (url, init) => {
-    calls.push({ url, body: init.body });
+    calls.push({ url, body: init.body, headers: init.headers });
     const route = Object.hasOwn(routes, url) ? routes[url] : undefined;
     return Promise.resolve(route === undefined ? new Response('', { status: 404 }) : route());
   };

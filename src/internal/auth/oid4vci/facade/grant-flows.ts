@@ -16,7 +16,7 @@ import type { AuthorizationCodeGrant, CredentialOffer } from '../offer/oid4vci-o
 import { generateProofJWT, requestCredential } from '../oid4vci.js';
 import { fetchAuthorizationServerMetadata } from '../oid4vci-as-metadata.js';
 import { credentialRequestDpop } from '../oid4vci-credential-dpop.js';
-import { resolveProofNonce } from '../oid4vci-proof-nonce.js';
+import { resolveProofNonceAndDpopNonce } from '../oid4vci-proof-nonce.js';
 import { requestTokenPreAuthorized } from '../token/oid4vci-token.js';
 import { resolvePreAuthorizedTokenEndpoint } from '../token/oid4vci-token-endpoint.js';
 import {
@@ -146,9 +146,14 @@ export async function viaPreAuthorizedCode(
   });
   // `nonce` は Token Response の `c_nonce`（旧 Draft）→ Nonce Endpoint → 省略の順で解決する。
   // `aud` は Credential Issuer Identifier（OID4VCI 1.0 §8.2.1.1）。
+  const { nonce, dpopNonce } = await resolveProofNonceAndDpopNonce(
+    token.cNonce,
+    issuer.nonceEndpoint,
+    deps.fetchImpl,
+  );
   const proofJwt = generateProofJWT(
     {
-      nonce: await resolveProofNonce(token.cNonce, issuer.nonceEndpoint, deps.fetchImpl),
+      nonce,
       audience: offer.credential_issuer,
       issuer: deps.holderDid,
       keyId: deps.keyId,
@@ -162,6 +167,8 @@ export async function viaPreAuthorizedCode(
     token.accessToken,
     issuer.credentialEndpoint,
     deps.createDpopProof,
+    // Nonce Endpoint の `DPoP-Nonce` は、Credential Endpoint への最初の proof から載せる。
+    dpopNonce,
   );
   const result = await requestCredential({
     credentialEndpoint: issuer.credentialEndpoint,

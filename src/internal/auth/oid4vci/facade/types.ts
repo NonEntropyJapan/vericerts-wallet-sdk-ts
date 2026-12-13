@@ -63,7 +63,7 @@ export interface ReceivedVerifiableCredential {
  *
  * 文字列や相関 ID などのデータは自身のプロパティから読み取る。関数値は
  * プロトタイプメソッドも採用する（`nonObjectPrototypeProperty`）。`Object.prototype` 由来（汚染）の値は
- * 全 16 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
+ * 全 17 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
  *
  * @experimental 挙動・シグネチャが変わることがある（v1.0 で `@stable` 昇格予定）。
  */
@@ -122,6 +122,14 @@ export interface ReceiveCredentialDeps {
    * 再度呼ばれる（RFC 9449 §8 / §9。実装は `nonce` を proof へ中継すること）。
    */
   readonly createDpopProof?: DpopProofFactory;
+  /**
+   * 呼び出し単位のプロファイル指定（HAIP 1.0 §4）。`'haip'` のとき、`createDpopProof` が関数でなければ
+   * Offer の取得・Metadata 取得を含む**通信の前**に `8010`（`context.reason: "dpop_proof_required"`）で拒否する。
+   * **SDK は DPoP 鍵を持たず、既定の `createDpopProof` を組み立てない**（鍵の生成・保管・寿命は呼び出し側の責務）。
+   * `'haip'` 以外の値（`'HAIP'`・`'foo'` を含む）は黙って無視せず `3002`（`context.reason: "unknown_profile"`）で拒否する。
+   * 未指定は従来どおり（Bearer、または呼び出し側任意の DPoP）で、挙動は変わらない。own 限定で読む。
+   */
+  readonly profile?: 'haip';
   /**
    * 受領した VC の署名検証フック。
    *

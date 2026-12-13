@@ -32,7 +32,7 @@ async function catchRequestCNonce(fetchImpl: FetchLike): Promise<VericertsError 
 describe('requestCNonce の本文バイト上限', () => {
   it('上限以内の応答からは c_nonce を返す', async () => {
     const response = new Response(JSON.stringify({ c_nonce: 'abc' }), { status: 200 });
-    expect(await requestCNonce(NONCE_ENDPOINT, stubFetch(response))).toBe('abc');
+    expect(await requestCNonce(NONCE_ENDPOINT, stubFetch(response))).toEqual({ cNonce: 'abc' });
   });
 
   it('MAX_DOCUMENT_BYTES を超える本文は 8010（oversized_body）で拒否する', async () => {

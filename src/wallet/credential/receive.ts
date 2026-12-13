@@ -45,7 +45,7 @@ import { buildReceiveDeps } from './receive-deps.js';
  * `createDpopProof` / `verifyReceived` / `fetchImpl`）はプロトタイプメソッド・継承でも採用し、元の `opts` を
  * `this` に束縛して呼ぶ（グローバル `fetch` そのものには束縛しない）。純データ DI は own 限定で、
  * クラスのプロトタイプ値は採用しない。`signer` / `holderDid` / `keyId` は `opts` で上書きできない。
- * `ReceiveCredentialDeps` の 16 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
+ * `ReceiveCredentialDeps` の 17 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
  * と同じく `8010` / `invalid_receive_deps` で**拒否**する（`Wallet` は `resolveActiveHolder` の前）。
  */
 export async function receiveCredentialWith(

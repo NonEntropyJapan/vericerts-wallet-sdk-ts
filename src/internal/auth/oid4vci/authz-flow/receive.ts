@@ -19,10 +19,10 @@
  *    （AS mix-up 対策。欠落・不一致は Token Request の前に fail-closed）
  * 7. 認可コード + `code_verifier` で access_token / c_nonce 取得（`requestTokenAuthorizationCode`）
  * 8. JWT Proof 生成（`generateProofJWT`。`nonce` は Token Response の `c_nonce` → Nonce Endpoint →
- *    省略の順で解決し（`resolveProofNonce`）、`aud` は Credential Issuer Identifier）
+ *    省略の順で解決し（`resolveProofNonceAndDpopNonce`）、`aud` は Credential Issuer Identifier）
  * 9. Credential Endpoint から VC 受領（`requestCredential`。`token_type: "DPoP"` かつ
  *    `deps.createDpopProof` 指定時のみ、`credentialEndpoint` を `htu`、access_token を `ath` の
- *    元とする DPoP proof を載せる）
+ *    元とする DPoP proof を載せる。Nonce Endpoint が `DPoP-Nonce` を返していれば、その最初の proof の `nonce` に使う）
  *
  * スコープ外（別モジュール／別フェーズの責務）:
  * - Issuer Metadata / AS Metadata 取得によるエンドポイント解決（呼び出し側が `endpoints` で渡す。
@@ -76,7 +76,7 @@ import { generateProofJWT, requestCredential } from '../oid4vci.js';
 import { buildAuthorizationUrl } from '../oid4vci-authz-url.js';
 import { credentialRequestDpop } from '../oid4vci-credential-dpop.js';
 import { generatePkcePair } from '../oid4vci-pkce.js';
-import { resolveProofNonce } from '../oid4vci-proof-nonce.js';
+import { resolveProofNonceAndDpopNonce } from '../oid4vci-proof-nonce.js';
 import { pushAuthorizationRequest } from '../par/index.js';
 import { requestTokenAuthorizationCode } from '../token/oid4vci-token.js';
 import type { ResolvedFlowDeps } from './deps.js';
@@ -216,13 +216,14 @@ export async function receiveCredentialViaAuthorizationCode(
 
   // 8. JWT Proof。`nonce` は Token Response の `c_nonce`（旧 Draft）→ Nonce Endpoint →
   //    省略の順。`aud` は Credential Issuer Identifier（OID4VCI 1.0 §8.2.1.1）。
+  const { nonce, dpopNonce } = await resolveProofNonceAndDpopNonce(
+    token.cNonce,
+    ownProperty<string>(endpoints, 'nonceEndpoint'),
+    resolved.fetchImpl,
+  );
   const proofJwt = generateProofJWT(
     {
-      nonce: await resolveProofNonce(
-        token.cNonce,
-        ownProperty<string>(endpoints, 'nonceEndpoint'),
-        resolved.fetchImpl,
-      ),
+      nonce,
       audience: opts.credentialIssuer,
       issuer: resolved.holderDid,
       keyId: resolved.keyId,
@@ -241,6 +242,8 @@ export async function receiveCredentialViaAuthorizationCode(
     token.accessToken,
     endpoints.credentialEndpoint,
     resolved.createDpopProof,
+    // Nonce Endpoint の `DPoP-Nonce` は、Credential Endpoint への最初の proof から載せる。
+    dpopNonce,
   );
   return requestCredential({
     credentialEndpoint: endpoints.credentialEndpoint,

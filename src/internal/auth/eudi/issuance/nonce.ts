@@ -33,6 +33,7 @@ import { isPublicHttpsUrl, isRedirectedResponse } from '../../../http/public-htt
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../../prototype-safety/parse-json.js';
+import { isDpopNonceValue } from '../../oid4vci/dpop-nonce/index.js';
 
 /** Nonce Endpoint 要求のタイムアウト（ミリ秒）。受領経路の他要求と揃えて 10 秒。 */
 const NONCE_REQUEST_TIMEOUT_MS = 10_000;
@@ -47,21 +48,37 @@ function nonceFailure(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.TOKEN_REQUEST_FAILED, { context: { reason } });
 }
 
+/** Nonce Endpoint の応答から取り出した値。 */
+export interface NonceEndpointResult {
+  /** AS が払い出した `c_nonce`。 */
+  readonly cNonce: string;
+  /**
+   * 応答の `DPoP-Nonce` ヘッダ（RFC 9449 §8 / §9）。あり、かつ `nonce-value` の形（`isDpopNonceValue`）のときだけ。
+   * 形が不正なら無いものとして扱う（拒否はしない）。Credential Endpoint への**最初の** DPoP proof の `nonce` に使う。
+   */
+  readonly dpopNonce?: string;
+}
+
 /**
- * Nonce Endpoint から `c_nonce` を取得する。
+ * Nonce Endpoint から `c_nonce`（と、あれば `DPoP-Nonce`）を取得する。
+ *
+ * Nonce Endpoint への要求自体には DPoP proof を付けない（OID4VCI 1.0 §7 は無認証で、HAIP も proof を要求しない）。
  *
  * `clearTimeout` は**本文を読み終えてから**行う（応答ヘッダだけ先に返して本文を引き延ばす
  * 相手に無限に待たされないため。`credential/json-schema/fetch-document.ts` と同じ方針）。
  *
  * @param nonceEndpoint Issuer Metadata の `nonce_endpoint`（HTTPS の絶対 URL）。
  * @param fetchImpl HTTP 呼び出しの差し替えシーム。省略時はグローバル `fetch`。
- * @returns AS が払い出した `c_nonce`。
+ * @returns AS が払い出した `c_nonce` と、あれば応答の `DPoP-Nonce`。
  * @throws 非 HTTPS / 通信失敗 / タイムアウト / 非 2xx / リダイレクト降格 / 本文の上限超過 /
  *         JSON 不正 / `c_nonce` 欠落の場合（VericertsError、code `8010`）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
-export async function requestCNonce(nonceEndpoint: string, fetchImpl?: FetchLike): Promise<string> {
+export async function requestCNonce(
+  nonceEndpoint: string,
+  fetchImpl?: FetchLike,
+): Promise<NonceEndpointResult> {
   if (!isPublicHttpsUrl(nonceEndpoint)) {
     throw nonceFailure('non_https_nonce_endpoint');
   }
@@ -119,7 +136,9 @@ export async function requestCNonce(nonceEndpoint: string, fetchImpl?: FetchLike
     if (!isNonBlankString(cNonce)) {
       throw nonceFailure('missing_c_nonce');
     }
-    return cNonce;
+    // 無い・形が不正な `DPoP-Nonce` は使わない（チャレンジ応答と同じ検査。宛先が選べる値のため）。
+    const dpopNonce = response.headers.get('DPoP-Nonce');
+    return dpopNonce !== null && isDpopNonceValue(dpopNonce) ? { cNonce, dpopNonce } : { cNonce };
   } finally {
     clearTimeout(timer);
     // 本文を読まずに throw した経路が接続を掴んだまま残らないようにする（読了後は no-op）。

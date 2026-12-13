@@ -23,6 +23,8 @@ import {
   ownProperty,
 } from '../../../prototype-safety/own-property.js';
 import { readFinalCredentialRequest } from '../../oid4vci/credential-wire/request-body.js';
+import type { DpopProofFactory } from '../../oid4vci/oid4vci-credential-dpop.js';
+import { resolveReceiveProfile } from '../../oid4vci/receive-profile.js';
 import type { ReceiveDeps } from './types.js';
 
 /** `deps` から読み出した、受領フローが実際に使う値の組。 */
@@ -44,6 +46,11 @@ export interface ResolvedDeps {
   readonly metrics: Metrics | undefined;
   /** `credentialRequestVersion: '1.0'` のとき `true`（`credential_configuration_id` 形で送る）。 */
   readonly finalCredentialRequest: boolean;
+  /**
+   * DPoP proof 生成関数（未指定なら `undefined`）。取り出し元 `deps` をレシーバに束ね直してあるので、そのまま呼んでよい。
+   * `profile: 'haip'` のときは関数であることが確認済み。
+   */
+  readonly createDpopProof: DpopProofFactory | undefined;
 }
 
 /**
@@ -92,12 +99,33 @@ export function resolveReceiveDeps(deps: ReceiveDeps): ResolvedDeps {
             nonce,
           )
       : undefined;
+  // `createDpopProof` は関数値の DI なのでプロトタイプメソッドも採用し、取り出し元をレシーバに束ね直す。
+  // `profile: 'haip'` の検査（未知の値の拒否・`createDpopProof` 必須）は通信の前、つまり本関数で行う。
+  const dpop = nonObjectPrototypeProperty<unknown>(deps, 'createDpopProof');
+  resolveReceiveProfile(deps, dpop);
+  if (dpop !== undefined && typeof dpop !== 'function') {
+    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, {
+      context: { reason: 'invalid_receive_deps' },
+    });
+  }
+  const createDpopProof =
+    dpop === undefined
+      ? undefined
+      : (htu: string, ctx?: Parameters<DpopProofFactory>[1]): string =>
+          (
+            dpop as (
+              this: ReceiveDeps,
+              htu: string,
+              ctx?: Parameters<DpopProofFactory>[1],
+            ) => string
+          ).call(deps, htu, ctx);
   return {
     signer,
     holderDid,
     keyId,
     fetchImpl: bindInjectedFetch(deps, 'fetchImpl'),
     buildClientAttestation,
+    createDpopProof,
     metrics: nonObjectPrototypeProperty<Metrics>(deps, 'metrics'),
     finalCredentialRequest: readFinalCredentialRequest(
       deps,
