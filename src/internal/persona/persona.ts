@@ -71,6 +71,11 @@ export type CreateDidFn = CreateDidKeyFn;
 const PERSONA_KEY_PREFIX = 'persona/';
 /** storage 上でアクティブペルソナ id を保存するキー。 */
 const ACTIVE_PERSONA_KEY = 'persona/active';
+/**
+ * storage 上で「公開を始めた index の最大値」を保存するキー（10 進の整数文字列）。保存済みペルソナとは別に持つ。
+ * `persona/` の配下に置かない（`listPersonas` がメタデータとして読まない）。seed 由来なので seed 差し替え時に消す（`reset.ts`）。
+ */
+export const USED_INDEX_KEY = 'persona-used-index';
 
 /**
  * ペルソナ（サブ DID）管理クラス。HD 派生・did:key 生成・永続化を統合する。
@@ -169,9 +174,18 @@ export class PersonaManager {
    * `createPersona` などの採番（index 省略時）から外れる。保存は `fn` の中で `registerImportedPersona` を呼ぶ
    * （この排他区間は `saveBuilt` のロックとは別）。単一プロセス内のみ。
    *
-   * @throws 別の排他区間が進行中（`2008`）、`fn` の失敗（そのまま伝播。index の確保は解除される）。
+   * `fn` は、外部へ公開する（取り消せない書き込みを始める）直前に、渡された `markIndexUsed` を呼んで index を
+   * 「使用済み」にする。使用済みの index は、保存済みペルソナとは別に永続化する「使用済みの最大 index」へ記録され、
+   * `fn` が失敗しても戻らない（以後の採番は、保存済みペルソナの最大 index と使用済みの最大 index の大きい方の次へ進む）。
+   * 公開した可能性がある index を使い回すと、別の DID に同じ wallet 鍵が載るため。公開の前に失敗した（`markIndexUsed` を
+   * 呼ばなかった）index は、確保が解除されて次の作成が同じ index を再利用する。`markIndexUsed` の記録に失敗したら
+   * 例外を投げるので、`fn` は公開に進まない。
+   *
+   * @throws 別の排他区間が進行中（`2008`）、`fn` の失敗（そのまま伝播。使用済みにしていない index の確保は解除される）。
    */
-  async withExclusiveCreation<T>(fn: (index: number) => Promise<T>): Promise<T> {
+  async withExclusiveCreation<T>(
+    fn: (index: number, markIndexUsed: () => Promise<void>) => Promise<T>,
+  ): Promise<T> {
     const result = await this.exclusiveLock.tryRun(PERSONA_KEY_PREFIX, async () => {
       // 採番と確保は同じロック内で行う（間に `createPersona` の採番が入らない）。
       const index = await this.createLock.run(PERSONA_KEY_PREFIX, async () => {
@@ -179,7 +193,7 @@ export class PersonaManager {
         return this.reservedIndex;
       });
       try {
-        return await fn(index);
+        return await fn(index, () => this.recordUsedIndex(index));
       } finally {
         this.reservedIndex = undefined;
       }
@@ -190,6 +204,28 @@ export class PersonaManager {
       });
     }
     return result.value;
+  }
+
+  /** 保存済みの「使用済みの最大 index」を読む（未記録は `undefined`）。破損は `2005`（fail closed）。 */
+  private async readUsedIndex(): Promise<number | undefined> {
+    const stored = await this.storage.get(USED_INDEX_KEY);
+    if (stored === null) {
+      return undefined;
+    }
+    const text = new TextDecoder().decode(stored);
+    const value = Number(text);
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(value)) {
+      throw new VericertsError(ErrorCodes.PERSONA_NOT_FOUND);
+    }
+    return value;
+  }
+
+  /** `index` を「使用済み」として永続化する（既に大きい値があれば下げない）。 */
+  private async recordUsedIndex(index: number): Promise<void> {
+    const current = await this.readUsedIndex();
+    if (current === undefined || index > current) {
+      await this.storage.set(USED_INDEX_KEY, new TextEncoder().encode(String(index)));
+    }
   }
 
   /** メタデータの組み立て → 保存を、採番・重複検査と同じロック内で行う（作成・復元・取り込みで共通）。 */
@@ -292,18 +328,19 @@ export class PersonaManager {
   /**
    * 既存メタデータから次に採番すべきペルソナ index（最大 index + 1）を算出する。
    *
-   * 既存ゼロ件なら 0 を返す。`withExclusiveCreation` が確保中の index があれば、それより後ろから採番する。
+   * 既存ゼロ件で、使用済みの index も確保中の index も無ければ 0 を返す。`withExclusiveCreation` が確保中の index と、
+   * 使用済みの最大 index（保存済みペルソナとは別に記録。公開後に失敗した index を含む）があれば、それらより後ろから採番する。
    *
    * @returns 次のペルソナ index。
    */
   private async nextIndex(): Promise<number> {
     const personas = await this.listPersonas();
-    const reserved = this.reservedIndex;
-    if (personas.length === 0) {
-      return reserved === undefined ? 0 : reserved + 1;
-    }
-    const maxIndex = personas.reduce((max, persona) => Math.max(max, persona.index), 0);
-    return Math.max(maxIndex, reserved ?? 0) + 1;
+    const taken = [
+      ...personas.map((persona) => persona.index),
+      this.reservedIndex,
+      await this.readUsedIndex(),
+    ].filter((index): index is number => index !== undefined);
+    return taken.length === 0 ? 0 : taken.reduce((max, index) => Math.max(max, index)) + 1;
   }
 
   /**

@@ -20,9 +20,13 @@
  */
 
 import type { Storage } from '../storage-port.js';
+import { USED_INDEX_KEY } from './persona.js';
 
-/** seed 由来のペルソナ状態を保持する storage キーの prefix（`persona/active` は `persona/` 配下）。 */
-const SEED_BOUND_PERSONA_PREFIXES = ['persona/'] as const;
+/**
+ * seed 由来のペルソナ状態を保持する storage キーの prefix（`persona/active` は `persona/` 配下）。
+ * `persona-used-index`（公開を始めた index の最大値。wallet 鍵の導出位置なので seed に紐づく）も消す。
+ */
+const SEED_BOUND_PERSONA_PREFIXES = ['persona/', USED_INDEX_KEY] as const;
 
 /**
  * 旧 seed 由来のペルソナ状態（ペルソナ・アクティブ指定）を全て削除する。Pseudonym 破棄マーカーは

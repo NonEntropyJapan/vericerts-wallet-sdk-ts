@@ -22,6 +22,11 @@
  * 公開した可能性がある失敗（送達不明・事後検証の不一致・保存の失敗）は、エラーの `context` に `did` と `index` を含める
  * （復旧は同じ index の seed 鍵で `importPersonaFromDid`。冪等）。公開の前の失敗には DID は無い。
  *
+ * 公開（6.）を始めた後に失敗したら、その index は二度と使わない（保存済みペルソナとは別に「使用済みの最大 index」を記録し、
+ * 次の作成は次の番号・別の wallet 鍵へ進む）。**再作成の前に、復旧の import（同じ index の seed 鍵で `importPersonaFromDid`）を
+ * 済ませる**こと。再作成しても失敗した DID は保存されず、wallet は公開済みの DID を見失う。公開の前の失敗（入力不正・承認拒否・
+ * 署名失敗など）は index を消費せず、次の作成は同じ index を再利用する。
+ *
  * セキュリティ上の注意: 公開した可能性がある失敗の `context` だけが DID を含む（公開済みの識別子）。鍵・署名・操作の内容は含めない。
  */
 
@@ -347,7 +352,7 @@ export async function createPlcPersonaWith(
   timing: CreatePlcPersonaTiming,
 ): Promise<CreatePlcPersonaResult> {
   const { rotationKeys, signerKey, signer, label, approve, directory } = readInput(input);
-  return deps.personas.withExclusiveCreation(async (index) => {
+  return deps.personas.withExclusiveCreation(async (index, markIndexUsed) => {
     const walletKey = await deriveWalletKey(deps, index);
     const genesis: PlcOperationData = {
       rotationKeys,
@@ -376,6 +381,8 @@ export async function createPlcPersonaWith(
     }
 
     const { did, operation } = await createDidPlc({ data, signer, signerKey });
+    // 公開を始める前に index を使用済みにする。以後の失敗（送達不明・事後検証・保存）では、この index を二度と使わない。
+    await markIndexUsed();
     await deliver(did, operation, directory, timing, index);
     let kid: string;
     try {
@@ -408,7 +415,8 @@ export async function createPlcPersonaWith(
  *         GDPR Art.9 属性を含む（`10601`）、署名が不正・事後検証の不一致（`2010`）、取得・公開の失敗（`2003`）、
  *         保存・照合の失敗（`2017` ほか）。公開した可能性がある失敗（`context.reason`: `plc_submit_unconfirmed` /
  *         `plc_post_verification_failed` / `plc_persona_not_saved`）は `context.did` と `context.index` を含み、
- *         復旧は同じ index の seed 鍵で `importPersonaFromDid`（冪等）。
+ *         復旧は同じ index の seed 鍵で `importPersonaFromDid`（冪等）。公開後に失敗したら、再作成の前に復旧の import を行う
+ *         （その index は以後使われず、再作成は次の index になる）。
  */
 export function createPlcPersona(
   deps: ImportPersonaDeps,

@@ -11,6 +11,7 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import { createDidKey } from '../../identity/method-key.js';
 import { KeyManager } from '../../keymanager/keymanager.js';
 import { PersonaManager } from '../persona.js';
+import { clearSeedBoundPersonaState } from '../reset.js';
 import type { ImportPersonaInput } from '../types.js';
 
 const TEST_MNEMONIC =
@@ -128,5 +129,60 @@ describe('PersonaManager.withExclusiveCreation', () => {
     expect(other.index).toBe(1);
     gate.resolve();
     await pending;
+  });
+});
+
+describe('PersonaManager.withExclusiveCreation の使用済み index', () => {
+  it('markIndexUsed した index は、fn が失敗しても戻らず、以後の採番（createPersona を含む）が避ける', async () => {
+    const manager = await newManager();
+    await expect(
+      manager.withExclusiveCreation(async (_index, markIndexUsed) => {
+        await markIndexUsed();
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    expect(await manager.listPersonas()).toEqual([]);
+    expect(await manager.withExclusiveCreation(async (index) => index)).toBe(1);
+    expect((await manager.createPersona()).index).toBe(1);
+  });
+
+  it('使用済みの記録は保存済みペルソナの最大 index とは別で、大きい方の次へ進む（永続化され、新しいインスタンスでも有効）', async () => {
+    const km = new KeyManager();
+    await km.importMnemonic(TEST_MNEMONIC);
+    const storage = new MemoryStorage();
+    const first = new PersonaManager(km, storage, createDidKey);
+    await first.createPersona();
+    await first.createPersona();
+    await expect(
+      first.withExclusiveCreation(async (index, markIndexUsed) => {
+        expect(index).toBe(2);
+        await markIndexUsed();
+        throw new Error('boom');
+      }),
+    ).rejects.toThrow('boom');
+    const second = new PersonaManager(km, storage, createDidKey);
+    expect(await second.withExclusiveCreation(async (index) => index)).toBe(3);
+  });
+
+  it('seed 由来の状態の掃除で使用済みの記録も消え、採番は 0 に戻る', async () => {
+    const km = new KeyManager();
+    await km.importMnemonic(TEST_MNEMONIC);
+    const storage = new MemoryStorage();
+    const manager = new PersonaManager(km, storage, createDidKey);
+    await manager.withExclusiveCreation(async (_index, markIndexUsed) => markIndexUsed());
+    expect(await manager.withExclusiveCreation(async (index) => index)).toBe(1);
+    await clearSeedBoundPersonaState(storage);
+    expect(await manager.withExclusiveCreation(async (index) => index)).toBe(0);
+  });
+
+  it('使用済みの記録が壊れていたら、採番せず 2005 で止まる', async () => {
+    const km = new KeyManager();
+    await km.importMnemonic(TEST_MNEMONIC);
+    const storage = new MemoryStorage();
+    await storage.set('persona-used-index', new TextEncoder().encode('x'));
+    const manager = new PersonaManager(km, storage, createDidKey);
+    await expect(manager.createPersona()).rejects.toMatchObject({
+      code: ErrorCodes.PERSONA_NOT_FOUND,
+    });
   });
 });

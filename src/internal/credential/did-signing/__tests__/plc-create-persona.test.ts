@@ -558,8 +558,12 @@ describe('createPlcPersona', () => {
         {
           get: (key) => memory.get(key),
           list: (prefix) => memory.list(prefix),
-          set: async () => {
-            throw new Error('disk full');
+          // ペルソナの保存だけ失敗させる（使用済み index の記録は公開の前に成功する）。
+          set: async (key, value) => {
+            if (key.startsWith('persona/')) {
+              throw new Error('disk full');
+            }
+            await memory.set(key, value);
           },
         },
         createDidKey,
@@ -586,6 +590,77 @@ describe('createPlcPersona', () => {
           kid: `${did}#vericerts`,
         }),
       ).rejects.toMatchObject({ code: ErrorCodes.PERSONA_ALREADY_EXISTS });
+    });
+  });
+
+  describe('失敗後の再作成と index', () => {
+    /** 承認に渡された index と wallet 鍵（`didKey`）を記録する。 */
+    function recordingApprove() {
+      const seen: { index: number; didKey: string }[] = [];
+      const approve = (request: { index: number; walletKey: { didKey: string } }) => {
+        seen.push({ index: request.index, didKey: request.walletKey.didKey });
+        return true;
+      };
+      return { seen, approve };
+    }
+
+    it('公開後に失敗したら、再作成は次の index・別の wallet 鍵になる（失敗した index は二度と使わない）', async () => {
+      const { deps, input, directory, world } = await setup({ posts: ['lost', 'lost', 'lost'] });
+      const { seen, approve } = recordingApprove();
+      const error = await failure(createPlcPersonaWith(deps, { ...input, approve }, FAST));
+      expect(error.context).toMatchObject({ reason: 'plc_submit_unconfirmed', index: 0 });
+      expect(await world.personas.listPersonas()).toEqual([]);
+
+      const retry = await createPlcPersonaWith(deps, { ...input, approve }, FAST);
+      expect(retry.persona.index).toBe(1);
+      expect(retry.plc.did).not.toBe(error.context?.did);
+      expect(seen.map((s) => s.index)).toEqual([0, 1]);
+      expect(seen[1]?.didKey).not.toBe(seen[0]?.didKey);
+      // 2 回目の公開に載った wallet 鍵は、1 回目と違う。
+      const walletKeys = directory.posts.map(
+        (post) => (post.verificationMethods as Record<string, string>).vericerts,
+      );
+      expect(walletKeys.at(-1)).toBe(seen[1]?.didKey);
+      expect(walletKeys.at(-1)).not.toBe(seen[0]?.didKey);
+    });
+
+    it('事後検証の失敗でも、失敗した index は再作成で使われない', async () => {
+      const { deps, input, world } = await setup({ hideGets: 100 });
+      const { seen, approve } = recordingApprove();
+      const error = await failure(createPlcPersonaWith(deps, { ...input, approve }, FAST));
+      expect(error.context).toMatchObject({ reason: 'plc_post_verification_failed', index: 0 });
+      const retry = await createPlcPersonaWith(deps, { ...input, approve }, FAST).then(
+        () => undefined,
+        (e: unknown) => e as VericertsError,
+      );
+      expect(retry?.context?.index).toBe(1);
+      expect(seen.map((s) => s.index)).toEqual([0, 1]);
+      expect(await world.personas.listPersonas()).toEqual([]);
+    });
+
+    it('公開の前に失敗（承認拒否）したら、再作成は同じ index・同じ wallet 鍵を再利用する', async () => {
+      const { deps, input, directory } = await setup();
+      const { seen, approve } = recordingApprove();
+      const error = await failure(
+        createPlcPersonaWith(
+          deps,
+          {
+            ...input,
+            approve: (request) => {
+              approve(request);
+              return false;
+            },
+          },
+          FAST,
+        ),
+      );
+      expect(error.context?.reason).toBe('plc_approval_denied');
+      expect(directory.posts).toHaveLength(0);
+
+      const retry = await createPlcPersonaWith(deps, { ...input, approve }, FAST);
+      expect(retry.persona.index).toBe(0);
+      expect(seen.map((s) => s.index)).toEqual([0, 0]);
+      expect(seen[1]?.didKey).toBe(seen[0]?.didKey);
     });
   });
 
