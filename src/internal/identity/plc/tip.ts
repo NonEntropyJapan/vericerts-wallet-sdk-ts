@@ -7,6 +7,7 @@
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import { nonObjectPrototypeProperty, ownProperty } from '../../prototype-safety/own-property.js';
 import { verifyAuditLog } from './audit-log.js';
 import { assertPlcDid } from './did.js';
 import { DEFAULT_PLC_DIRECTORY_URL, directoryBase, getDirectoryJson } from './directory.js';
@@ -32,10 +33,15 @@ export async function fetchVerifiedTip(
   options: { directoryUrl?: string; fetchFn?: typeof fetch } = {},
 ): Promise<PlcTip> {
   assertPlcDid(did);
-  const base = directoryBase(options.directoryUrl ?? DEFAULT_PLC_DIRECTORY_URL);
+  const base = directoryBase(
+    ownProperty<string>(options, 'directoryUrl') ?? DEFAULT_PLC_DIRECTORY_URL,
+  );
   const tip = verifyAuditLog(
     did,
-    await getDirectoryJson(`${base}/${did}/log/audit`, options.fetchFn),
+    await getDirectoryJson(
+      `${base}/${did}/log/audit`,
+      nonObjectPrototypeProperty<typeof fetch>(options, 'fetchFn'),
+    ),
   );
   if (tip.data === undefined) {
     throw new VericertsError(ErrorCodes.INVALID_DID, { context: { reason: 'plc_deactivated' } });

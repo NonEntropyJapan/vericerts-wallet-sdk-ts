@@ -14,6 +14,7 @@ import { p256 } from '@noble/curves/nist.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { hex } from '@scure/base';
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { DIDDocument, PublicKeyJwk } from '../did.js';
 import { jwkToUncompressedPublicKey } from '../jwt/jwk-key.js';
 import { createDidKey } from '../method-key.js';
@@ -54,7 +55,7 @@ export function walletKeyFromJwk(publicKeyJwk: PublicKeyJwk): PlcWalletKey {
     });
     const compressed = p256.Point.fromBytes(uncompressed).toBytes(true);
     return {
-      didKey: createDidKey('P-256', compressed).id,
+      didKey: ownProperty<string>(createDidKey('P-256', compressed), 'id') as string,
       fingerprint: hex.encode(sha256(compressed)),
     };
   } catch {
@@ -105,7 +106,9 @@ export function withWalletKey(
 }
 
 function references(entries: DIDDocument['authentication'], id: string): boolean {
-  return entries.some((entry) => (typeof entry === 'string' ? entry : entry.id) === id);
+  return entries.some(
+    (entry) => (typeof entry === 'string' ? entry : ownProperty<string>(entry, 'id')) === id,
+  );
 }
 
 /**
@@ -122,15 +125,16 @@ export function assertWalletKeyPublished(
 ): string {
   const kid = `${did}#${WALLET_KEY_NAME}`;
   const published =
-    document.id === did &&
-    document.verificationMethod.some(
+    ownProperty<string>(document, 'id') === did &&
+    ownProperty<DIDDocument['verificationMethod']>(document, 'verificationMethod')?.some(
       (method) =>
-        method.id === kid &&
-        method.controller === did &&
-        method.publicKeyMultibase === walletKey.didKey.slice('did:key:'.length),
-    ) &&
-    references(document.authentication, kid) &&
-    references(document.assertionMethod, kid);
+        ownProperty<string>(method, 'id') === kid &&
+        ownProperty<string>(method, 'controller') === did &&
+        ownProperty<string>(method, 'publicKeyMultibase') ===
+          walletKey.didKey.slice('did:key:'.length),
+    ) === true &&
+    references(ownProperty<DIDDocument['authentication']>(document, 'authentication') ?? [], kid) &&
+    references(ownProperty<DIDDocument['assertionMethod']>(document, 'assertionMethod') ?? [], kid);
   if (!published) {
     throw new VericertsError(ErrorCodes.DID_DOC_INVALID, {
       context: { reason: 'plc_wallet_key_not_published' },
