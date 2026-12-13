@@ -63,6 +63,7 @@ import {
 } from '../../internal/prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
+import { type RecordCredentialReceived, sdJwtReceivedInput } from '../received-log.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
 import { buildPresentDeps, buildReceiveDeps, type EudiDepsContext } from './deps.js';
 import {
@@ -140,6 +141,7 @@ export class EudiFacade {
    * @param rpTrustAnchors RP Access Certificate の Trust Anchor（未設定なら参照形式の提示要求は `8030`。`rp-trust.ts`）。
    * @param signing 取り込んだ DID のペルソナで署名するための Resolver・外部秘密鍵の提供元。
    * @param dashboardLog Transaction Data の同意を記録する Dashboard ログ（未指定なら `transaction_data` を持つ提示は `10403`）。
+   * @param recordReceived 受領した PID / (Q)EAA を `credentialReceived` として記録する関数（best-effort。未指定なら記録しない）。
    */
   constructor(
     private readonly personas: PersonaManager,
@@ -153,6 +155,7 @@ export class EudiFacade {
     rpTrustAnchors?: readonly QtspServiceCertificate[],
     private readonly signing?: ActiveSignerOptions,
     dashboardLog?: Pick<DashboardLog, 'append'>,
+    private readonly recordReceived?: RecordCredentialReceived,
   ) {
     this.depsContext = {
       personas,
@@ -249,6 +252,8 @@ export class EudiFacade {
         this.issuerTrust,
         opts,
       );
+      // 保持の前後を問わず記録の失敗は受領を失敗させない（`recordReceived` は reject しない）。
+      await this.recordReceived?.(() => sdJwtReceivedInput(pid.raw, pid.vct));
       this.storedPid = pid;
       return pid;
     });
@@ -284,6 +289,7 @@ export class EudiFacade {
       this.issuerTrust,
       opts,
     );
+    await this.recordReceived?.(() => sdJwtReceivedInput(eaa.raw, eaa.vct));
     this.storedEaas.push(eaa);
     return eaa;
   }
