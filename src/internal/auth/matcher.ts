@@ -39,6 +39,7 @@ import { decodeCompactJws } from '../credential/vc/jws.js';
 import type { VerifiableCredential } from '../credential/vc/vc.js';
 import { toFrozenSetView } from '../prototype-safety/frozen-set.js';
 import { ownProperty } from '../prototype-safety/own-property.js';
+import { authorityKeyIdsFromCompactJws, authorityKeyIdsFromHeader } from './authority-key-ids.js';
 import { createDcqlWorkBudget } from './dcql/budget.js';
 import {
   type CredentialMatch,
@@ -100,18 +101,28 @@ export const SD_JWT_VC_FORMATS: ReadonlySet<string> = toFrozenSetView(
  * 正規化クレデンシャルを渡す必要がある。既定は `jwt_vc_json` で、引数を省略した既存の呼び出し側の
  * 挙動は変わらない。
  *
+ * `raw`（保持 VC の原本のコンパクト JWS）を渡すと、JWS ヘッダ `x5c` の各証明書の Authority Key Identifier を
+ * `authorityKeyIds` に載せ、DCQL `trusted_authorities`（`aki`）が評価できるようになる。`raw` を省略した
+ * 場合（`VerifiableCredential` オブジェクトには `x5c` が無い）は `authorityKeyIds` を持たず、`aki` 条件には
+ * 一致しない。`raw` の形式不正は例外にせず AKI なしへ倒す。署名検証は行わず、`x5c` も再検証しない
+ * （信頼判定は受領時に完了している前提。AKI は一致判定の絞り込みにだけ使う）。
+ *
  * @param vc W3C VerifiableCredential。
  * @param format この VC を提示する際の DCQL format ラベル（既定 `jwt_vc_json`）。
+ * @param raw この VC の原本（コンパクト JWS）。`aki` 条件の評価にだけ使う。
  * @returns 指定 format の正規化クレデンシャル。
  */
 export function toQueryableFromVc(
   vc: VerifiableCredential,
   format: typeof FORMAT_JWT_VC | typeof FORMAT_JWT_VC_JSON_LD = FORMAT_JWT_VC,
+  raw?: string,
 ): QueryableCredential {
+  const authorityKeyIds = typeof raw === 'string' ? authorityKeyIdsFromCompactJws(raw) : [];
   return {
     id: ownProperty<string>(vc, 'id') ?? '',
     format,
     claims: vc as unknown as Readonly<Record<string, unknown>>,
+    ...(authorityKeyIds.length > 0 ? { authorityKeyIds } : {}),
   };
 }
 
@@ -137,6 +148,9 @@ export function toQueryableFromVc(
  * という設計意図が達成できない。
  *
  * KB-JWT の有無は評価に影響しないため無視する。署名検証は本モジュールのスコープ外。
+ *
+ * Issuer-signed JWT の JWS ヘッダ `x5c` の各証明書の Authority Key Identifier を `authorityKeyIds` に載せる
+ * （DCQL `trusted_authorities` の `aki` 用。`x5c` が無い・壊れている場合は載せない）。`x5c` は再検証しない。
  *
  * 失敗面の契約: 本関数は保持クレデンシャルを 1 件ずつ正規化する公開 API であり、呼び出し側は
  * 通常クレデンシャル一覧を map する。形式不正（`parseSdJwt` / `decodeCompactJws` 由来）、受理
@@ -168,12 +182,14 @@ export function toQueryableFromSdJwt(sdJwt: string): QueryableCredential {
 
   const vct = typeof payload.vct === 'string' ? payload.vct : undefined;
   const id = typeof payload.jti === 'string' ? payload.jti : '';
+  const authorityKeyIds = authorityKeyIdsFromHeader(header);
 
   return {
     id,
     format,
     ...(vct !== undefined ? { vct } : {}),
     claims,
+    ...(authorityKeyIds.length > 0 ? { authorityKeyIds } : {}),
   };
 }
 

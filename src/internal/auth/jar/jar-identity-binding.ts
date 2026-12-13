@@ -49,7 +49,7 @@ export function requireIdentityBinding(
 }
 
 /** `x5c` 先頭証明書の SubjectAltName（URI 形式）の origin。取り出せなければ `undefined`。 */
-function subjectAltNameOrigin(leafDer: Uint8Array): string | undefined {
+export function subjectAltNameOrigin(leafDer: Uint8Array): string | undefined {
   let origin: string;
   try {
     origin = parseRpAccessCertificate(leafDer).identity.origin;

@@ -29,7 +29,12 @@
  */
 
 import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
-import type { PresentDeps, PresentOptions } from '../../internal/auth/eudi/presentation/index.js';
+import type {
+  PresentCallOptions,
+  PresentDeps,
+  PresentEAAOptions,
+  PresentOptions,
+} from '../../internal/auth/eudi/presentation/index.js';
 import {
   presentEAACredential,
   presentPIDCredential,
@@ -51,7 +56,10 @@ import type { PublicKeyJwk } from '../../internal/identity/did.js';
 import type { KeyManager } from '../../internal/keymanager/keymanager.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
 import type { PersonaManager } from '../../internal/persona/persona.js';
-import { ownProperty } from '../../internal/prototype-safety/own-property.js';
+import {
+  nonObjectPrototypeProperty,
+  ownProperty,
+} from '../../internal/prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
@@ -70,6 +78,27 @@ import {
   requireActiveWua,
   requireWua,
 } from './wua-holder.js';
+
+/**
+ * `presentPID` / `presentEAA` の `opts` から、呼び出しごとの提示オプションを取り出す。
+ *
+ * `onVerifierRedirect` は関数値の DI なので `nonObjectPrototypeProperty`（`Object.prototype` 由来の値は未注入として扱い、
+ * クラスの prototype メソッドは受理する）、`selection` は純データなので `ownProperty` で読む。鎖読みだと、
+ * 省略した正当な呼び出しが汚染された通知・選択を拾う。
+ */
+function presentCallOptions(
+  opts: PresentOptions | PresentEAAOptions | undefined,
+): PresentCallOptions {
+  const onVerifierRedirect = nonObjectPrototypeProperty<PresentCallOptions['onVerifierRedirect']>(
+    opts ?? {},
+    'onVerifierRedirect',
+  );
+  const selection = ownProperty<PresentCallOptions['selection']>(opts ?? {}, 'selection');
+  return {
+    ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
+    ...(selection !== undefined ? { selection } : {}),
+  };
+}
 
 /** EUDI API の委譲先。依存を束ねて `WalletImpl` を薄く保つ。 */
 export class EudiFacade {
@@ -224,8 +253,9 @@ export class EudiFacade {
         context: { reason: 'no_stored_credential' },
       });
     }
+    const call = presentCallOptions(opts);
     return withOid4vpResponseMetrics(this.metrics, async () =>
-      presentPIDCredential(requestURI, disclosedClaims, credential, await this.presentDeps()),
+      presentPIDCredential(requestURI, disclosedClaims, credential, await this.presentDeps(call)),
     );
   }
 
@@ -243,9 +273,14 @@ export class EudiFacade {
   }
 
   /** 保持している (Q)EAA を `vct` で選んで提示する。 */
-  async presentEAA(requestURI: string, vctFilter: string): Promise<VerifiablePresentation> {
+  async presentEAA(
+    requestURI: string,
+    vctFilter: string,
+    opts?: PresentEAAOptions,
+  ): Promise<VerifiablePresentation> {
+    const call = presentCallOptions(opts);
     return withOid4vpResponseMetrics(this.metrics, async () =>
-      presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps()),
+      presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps(call)),
     );
   }
 
@@ -288,9 +323,10 @@ export class EudiFacade {
   /**
    * 提示フローの依存を組み立てる（組み立て規則は `deps.ts`）。
    *
+   * @param call 呼び出しごとの提示オプション（`redirect_uri` の通知・`dcql_query` への選択）。
    * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
    */
-  private presentDeps(): Promise<PresentDeps> {
-    return buildPresentDeps(this.depsContext);
+  private presentDeps(call: PresentCallOptions): Promise<PresentDeps> {
+    return buildPresentDeps(this.depsContext, call);
   }
 }

@@ -23,6 +23,7 @@ import {
   presentDeps,
   RESPONSE_URI,
   submittedVpToken,
+  submittedVpTokenObject,
   VERIFIER_CLIENT_ID,
 } from './presentation-fixtures.js';
 
@@ -42,6 +43,7 @@ const OTHER_CREDENTIAL = encodeTx({ type: 'payment', credential_ids: ['other'], 
 function requestURI(opts: {
   transactionData?: readonly string[];
   dcqlIds?: readonly string[];
+  multiple?: boolean;
 }): string {
   const params = new URLSearchParams({
     response_type: 'vp_token',
@@ -54,7 +56,13 @@ function requestURI(opts: {
   const ids = opts.dcqlIds ?? ['pid'];
   params.set(
     'dcql_query',
-    JSON.stringify({ credentials: ids.map((id) => ({ id, format: 'dc+sd-jwt' })) }),
+    JSON.stringify({
+      credentials: ids.map((id) => ({
+        id,
+        format: 'dc+sd-jwt',
+        ...(opts.multiple === true ? { multiple: true } : {}),
+      })),
+    }),
   );
   if (opts.transactionData !== undefined) {
     params.set('transaction_data', JSON.stringify(opts.transactionData));
@@ -122,7 +130,7 @@ describe('transaction_data を KB-JWT へ束縛する', () => {
     expect(payload).not.toHaveProperty('transaction_data_hashes_alg');
   });
 
-  test('presentEAA: 一致する各 (Q)EAA の KB-JWT が同じ hashes を持つ', async () => {
+  test('presentEAA: multiple: true の要件で選んだ各 (Q)EAA の KB-JWT が同じ hashes を持つ', async () => {
     const stub = createSubmitStub();
     const second = {
       vct: EAA_VCT,
@@ -130,19 +138,37 @@ describe('transaction_data を KB-JWT へ束縛する', () => {
       raw: buildSdJwtVc(EAA_VCT, { degree: 'PhD' }),
     };
     await presentEAACredential(
-      requestURI({ transactionData: [PAYMENT] }),
+      requestURI({ transactionData: [PAYMENT], multiple: true }),
+      EAA_VCT,
+      [eaaCredential(), second],
+      {
+        ...presentDeps(stub.fetchImpl, [PAYMENT]),
+        selection: { credentials: [{ queryId: 'pid', credentialIndexes: [0, 1] }] },
+      },
+    );
+    const tokens = submittedVpTokenObject(stub.calls[0]).pid as string[];
+    expect(tokens).toHaveLength(2);
+    const expected = computeTransactionDataHashes(extractTransactionData([PAYMENT]));
+    for (const token of tokens) {
+      expect(kbPayload(token).transaction_data_hashes).toEqual(expected);
+    }
+  });
+
+  test('presentEAA: 選択が無ければ既定で先頭の (Q)EAA 1 件だけを提示する（multiple: true でも）', async () => {
+    const stub = createSubmitStub();
+    const second = {
+      vct: EAA_VCT,
+      claims: { degree: 'PhD' },
+      raw: buildSdJwtVc(EAA_VCT, { degree: 'PhD' }),
+    };
+    await presentEAACredential(
+      requestURI({ transactionData: [PAYMENT], multiple: true }),
       EAA_VCT,
       [eaaCredential(), second],
       presentDeps(stub.fetchImpl, [PAYMENT]),
     );
-    const tokens = JSON.parse(
-      new URLSearchParams(stub.calls[0]?.body ?? '').get('vp_token') ?? '[]',
-    );
-    expect(tokens).toHaveLength(2);
-    const expected = computeTransactionDataHashes(extractTransactionData([PAYMENT]));
-    for (const token of tokens as string[]) {
-      expect(kbPayload(token).transaction_data_hashes).toEqual(expected);
-    }
+    const tokens = submittedVpTokenObject(stub.calls[0]).pid as string[];
+    expect(tokens).toHaveLength(1);
   });
 
   test('consentedTransactionData が署名対象の要求と同一なら通り、1 件でも違えば 10402 で署名・送信しない', async () => {
@@ -227,18 +253,21 @@ describe('束縛できない transaction_data は署名せず fail-closed', () =
     expect(stub.calls).toHaveLength(0);
   });
 
-  test('DCQL が複数要件で提示と要件 id を決められない要求は 8035', async () => {
+  test('複数要件の DCQL は提示計画が要件 id ごとに提示し、取引は credential_ids が指す要件の提示にだけ束縛する', async () => {
     const stub = createSubmitStub();
-    const error = await rejection(
-      presentPIDCredential(
-        requestURI({ transactionData: [PAYMENT], dcqlIds: ['pid', 'other'] }),
-        [],
-        pidCredential(),
-        presentDeps(stub.fetchImpl, [PAYMENT]),
-      ),
+    await presentPIDCredential(
+      requestURI({ transactionData: [PAYMENT], dcqlIds: ['pid', 'other'] }),
+      [],
+      pidCredential(),
+      presentDeps(stub.fetchImpl, [PAYMENT]),
     );
-    expectCode(error, ErrorCodes.PRESENTATION_SUBMIT_FAILED);
-    expect(stub.calls).toHaveLength(0);
+    const token = submittedVpTokenObject(stub.calls[0]);
+    expect(Object.keys(token).sort()).toEqual(['other', 'pid']);
+    // PAYMENT の credential_ids は ['pid']。'other' の提示には束縛されない。
+    expect(kbPayload(token.pid as string).transaction_data_hashes).toEqual(
+      computeTransactionDataHashes(extractTransactionData([PAYMENT])),
+    );
+    expect(kbPayload(token.other as string)).not.toHaveProperty('transaction_data_hashes');
   });
 
   test('type / credential_ids が不正な transaction_data は 8030', async () => {

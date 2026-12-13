@@ -71,3 +71,22 @@ describe('presentationRequestOptions: OIDF / ARF Trust Anchor の転送', () => 
     expect(options.arfTrustAnchor).toBeUndefined();
   });
 });
+
+describe('presentationRequestOptions: bindX509HashResponseUriToSanOrigin の転送', () => {
+  it('jarTrust に設定した値が戻り値に載る（転送し忘れると黙って締めが外れる）', () => {
+    const options = expectDefined(
+      presentationRequestOptions(
+        deps({ trustAnchors: [], bindX509HashResponseUriToSanOrigin: true }),
+      ),
+    );
+
+    expect(options.bindX509HashResponseUriToSanOrigin).toBe(true);
+  });
+
+  it('未設定なら own プロパティとして undefined が載る', () => {
+    const options = expectDefined(presentationRequestOptions(deps({ trustAnchors: [] })));
+
+    expect(Object.hasOwn(options, 'bindX509HashResponseUriToSanOrigin')).toBe(true);
+    expect(options.bindX509HashResponseUriToSanOrigin).toBeUndefined();
+  });
+});

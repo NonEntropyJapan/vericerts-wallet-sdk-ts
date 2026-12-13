@@ -1560,6 +1560,7 @@
         "parsePresentationRequest",
         "parseTransactionDataClaim",
         "parseTransactionDataQueryParam",
+        "planDcqlPresentation",
         "presentPID",
         "presentEAA",
         "selectMatchingCredentials"
@@ -1578,13 +1579,15 @@
       "code": "8035",
       "category": "protocol",
       "name": "PRESENTATION_SUBMIT_FAILED",
-      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備",
+      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
       "related_apis": [
         "submitPresentation",
         "presentPID",
         "presentEAA",
         "buildVPToken",
-        "buildPresentationSubmission"
+        "buildPresentationSubmission",
+        "planDcqlPresentation",
+        "resolveDcqlSelection"
       ]
     },
     {

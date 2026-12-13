@@ -26,6 +26,7 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import type { PublicKeyJwk } from '../../identity/did.js';
 import { jwkToUncompressedPublicKey, SUPPORTED_EC_CRV } from '../../identity/jwt/jwk-key.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { VpToken } from '../oid4vp/vp-token.js';
 import {
   encryptJweCompact,
   JWE_ENC_A256GCM,
@@ -53,7 +54,7 @@ export interface ResponseEncryptionParams {
 /** `direct_post.jwt` で暗号化する応答ペイロード。 */
 export interface EncryptedResponsePayload {
   /** VP Token（単一なら文字列、複数なら文字列配列）。 */
-  readonly vpToken: string | string[];
+  readonly vpToken: VpToken;
   /** リクエストの `state`（そのまま返却する）。 */
   readonly state: string;
   /** PEx v2 Presentation Submission（DCQL 提示では省略する）。 */

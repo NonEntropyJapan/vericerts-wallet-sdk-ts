@@ -144,6 +144,10 @@ export interface JarTrustOptions {
    * / `arfTrustAnchor` を渡さない）呼び出しでのみ使う（`jar-trust-evaluation.ts` 参照）。
    */
   readonly rpCertJudgmentCache?: TtlCache<boolean>;
+  /**
+   * `x509_hash` の `response_uri` の origin をリーフ SAN URI（先頭の 1 件だけ。origin でなければ無し扱い）の origin に縛る。既定 `false`（OID4VP 1.0 §5.9.3 / HAIP は origin 一致を求めず、別ホストの Verifier を壊すため）。`true` は SAN URI 無し・origin 不一致を 8030 で拒否（`jar-x509-hash.ts`）。
+   */
+  readonly bindX509HashResponseUriToSanOrigin?: boolean;
 }
 
 /**
@@ -221,7 +225,7 @@ function requireSupportedAlg(header: object, options: object): CertSignatureAlg 
  * ゲート**であり、呼び出し側に「検証したが結果を見ない」余地を残さないためである。
  *
  * **`client_id` が `x509_hash:` の署名付き要求**（OID4VP 1.0 §5.9.3 / HAIP §5）は、URL 型の束縛
- * （`iss == client_id` / SAN origin 一致）を課さず、hash 一致 + リーフ鍵署名 + Trust Anchor チェーンで
+ * （`iss == client_id` / SAN origin 一致）を課さず（`bindX509HashResponseUriToSanOrigin: true` の `response_uri` 束縛を除く）、hash 一致 + リーフ鍵署名 + Trust Anchor チェーンで
  * 束縛する（`jar-x509-hash.ts`）。自己署名リーフ・`x5c` への Trust Anchor 混入は拒否する。この経路の
  * Verifier 識別情報は `fetchJAR` / `parsePresentationRequest` が返す `PresentationRequest.verifier` で
  * 得る（`parseJarRequest` は署名未検証のため `x509_hash:` を受理しない）。
@@ -230,7 +234,7 @@ function requireSupportedAlg(header: object, options: object): CertSignatureAlg 
  * @param options Trust Anchor と突き合わせ材料。
  * @throws JWS 形式不正 / 未対応 `alg` / `x5c` 欠落・不正 / Trust Anchor 未到達 / 失効 /
  *         署名不正 / `iss != client_id` / ドメイン不一致 / `typ` 不一致 / `exp` 欠落・期限切れ /
- *         `x509_hash` の hash 形式不正・不一致・自己署名リーフ・Trust Anchor 混入の場合
+ *         `x509_hash` の hash 形式不正・不一致・自己署名リーフ・Trust Anchor 混入・（オプション有効時）SAN origin 不一致の場合
  *         （VericertsError、code `8030`。`context.reason` は固定識別子。非有限の `now` は `invalid_now`）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。

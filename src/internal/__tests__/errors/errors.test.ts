@@ -224,6 +224,27 @@ describe('VericertsError', () => {
     expect(ErrorCodes.METHOD_NOT_SUPPORTED).toBe('2002');
   });
 
+  test('options.retriable でインスタンス単位に再試行可否を上書きできる（省略時はレジストリの値）', () => {
+    expect(new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED).retriable).toBe(true);
+    expect(
+      new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { retriable: false }).retriable,
+    ).toBe(false);
+    expect(
+      new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { a: 1 } }).retriable,
+    ).toBe(true);
+  });
+
+  test('options.retriable が boolean でなければ無視してレジストリの値を使う', () => {
+    expect(
+      new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { retriable: 'false' as never })
+        .retriable,
+    ).toBe(true);
+    expect(
+      new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, { retriable: 1 as never })
+        .retriable,
+    ).toBe(false);
+  });
+
   // ErrorCodes の全値がレジストリに登録され new できることの回帰検知。
   // ErrorCodes と ERROR_REGISTRY のキー集合がズレると、未登録コードの
   // コンストラクタが実行時 TypeError になるため、その追加漏れを検出する。

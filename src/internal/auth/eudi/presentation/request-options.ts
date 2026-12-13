@@ -60,6 +60,7 @@ export function presentationRequestOptions(
       'requestObjectSigningAlgValuesSupported',
     ),
     revokedSerials: trustMember<ReadonlySet<string>>('revokedSerials'),
+    bindX509HashResponseUriToSanOrigin: trustMember<boolean>('bindX509HashResponseUriToSanOrigin'),
     now: trustMember<number>('now'),
     fetchImpl: bindInjectedFetch(deps, 'fetchImpl'),
   };
