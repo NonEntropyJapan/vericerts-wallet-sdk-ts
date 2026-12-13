@@ -2,6 +2,9 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { isolatedEnv } from '../packed-consumer/process.mjs';
 
+// Node versions the complete SDK suite (source tests and package Interop) is verified on.
+export const FULL_SUITE_NODE_VERSION = /^(?:24|26)\.\d+\.\d+$/;
+
 export function cleanEnvironment(extra = {}) {
   const env = isolatedEnv();
   delete env.PWD;
