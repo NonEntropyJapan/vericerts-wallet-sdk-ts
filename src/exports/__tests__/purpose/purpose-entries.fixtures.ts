@@ -160,6 +160,7 @@ export const PURPOSE_ENTRY_VALUES = {
     'createDidWebCache',
     'createDidWebVh',
     'createExternalKeySigner',
+    'createPlcPersona',
     'createWebVhWitnessProof',
     'didWebToUrl',
     'extractDidContentHash',

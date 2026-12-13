@@ -85,6 +85,12 @@ export class PersonaManager {
   /** ペルソナ作成（採番 → 重複検査 → 永続化）の直列化ロック。 */
   private readonly createLock = new KeyLock();
 
+  /** 承認・署名・ネットワークを待つ新規作成（`withExclusiveCreation`）を 1 本に絞るロック。 */
+  private readonly exclusiveLock = new KeyLock();
+
+  /** `withExclusiveCreation` が採番して保存まで確保している index（`nextIndex` が避ける）。 */
+  private reservedIndex: number | undefined;
+
   /**
    * @param keymanager HD 鍵導出の委譲先（`importMnemonic` 済みを前提）。
    * @param storage メタデータ・アクティブ状態の永続化先。
@@ -154,6 +160,36 @@ export class PersonaManager {
    */
   registerImportedPersona(input: ImportPersonaInput): Promise<PersonaMetadata> {
     return this.saveBuilt(() => registerImportedWith(this.opsDeps(), input));
+  }
+
+  /**
+   * 採番から保存までを 1 本に絞る排他区間。承認・署名・ネットワークを待つ新規作成（did:plc の `createPlcPersona`）用で、
+   * `saveBuilt` のロックは組み立てと保存だけなので、その間は持てない。後から来た呼び出しは**待たずに** `2008`
+   * （`context.reason: 'plc_creation_in_progress'`）で拒否する。`fn` に渡す index は、`fn` が終わるまで
+   * `createPersona` などの採番（index 省略時）から外れる。保存は `fn` の中で `registerImportedPersona` を呼ぶ
+   * （この排他区間は `saveBuilt` のロックとは別）。単一プロセス内のみ。
+   *
+   * @throws 別の排他区間が進行中（`2008`）、`fn` の失敗（そのまま伝播。index の確保は解除される）。
+   */
+  async withExclusiveCreation<T>(fn: (index: number) => Promise<T>): Promise<T> {
+    const result = await this.exclusiveLock.tryRun(PERSONA_KEY_PREFIX, async () => {
+      // 採番と確保は同じロック内で行う（間に `createPersona` の採番が入らない）。
+      const index = await this.createLock.run(PERSONA_KEY_PREFIX, async () => {
+        this.reservedIndex = await this.nextIndex();
+        return this.reservedIndex;
+      });
+      try {
+        return await fn(index);
+      } finally {
+        this.reservedIndex = undefined;
+      }
+    });
+    if (!result.ran) {
+      throw new VericertsError(ErrorCodes.PERSONA_ALREADY_EXISTS, {
+        context: { reason: 'plc_creation_in_progress' },
+      });
+    }
+    return result.value;
   }
 
   /** メタデータの組み立て → 保存を、採番・重複検査と同じロック内で行う（作成・復元・取り込みで共通）。 */
@@ -256,17 +292,18 @@ export class PersonaManager {
   /**
    * 既存メタデータから次に採番すべきペルソナ index（最大 index + 1）を算出する。
    *
-   * 既存ゼロ件なら 0 を返す。
+   * 既存ゼロ件なら 0 を返す。`withExclusiveCreation` が確保中の index があれば、それより後ろから採番する。
    *
    * @returns 次のペルソナ index。
    */
   private async nextIndex(): Promise<number> {
     const personas = await this.listPersonas();
+    const reserved = this.reservedIndex;
     if (personas.length === 0) {
-      return 0;
+      return reserved === undefined ? 0 : reserved + 1;
     }
     const maxIndex = personas.reduce((max, persona) => Math.max(max, persona.index), 0);
-    return maxIndex + 1;
+    return Math.max(maxIndex, reserved ?? 0) + 1;
   }
 
   /**

@@ -13,6 +13,9 @@
 
 export type {
   AddWalletKeyToDidPlcPersonaInput,
+  CreatePlcPersonaApprovalRequest,
+  CreatePlcPersonaInput,
+  CreatePlcPersonaResult,
   DelegatedKeyAgreementInput,
   DelegatedKeyAgreementMatch,
   DelegatedKeyInput,
@@ -46,6 +49,7 @@ export {
   createDereferenceBudget,
   createExternalEip191Signer,
   createExternalKeySigner,
+  createPlcPersona,
   didKeyKid,
   didWebDocumentLocation,
   findHeldKeyInDocument,
