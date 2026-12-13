@@ -12,6 +12,7 @@ import { makeJarSigner, REQUEST_URI } from '../../internal/auth/jar/__tests__/ja
 import {
   NOW,
   signX509HashJar,
+  x509HashClaims,
   x509HashClientId,
   x509HashOf,
 } from '../../internal/auth/jar/__tests__/x509-hash/jar-x509-hash-fixtures.js';
@@ -57,5 +58,34 @@ describe('公開エクスポート: x509_hash', () => {
     // @ts-expect-error VerifierIdentification は `./experimental` サブパスにのみ載る
     type _MainBarrelVerifierIdentification = sdk.VerifierIdentification;
     expect(typeof experimental.verifyJarSignature).toBe('function');
+  });
+
+  test('bindX509HashResponseUriToSanOrigin は公開 verifyJarSignature / fetchJAR / parsePresentationRequest の型に載り、実際に効く', async () => {
+    const portal = makeJarSigner({ origin: 'https://portal.example.com' });
+    const jar = signX509HashJar(portal, {
+      claims: x509HashClaims(portal.rp.der, { response_uri: 'https://other.example.org/cb' }),
+    });
+    const bound: Partial<experimental.JarTrustOptions> = {
+      bindX509HashResponseUriToSanOrigin: true,
+    };
+    const trust = { trustAnchors: portal.anchors, now: NOW, ...bound };
+    const fetchImpl = async (): Promise<Response> => new Response(jar, { status: 200 });
+    const mismatch = expect.objectContaining({
+      code: sdk.ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
+      context: { reason: 'jar_x509_hash_response_uri_origin_mismatch' },
+    });
+
+    await expect(experimental.verifyJarSignature(jar, trust)).rejects.toEqual(mismatch);
+    await expect(sdk.fetchJAR(REQUEST_URI, { ...trust, fetchImpl })).rejects.toEqual(mismatch);
+    await expect(
+      sdk.parsePresentationRequest(`openid4vp://?request_uri=${encodeURIComponent(REQUEST_URI)}`, {
+        ...trust,
+        fetchImpl,
+      }),
+    ).rejects.toEqual(mismatch);
+    // 指定しなければ従来どおり受理される。
+    await expect(
+      sdk.fetchJAR(REQUEST_URI, { trustAnchors: portal.anchors, now: NOW, fetchImpl }),
+    ).resolves.toMatchObject({ clientId: x509HashClientId(portal.rp.der) });
   });
 });

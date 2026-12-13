@@ -59,6 +59,24 @@ describe('verifyJarSignature: x509_hash の Object.prototype 汚染', () => {
     });
   });
 
+  it('汚染された bindX509HashResponseUriToSanOrigin はオプション未指定の呼び出しに効かない（別 origin の response_uri を従来どおり受理）', async () => {
+    const portal = makeJarSigner({ origin: 'https://portal.example.com' });
+    const claims = x509HashClaims(portal.rp.der, { response_uri: 'https://other.example.org/cb' });
+    const jar = signX509HashJar(portal, { claims });
+    await withPollutedPrototypeAsync({ bindX509HashResponseUriToSanOrigin: true }, async () => {
+      await verifyJarSignature(jar, { trustAnchors: portal.anchors, now: NOW });
+    });
+    // 同じ JAR は、own プロパティで明示したときだけ拒否される（汚染値との差が検査の有無を示す）。
+    await expectReason(
+      verifyJarSignature(jar, {
+        trustAnchors: portal.anchors,
+        now: NOW,
+        bindX509HashResponseUriToSanOrigin: true,
+      }),
+      'jar_x509_hash_response_uri_origin_mismatch',
+    );
+  });
+
   it('汚染後に元へ戻っている（他テストへ漏れない）', () => {
     expect(Object.hasOwn(Object.prototype, 'client_id')).toBe(false);
   });

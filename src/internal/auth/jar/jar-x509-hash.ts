@@ -16,9 +16,13 @@
  * - `x5c` に Trust Anchor 自身（Wallet の一覧にある証明書）が含まれていれば拒否する。
  * 判定は後続の署名付きメタデータ・Status List Token と共通の `trust/x509/self-signed.ts`。
  *
- * `iss` は存在しても無視する（OID4VP §5）。`response_uri` は origin 一致を課さないが、公開 https の宛先
- * であることは要求する（`parseVerifiedJarRequest` の `assertResponseUriIsSafe` と同じ検査を署名検証の
- * 段で先に行う）。`client_id` / `response_uri` は own 限定で読む。
+ * `iss` は存在しても無視する（OID4VP §5）。`response_uri` は既定では origin 一致を課さないが、公開 https の
+ * 宛先であることは要求する（`parseVerifiedJarRequest` の `assertResponseUriIsSafe` と同じ検査を署名検証の
+ * 段で先に行う）。OID4VP 1.0 §5.9.3 と HAIP は `x509_hash` に origin 一致を求めておらず、既定で締めると
+ * `response_uri` を別ホストに置く正当な Verifier を壊すため、呼び出し側が
+ * `bindX509HashResponseUriToSanOrigin: true`（`JarTrustOptions`）を渡したときだけ、`response_uri` の origin を
+ * リーフ証明書の SubjectAltName（URI）の origin に縛る（SAN URI が無ければ拒否する）。
+ * `client_id` / `response_uri` / このオプションは own 限定で読む。
  *
  * セキュリティ上の注意: 失敗は固定の `reason` の 8030 に正規化し、証明書本文・DN・hash の値を載せない。
  */
@@ -26,6 +30,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { base64urlnopad } from '@scure/base';
 import { isPublicHttpsUrl } from '../../http/public-https-url.js';
+import { comparableOrigin } from '../../https-url.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../trust/etsi-tsl/index.js';
@@ -38,6 +43,7 @@ import {
 } from '../../trust/x509/index.js';
 import { type VerifierIdentification, X509_HASH_PREFIX } from '../request-common.js';
 import { jarFailure } from './jar-failure.js';
+import { subjectAltNameOrigin } from './jar-identity-binding.js';
 
 /** SHA-256 の 32 バイトを base64url（パディングなし）で表した文字列。 */
 const X509_HASH_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -53,7 +59,8 @@ export function isX509HashClientId(clientId: unknown): clientId is string {
  * @param clientId `x509_hash:` で始まることが確認済みの Request Object の `client_id`。
  * @returns `client_id` の hash（`x509_hash:` 以降。検証済み）。
  * @throws 形式不正 / hash 不一致 / deep link の `client_id` 不一致 / 自己署名リーフ / `x5c` への
- *         Trust Anchor 混入 / `response_uri` が公開 https でない場合（8030）。
+ *         Trust Anchor 混入 / `response_uri` が公開 https でない場合（8030）。`bindX509HashResponseUriToSanOrigin`
+ *         が `true` のとき、リーフに SAN URI が無い / `response_uri` の origin が SAN URI の origin と違う場合も 8030。
  */
 export async function requireX509HashBinding(
   clientId: string,
@@ -79,8 +86,22 @@ export async function requireX509HashBinding(
   if (!isNonBlankString(responseUri) || !isPublicHttpsUrl(responseUri)) {
     throw jarFailure('jar_response_uri_not_public');
   }
+  if (ownProperty<unknown>(options, 'bindX509HashResponseUriToSanOrigin') === true) {
+    requireResponseUriOriginMatchesSan(responseUri, chain.leafDer);
+  }
   await requireNoTrustAnchorHygieneViolation(chain, anchors);
   return hash;
+}
+
+/** `response_uri` の origin（scheme・host・port）がリーフの SAN URI の origin と一致することを確かめる。 */
+function requireResponseUriOriginMatchesSan(responseUri: string, leafDer: Uint8Array): void {
+  const sanOrigin = subjectAltNameOrigin(leafDer);
+  if (sanOrigin === undefined) {
+    throw jarFailure('jar_x509_hash_san_origin_missing');
+  }
+  if (comparableOrigin(responseUri) !== sanOrigin) {
+    throw jarFailure('jar_x509_hash_response_uri_origin_mismatch');
+  }
 }
 
 /**
