@@ -253,6 +253,11 @@ export {
   issueCredential,
   issueCredentialAsync,
 } from './vc/issue.js';
+export {
+  type IssueCredentialV2Options,
+  issueCredentialV2,
+  issueCredentialV2Async,
+} from './vc/issue-v2.js';
 export type { CredentialAlg, CredentialSignerAlg } from './vc/jws.js';
 export {
   type AnyCredentialSigner,
@@ -263,8 +268,10 @@ export {
 export type {
   CredentialSchemaReference,
   CredentialStatus,
+  CredentialStatusEntryV2,
   RefreshServiceConfig,
   VerifiableCredential,
+  VerifiableCredentialV2,
 } from './vc/vc.js';
 export type { CredentialVerificationResult } from './vc/verification-result.js';
 export { didDocumentToVerifierKey, type VerifierKeyOptions } from './vc/verifier-key.js';
