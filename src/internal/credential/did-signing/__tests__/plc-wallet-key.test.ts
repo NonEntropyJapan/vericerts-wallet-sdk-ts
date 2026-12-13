@@ -113,6 +113,25 @@ describe('addWalletKeyToDidPlcPersona', () => {
     expect(await world.personas.listPersonas()).toEqual([]);
   });
 
+  it('同じ DID のペルソナが既にあれば、PLC へ書き込まず 2008', async () => {
+    const { deps, world, input, directory, g, wallet } = await setup();
+    // PLC にはまだ vericerts 鍵が無いが、同じ DID のペルソナは別経路で保存済み。
+    await world.personas.registerImportedPersona({
+      did: g.did,
+      method: 'plc',
+      keyType: 'P-256',
+      kid: `${g.did}#atproto`,
+      relationships: ['authentication'],
+      publicKeyJwk: wallet.publicKeyJwk,
+      keySource: 'external',
+    });
+    await expect(addWalletKeyToDidPlcPersona(deps, input)).rejects.toMatchObject({
+      code: ErrorCodes.PERSONA_ALREADY_EXISTS,
+    });
+    expect(directory.posts).toHaveLength(0);
+    expect(await world.personas.listPersonas()).toHaveLength(1);
+  });
+
   it('P-256 でない鍵は、何も問い合わせず 1030', async () => {
     const { deps, input, directory } = await setup();
     await expect(

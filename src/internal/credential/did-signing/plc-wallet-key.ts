@@ -9,6 +9,7 @@
  * セキュリティ上の注意: 例外メッセージや `context` に DID・鍵を含めない。
  */
 
+import { ErrorCodes, VericertsError } from '../../errors.js';
 import {
   type AddWalletKeyToDidPlcOptions,
   type AddWalletKeyToDidPlcResult,
@@ -60,7 +61,11 @@ export async function importPlcWalletPersona(
 /**
  * 既存の did:plc に wallet 認証鍵（P-256）を追加し、成功したらその DID をペルソナとして保存する。
  *
- * @throws `addWalletKeyToDidPlc` と同じ（書き込みなし・失敗では何も保存しない）。加えて保存の失敗（`importPersonaFromDid`）。
+ * 同じ DID のペルソナが既にあれば、PLC へ書き込む**前**に `2008` を投げる（書き込んだ後で保存が `2008` になり、
+ * 公開だけ済んで保存されない状態を作らない）。
+ *
+ * @throws 同じ DID のペルソナが既にある（`2008`。PLC への書き込みは行わない）。`addWalletKeyToDidPlc` と同じ
+ *         （書き込みなし・失敗では何も保存しない）。加えて保存の失敗（`importPersonaFromDid`）。
  */
 export async function addWalletKeyToDidPlcPersona(
   deps: ImportPersonaDeps,
@@ -68,6 +73,9 @@ export async function addWalletKeyToDidPlcPersona(
 ): Promise<{ readonly persona: PersonaMetadata; readonly plc: AddWalletKeyToDidPlcResult }> {
   const key = ownProperty<ImportedKeySource>(input, 'key') as ImportedKeySource;
   const { publicKeyJwk } = await heldKey(deps, { did: input.did, key });
+  if ((await deps.personas.getPersona(input.did)) !== null) {
+    throw new VericertsError(ErrorCodes.PERSONA_ALREADY_EXISTS);
+  }
   const plc = await addWalletKeyToDidPlc({ ...input, walletPublicKeyJwk: publicKeyJwk });
   const label = ownProperty<string>(input, 'label');
   const index = ownProperty<number>(input, 'index');
