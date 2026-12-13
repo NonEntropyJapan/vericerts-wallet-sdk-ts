@@ -39,6 +39,8 @@ import {
   presentEAACredential,
   presentPIDCredential,
 } from '../../internal/auth/eudi/presentation/index.js';
+import { processPresentationRequestV2 } from '../../internal/auth/presentation-request-v2/index.js';
+import type { PresentationRequestV2 } from '../../internal/auth/request-v2.js';
 import type { VerifiablePresentation } from '../../internal/credential/index.js';
 import { ErrorCodes, VericertsError } from '../../internal/errors.js';
 import type {
@@ -63,7 +65,12 @@ import {
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
-import { buildPresentDeps, buildReceiveDeps, type EudiDepsContext } from './deps.js';
+import {
+  buildPresentationRequestOptions,
+  buildPresentDeps,
+  buildReceiveDeps,
+  type EudiDepsContext,
+} from './deps.js';
 import {
   withOid4vpResponseMetrics,
   withPidIssuanceMetrics,
@@ -281,6 +288,19 @@ export class EudiFacade {
     const call = presentCallOptions(opts);
     return withOid4vpResponseMetrics(this.metrics, async () =>
       presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps(call)),
+    );
+  }
+
+  /**
+   * 提示要求 URI を取得・検証し、`PresentationRequestV2` として返す。
+   *
+   * 署名鍵と保持 Credential は使わない（提示ではなく要求の解釈なので、ペルソナ未設定でも呼べる）。
+   * JAR の検証には `createWallet({ rpTrustAnchors })` を使う（`presentPID` と同じ材料）。
+   */
+  processPresentationRequestV2(requestURI: string): Promise<PresentationRequestV2> {
+    return processPresentationRequestV2(
+      requestURI,
+      buildPresentationRequestOptions(this.depsContext),
     );
   }
 

@@ -14,6 +14,19 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // 必要なため同様に再試行不可。
   '4001': { category: 'nonce', retriable: false, message: 'SIOPv2 リクエストのパース失敗' },
   '4002': { category: 'nonce', retriable: false, message: 'RP 登録情報の検証失敗' },
+  // `processPresentationRequestV2` が `parsePresentationRequest` の 8030 を `context.reason` で割り当て直す。
+  // いずれも同じ提示要求を取り直しても解決しない（Verifier の要求そのものの不備）ため再試行不可。
+  '4005': {
+    category: 'nonce',
+    retriable: false,
+    message: 'PresentationRequestV2 の構造が不正です',
+  },
+  '4006': { category: 'nonce', retriable: false, message: 'JAR の署名・信頼の検証に失敗しました' },
+  '4007': {
+    category: 'nonce',
+    retriable: false,
+    message: '未対応の spec_version です',
+  },
   // nonce / replay 検知。いずれも同一入力の再送では解決しないため再試行不可。
   // 4011 / 4014 は「新しい nonce の取得」「端末時刻の同期」という別入力での再実行が必要で、
   // retriable=true（同一リクエストの再送で解決し得る）には当たらない。

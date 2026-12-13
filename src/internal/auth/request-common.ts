@@ -111,6 +111,12 @@ export interface PresentationRequest {
    * **付いた要求だけ**が提示前の認可判定（`authorizeRequestedClaims`）の対象になる。
    */
   readonly rpAuthorizedScope?: RpAuthorizedScope;
+  /**
+   * 署名検証を通した JAR 本体（コンパクト JWS）。`request_uri` 参照形式の要求だけが持つ
+   * （直接形式と、署名を検証しない `parseJarRequest` の戻り値には付かない）。
+   * `PresentationRequestV2.request` に載せる値で、検証前の Request Object を載せないための制約。
+   */
+  readonly requestObject?: string;
 }
 
 /**
@@ -196,6 +202,8 @@ export function buildRequest(params: {
   purpose?: unknown;
   /** 署名検証が返した認可スコープ（署名検証を通った経路 `parseVerifiedJarRequest` だけが渡す）。 */
   rpAuthorizedScope?: RpAuthorizedScope;
+  /** 署名検証済みの JAR 本体（署名検証を通った経路 `parseVerifiedJarRequest` だけが渡す）。 */
+  requestObject?: string;
   /**
    * 署名検証済みの `x509_hash` 要求の Verifier 識別情報。署名検証を通った経路
    * （`parseVerifiedJarRequest`）だけが渡す。渡されなければ `x509_hash:` の `client_id` は
@@ -259,6 +267,7 @@ export function buildRequest(params: {
     });
   }
   const rpAuthorizedScope = opt<RpAuthorizedScope>('rpAuthorizedScope');
+  const requestObject = opt<string>('requestObject');
   const request: PresentationRequest = {
     responseType: responseType as string,
     clientId: clientId as string,
@@ -274,6 +283,7 @@ export function buildRequest(params: {
     ...(verifier !== undefined ? { verifier } : {}),
     ...(purpose !== undefined ? { purpose } : {}),
     ...(rpAuthorizedScope !== undefined ? { rpAuthorizedScope } : {}),
+    ...(requestObject !== undefined ? { requestObject } : {}),
   };
   return request;
 }
