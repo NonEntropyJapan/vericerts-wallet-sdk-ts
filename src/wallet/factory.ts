@@ -194,6 +194,7 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
     wscdPublicKeyJwk,
     rpTrustAnchors,
     signing,
+    dashboardLog,
   );
   // ウォレット完全復旧。WUA 再発行は上の eudi を再利用し、
   // 発行前のペルソナ確保に personas を使う（新端末復旧ではペルソナが 1 件も無い）。

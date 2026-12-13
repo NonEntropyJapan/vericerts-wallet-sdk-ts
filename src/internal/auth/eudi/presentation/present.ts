@@ -25,10 +25,13 @@
  *    要求に対する提示計画（`planDcqlPresentation`）と呼び出し側の選択（`deps.selection`。無ければ既定）から
  *    提示する保持クレデンシャルを決め、DCQL 形の `vp_token`（Credential Query の `id` をキーとするオブジェクト）
  *    を作る。`presentation_definition` 等はこれまでどおり。
- * 3. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
- * 4. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
+ * 3. 要求が `transaction_data` を持つときは、同意（`deps.consentedTransactionData`）を `deps.recordTransactionDataConsent`
+ *    で Dashboard ログへ記録する。**送信の前**に行い、記録先が無い・記録に失敗したら `10403` で拒否して送らない
+ *    （fail-closed）。KB-JWT を作れない提示（`cnf` 不一致など）には同意エントリを残さないため、`buildVPToken` の後に置く。
+ * 4. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
+ * 5. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
  *    渡す（HAIP §5.1 same-device フロー。SDK はナビゲーションを持たない。未注入でも提示は成功する）。
- * 5. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
+ * 6. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
  *
  * **戻り値の `VerifiablePresentation` は「何を提示したか」の記録であって、ワイヤに乗る形式では
  * ない。** ワイヤ上の提示は手順 3 で送信済みの `vp_token` であり、戻り値の
@@ -50,6 +53,7 @@ import { VC_V2_CONTEXT, VP_TYPE } from '../../../credential/presentation/vp.js';
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { EAACredential, PIDAttributeName, PIDCredential } from '../../../eudi/pid/index.js';
+import { extractTransactionData } from '../../../eudi/transaction-data/extract.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
 import type { DcqlClaim, DcqlQuery } from '../../dcql/dcql.js';
@@ -69,6 +73,49 @@ import type { PresentationRequest } from '../../request.js';
 import { assertConsentedTransactionData } from '../../transaction-data-binding/binding.js';
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
+
+/** 同意ログの記録失敗（10403、再試行可）。理由は固定識別子のみ（原因の例外・Transaction Data 本文を載せない）。 */
+function consentLogFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.TRANSACTION_DATA_CONSENT_LOG_FAILED, {
+    context: { reason },
+  });
+}
+
+/**
+ * 同意済み `transaction_data` の同意を、送信の前に記録する。`transaction_data` を持たない要求は何もしない。
+ *
+ * 記録する値は `buildVPToken` が KB-JWT に束縛する値と同じ入力（要求の `transaction_data` のデコード結果）。
+ * 記録関数は関数値の DI なので `nonObjectPrototypeProperty` で読む。投げた例外は原因を問わず固定の `reason` へ
+ * 包み直す（storage エラーや署名失敗の本文を `context` / メッセージへ漏らさない）。
+ *
+ * @throws 記録先が無い・記録に失敗した場合（VericertsError、code `10403`）。
+ */
+async function recordConsentBeforeSubmit(
+  request: PresentationRequest,
+  deps: PresentDeps,
+): Promise<void> {
+  const raw = ownProperty<readonly string[]>(request, 'transactionData') ?? [];
+  if (raw.length === 0) {
+    return;
+  }
+  const record = nonObjectPrototypeProperty<PresentDeps['recordTransactionDataConsent']>(
+    deps,
+    'recordTransactionDataConsent',
+  );
+  if (typeof record !== 'function') {
+    throw consentLogFailure('consent_log_not_configured');
+  }
+  const input = {
+    clientId: ownProperty<string>(request, 'clientId') as string,
+    nonce: ownProperty<string>(request, 'nonce') as string,
+    transactionData: extractTransactionData(raw),
+  };
+  try {
+    await record.call(deps, input);
+  } catch {
+    throw consentLogFailure('consent_log_append_failed');
+  }
+}
 
 /** 提示の失敗（8035、再試行不可）。理由は固定識別子のみ。 */
 function presentationFailure(reason: string): VericertsError {
@@ -243,7 +290,8 @@ function hasSelectionEntries(selection: unknown): boolean {
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
  *         含む）、signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
- *         JWE 構築失敗（`8037`）の場合（VericertsError）。
+ *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）の
+ *         場合（VericertsError）。
  */
 async function presentSources(
   requestURI: string,
@@ -275,6 +323,8 @@ async function presentSources(
     });
   }
   const vpToken = buildVPToken(request, presentationInputs(request, sources, signer, deps));
+  // 同意の記録は送信の前（成功するまで送らない）。署名済みで未送信の KB-JWT は `nonce` / `aud` 束縛なので破棄してよい。
+  await recordConsentBeforeSubmit(request, deps);
   // `fetchImpl` は値が undefined でも own プロパティとして載せる（下流の DI 解決が
   // このリテラルのプロトタイプ鎖を辿って汚染値を掴まないようにするため）。
   const submitted = await submitPresentation(request, vpToken, { fetchImpl });

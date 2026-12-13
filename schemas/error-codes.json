@@ -1976,6 +1976,16 @@
       "fail_safe": "FC-10"
     },
     {
+      "code": "10403",
+      "category": "eudi",
+      "name": "TRANSACTION_DATA_CONSENT_LOG_FAILED",
+      "description": "Transaction Data 同意ログの記録失敗",
+      "related_apis": [
+        "presentPID",
+        "presentEAA"
+      ]
+    },
+    {
       "code": "10501",
       "category": "eudi",
       "name": "PIN_INCORRECT",
