@@ -209,6 +209,7 @@ export function toQueryableFromSdJwt(sdJwt: string): QueryableCredential {
  * @param credentials 正規化済み保持クレデンシャル（呼び出し側の元クレデンシャルと同順）。
  * @returns マッチ結果と、マッチしたクレデンシャルの index 一覧。
  * @throws query がオブジェクトでない、または `credentials` が own の配列でない場合（VericertsError、code `8030`）。
+ * @throws `credential_sets` が不正な場合（VericertsError、code `8030`、`context.reason: 'invalid_credential_sets'`）。
  * @throws 要求 format が SDK 未対応の場合（VericertsError、code `8050`）。
  * @throws 仕事量予算を超える場合（VericertsError、code `8030`、`context.reason: 'dcql_work_budget_exceeded'`）。
  */

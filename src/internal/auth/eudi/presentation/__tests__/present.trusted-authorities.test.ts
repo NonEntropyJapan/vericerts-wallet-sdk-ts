@@ -90,7 +90,7 @@ describe('trusted_authorities（aki）つきの dcql_query への提示', () => 
     expect(parseSdJwt(sent[0] as string).issuerJwt).not.toBe(parseSdJwt(other.raw).issuerJwt);
   });
 
-  test('presentPIDCredential: 合う PID だけが送られ、合わない PID は送られない', async () => {
+  test('presentPIDCredential: aki に合う PID が、その PID の発行者署名部のまま送られる', async () => {
     const stub = createSubmitStub();
     const matching = pidWithAki(AKI_TRUSTED);
     await presentPIDCredential(
@@ -137,6 +137,8 @@ describe('trusted_authorities（aki）つきの dcql_query への提示', () => 
       error = caught;
     }
     expect((error as VericertsError).code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
+    expect((error as VericertsError).context).toEqual({ reason: 'no_matching_credential' });
+    expect((error as VericertsError).retriable).toBe(false);
     expect(stub.calls).toHaveLength(0);
   });
 });
