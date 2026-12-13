@@ -40,6 +40,12 @@ import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js'
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../../prototype-safety/parse-json.js';
 import type { DpopProof } from '../../dpop/dpop-common.js';
+import {
+  type ClientAttestationHeaderFactory,
+  callAttestationHeaders,
+  readClientAttestationHeaders,
+  rethrowAttestationFailure,
+} from '../client-attestation.js';
 import type { DpopProofRebuilder } from '../dpop-nonce/index.js';
 import { readDpopRebuilder, sendWithDpopNonceRetry } from '../dpop-nonce/index.js';
 import { appendClientAssertionParams, assertClientAssertionPair } from '../oid4vci-client-auth.js';
@@ -138,6 +144,12 @@ export interface PARRequest {
   /** `use_dpop_nonce`（RFC 9449 §8）を受けたときの nonce 付き proof 再生成関数。1 回だけ再送する。 */
   readonly rebuildDpop?: DpopProofRebuilder;
   /**
+   * Wallet Attestation（OID4VCI 1.0 Appendix E）のヘッダ生成関数。送信のたびに呼ばれ、`OAuth-Client-Attestation` /
+   * `OAuth-Client-Attestation-PoP` ヘッダ（body ではない）を返す（`client-attestation.ts`）。`client_assertion` とは併用できず、
+   * 併用は送信前に 8010（`client_assertion_conflict`）で拒否する。
+   */
+  readonly clientAttestation?: ClientAttestationHeaderFactory;
+  /**
    * 1 回のユーザー操作に紐づく相関 ID。指定すると `traceparent` /
    * `X-Request-Id` ヘッダで AS へ伝播する。`dpop` と同じく body には載らない。続く Token /
    * Credential Request と**同じ値**を渡すこと（1 回の受領フローを 1 本のトレースにするため）。
@@ -227,6 +239,8 @@ export async function pushAuthorizationRequest(req: PARRequest): Promise<PARResp
   const clientAssertion = ownProperty<string>(req, 'client_assertion');
   const clientAssertionType = ownProperty<string>(req, 'client_assertion_type');
   const dpop = ownProperty<string>(req, 'dpop');
+  // Wallet Attestation はヘッダで送る。`client_assertion` との併用は送信前に拒否する（Q17）。
+  const clientAttestation = readClientAttestationHeaders(req, clientAssertion);
   // 相関 ID も純データなので own 限定で読む。形が壊れていれば未指定として扱う。
   const correlationContext = readCorrelationContext(req);
   // `fetchImpl` は prototype メソッドでの DI が正当なため own 限定にできない（ほかの取得経路と
@@ -277,6 +291,8 @@ export async function pushAuthorizationRequest(req: PARRequest): Promise<PARResp
               Accept: 'application/json',
               // RFC 9449 §5: proof は `DPoP` ヘッダで送る。未指定時はヘッダ自体を出さない（空ヘッダは形式不正になりうる）。
               ...(proof === undefined ? {} : { DPoP: proof }),
+              // 送信のたびに PoP を作り直す（`use_dpop_nonce` による再送でも `jti` を使い回さない）。
+              ...callAttestationHeaders(clientAttestation),
               // 相関 ID を指定したときだけヘッダを送る。
               ...correlationHeaders(correlationContext),
             },
@@ -287,7 +303,9 @@ export async function pushAuthorizationRequest(req: PARRequest): Promise<PARResp
         dpop,
         readDpopRebuilder(req),
       );
-    } catch {
+    } catch (error) {
+      // Wallet Attestation のヘッダ生成の失敗（期限切れ等）は通信失敗に丸めず、そのまま返す。
+      rethrowAttestationFailure(error);
       // ネットワークエラー / タイムアウト（abort）。詳細は秘密を含み得るため正規化する。
       throw new VericertsError(ErrorCodes.ISSUER_COMMUNICATION_FAILED);
     }

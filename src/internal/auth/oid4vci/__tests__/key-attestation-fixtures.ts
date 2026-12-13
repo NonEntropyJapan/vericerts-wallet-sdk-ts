@@ -80,3 +80,33 @@ export function buildKeyAttestation(
   );
   return `${segment(header)}.${segment(payload)}.${base64urlnopad.encode(new Uint8Array(64).fill(1))}`;
 }
+
+/** Client Attestation（`oauth-client-attestation+jwt`）の `client_id`（`sub`）の既定値。 */
+export const CLIENT_ATTESTATION_SUB = 'https://wallet-provider.example/clients/wallet';
+
+/**
+ * 構造として妥当な Client Attestation JWT を組み立てる（`header` / `payload` の `null` はそのメンバを省く）。
+ *
+ * @param cnfJwk `cnf.jwk`（PoP を署名する Wallet の鍵）。
+ * @param parts 既定からの差し替え。`exp` の既定は現在から 1 時間後。
+ */
+export function buildClientAttestationJwt(
+  cnfJwk: PublicKeyJwk,
+  parts: KeyAttestationParts = {},
+): string {
+  const header = applyOverrides(
+    { typ: 'oauth-client-attestation+jwt', alg: 'ES256', x5c: VALID_X5C },
+    parts.header,
+  );
+  const payload = applyOverrides(
+    {
+      iss: 'https://wallet-provider.example',
+      sub: CLIENT_ATTESTATION_SUB,
+      iat: Math.floor(Date.now() / 1000),
+      exp: Math.floor(Date.now() / 1000) + 3600,
+      cnf: { jwk: cnfJwk },
+    },
+    parts.payload,
+  );
+  return `${segment(header)}.${segment(payload)}.${base64urlnopad.encode(new Uint8Array(64).fill(1))}`;
+}

@@ -37,7 +37,12 @@ type CompleteReceiveDeps = {
  * `internal/fetch-di.ts`）。
  */
 function readBoundFunction<
-  K extends 'authorize' | 'createDpopProof' | 'keyAttestationProvider' | 'fetchImpl',
+  K extends
+    | 'authorize'
+    | 'createDpopProof'
+    | 'keyAttestationProvider'
+    | 'getClientAttestation'
+    | 'fetchImpl',
 >(opts: object, key: K): ReceiveCredentialDeps[K] {
   const raw = nonObjectPrototypeProperty<unknown>(opts, key);
   if (typeof raw !== 'function') {
@@ -82,6 +87,7 @@ export function buildReceiveDeps(
     createDpopProof: readBoundFunction(source, 'createDpopProof'),
     profile: readData(source, 'profile'),
     keyAttestationProvider: readBoundFunction(source, 'keyAttestationProvider'),
+    getClientAttestation: readBoundFunction(source, 'getClientAttestation'),
     verifyReceived,
     fetchImpl: readBoundFunction(source, 'fetchImpl'),
     txCode: readData(source, 'txCode'),

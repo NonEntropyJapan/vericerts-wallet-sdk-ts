@@ -94,11 +94,11 @@ describe("receiveCredential: profile: 'haip' は createDpopProof を必須にす
     expect(stub.callTo(CREDENTIAL_URL)?.headers.DPoP).toBe(proofFor(CREDENTIAL_URL));
   });
 
-  test('createDpopProof を渡せば authorization_code の PAR / Token / Credential に proof が付く', async () => {
+  test('createDpopProof を渡せば authorization_code の PAR / Token / Credential に proof が付く（profile 未指定。haip での Wallet Attestation 必須は receive-client-attestation.test.ts）', async () => {
     const stub = authorizationCodeStub('DPoP');
     await receiveCredential(
       authorizationCodeOfferURI(),
-      authorizationCodeDeps(stub, { profile: 'haip', createDpopProof: proofFor }),
+      authorizationCodeDeps(stub, { createDpopProof: proofFor }),
     );
     expect(stub.callTo(PAR_URL)?.headers.DPoP).toBe(proofFor(PAR_URL));
     expect(stub.callTo(TOKEN_URL)?.headers.DPoP).toBe(proofFor(TOKEN_URL));

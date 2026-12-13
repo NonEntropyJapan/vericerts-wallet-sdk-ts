@@ -51,7 +51,11 @@ export interface WuaConfirmation {
 export interface WuaClaims {
   /** Wallet Provider の識別子（発行者、`iss`）。 */
   readonly iss: string;
-  /** Wallet Instance の識別子（`sub`）。 */
+  /**
+   * Wallet Instance の識別子（`sub`）。インスタンス固有で、ARF の WUA の話である。OID4VCI 1.0 Appendix E の Wallet
+   * Attestation（Client Attestation。`typ: oauth-client-attestation+jwt`）の `sub`（= `client_id`。Wallet Provider が複数の
+   * Wallet Instance へ同じ値を付ける）とは別物で、そちらは `auth/oid4vci/client-attestation.ts` が扱う。
+   */
   readonly sub: string;
   /** VC Type URI。常に `urn:eudi:wallet-attestation:1`。 */
   readonly vct: typeof WUA_VCT;

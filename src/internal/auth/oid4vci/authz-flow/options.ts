@@ -36,7 +36,7 @@ export interface ResolvedOptions {
   readonly credentialIssuer: string;
   /** 認可応答の `iss` と完全一致を要求する AS の識別子（RFC 9207）。 */
   readonly authorizationServerIssuer: string;
-  readonly clientId: string;
+  readonly clientId: string | undefined;
   readonly redirectUri: string;
   readonly format: string;
   readonly credentialDefinition: CredentialDefinition;
@@ -114,7 +114,7 @@ export function resolveOptions(options: AuthorizationCodeFlowOptions): ResolvedO
   const authorizationServerIssuer = ownProperty<unknown>(options, 'authorizationServerIssuer');
   const credentialDefinition = ownProperty<unknown>(options, 'credentialDefinition');
   if (
-    typeof clientId !== 'string' ||
+    (clientId !== undefined && typeof clientId !== 'string') ||
     typeof redirectUri !== 'string' ||
     !isNonBlankString(credentialIssuer) ||
     !isNonBlankString(authorizationServerIssuer) ||

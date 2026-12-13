@@ -70,6 +70,11 @@
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { timingSafeEqualString } from '../../../timing-safe.js';
 import { generateNonce } from '../../nonce/generate.js';
+import {
+  type ClientAttestationHeaderFactory,
+  clientAttestationHeaderFactory,
+  obtainClientAttestation,
+} from '../client-attestation.js';
 import { buildCredentialProof, planCredentialProof } from '../credential-proof.js';
 import { dpopProofRebuilder } from '../dpop-nonce/index.js';
 import type { RequestCredentialResult } from '../oid4vci.js';
@@ -169,6 +174,34 @@ export async function receiveCredentialViaAuthorizationCode(
     opts.credentialConfigurationId !== undefined,
   );
 
+  // Wallet Attestation（OID4VCI 1.0 Appendix E）は PAR の前に 1 回だけ取る（SDK はキャッシュしない。このフローの PAR と
+  // Token Request にだけ使う）。`client_id` はその `sub` を使い、別の値が渡されていれば何も送らずに拒否する。
+  // ARF の WUA（`clientAssertion`）とは併用しない（Q17）。
+  let clientId = opts.clientId;
+  let clientAttestation: ClientAttestationHeaderFactory | undefined;
+  if (resolved.getClientAttestation !== undefined) {
+    if (opts.clientAssertion !== undefined) {
+      throw flowFailure('client_assertion_conflict');
+    }
+    const attestation = await obtainClientAttestation(
+      resolved.getClientAttestation,
+      opts.authorizationServerIssuer,
+      Math.floor(Date.now() / 1000),
+    );
+    if (clientId !== undefined && clientId !== attestation.sub) {
+      throw flowFailure('client_id_attestation_sub_mismatch');
+    }
+    clientId = attestation.sub;
+    clientAttestation = clientAttestationHeaderFactory(
+      attestation,
+      opts.authorizationServerIssuer,
+      resolved.signer,
+    );
+  }
+  if (clientId === undefined) {
+    throw flowFailure('invalid_options');
+  }
+
   // 1〜2. PKCE（S256 必須）と CSRF 防止 state（128-bit）。どちらもフロー内で生成し使い切る。
   const pkce = generatePkcePair();
   const state = generateNonce();
@@ -177,7 +210,7 @@ export async function receiveCredentialViaAuthorizationCode(
   const parDpop = resolved.createDpopProof?.(endpoints.parEndpoint);
   const pushed = await pushAuthorizationRequest({
     par_endpoint: endpoints.parEndpoint,
-    client_id: opts.clientId,
+    client_id: clientId,
     code_challenge: pkce.codeChallenge,
     redirect_uri: opts.redirectUri,
     state,
@@ -185,6 +218,7 @@ export async function receiveCredentialViaAuthorizationCode(
     authorization_details: opts.authorizationDetails,
     client_assertion: opts.clientAssertion,
     client_assertion_type: opts.clientAssertionType,
+    clientAttestation,
     dpop: parDpop,
     // `use_dpop_nonce`（RFC 9449 §8）を受けたら nonce 付き proof で 1 回だけ再送する。
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.parEndpoint),
@@ -197,7 +231,7 @@ export async function receiveCredentialViaAuthorizationCode(
   // 4〜6. 認可 URL を開き、`state` 完全一致を確認して認可コードを取り出す。
   const authorizationUrl = buildAuthorizationUrl(
     endpoints.authorizationEndpoint,
-    opts.clientId,
+    clientId,
     pushed.request_uri,
   );
   const code = await authorizeAndVerify(
@@ -214,9 +248,10 @@ export async function receiveCredentialViaAuthorizationCode(
     code,
     codeVerifier: pkce.codeVerifier,
     redirectUri: opts.redirectUri,
-    clientId: opts.clientId,
+    clientId,
     clientAssertion: opts.clientAssertion,
     clientAssertionType: opts.clientAssertionType,
+    clientAttestation,
     dpop: tokenDpop,
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.tokenEndpoint),
     correlationContext: resolved.correlationContext,

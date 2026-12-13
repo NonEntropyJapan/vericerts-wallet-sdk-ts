@@ -22,6 +22,7 @@ import {
   nonObjectPrototypeProperty,
   ownProperty,
 } from '../../../prototype-safety/own-property.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
 import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 import type { AuthorizationCodeFlowDeps, AuthorizationRedirect } from './types.js';
@@ -42,6 +43,8 @@ export interface ResolvedFlowDeps {
   readonly createDpopProof: DpopProofFactory | undefined;
   /** Key Attestation の供給元（未指定なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
   readonly keyAttestationProvider: KeyAttestationProvider | undefined;
+  /** Wallet Attestation の供給元（未指定なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
+  readonly getClientAttestation: ClientAttestationProvider | undefined;
   /** フロー全体で共有する相関 ID（未指定なら `undefined`）。 */
   readonly correlationContext: CorrelationContext | undefined;
 }
@@ -126,6 +129,12 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
       ? (ctx) => (attestationFn as KeyAttestationProvider).call(deps, ctx)
       : undefined;
 
+  const clientAttestationFn = nonObjectPrototypeProperty<unknown>(deps, 'getClientAttestation');
+  const getClientAttestation: ClientAttestationProvider | undefined =
+    typeof clientAttestationFn === 'function'
+      ? (ctx) => (clientAttestationFn as ClientAttestationProvider).call(deps, ctx)
+      : undefined;
+
   return {
     signer,
     holderDid,
@@ -134,6 +143,7 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
     fetchImpl: nonObjectPrototypeProperty<FetchLike>(deps, 'fetchImpl'),
     createDpopProof,
     keyAttestationProvider,
+    getClientAttestation,
     correlationContext: optionalCorrelationContext(deps),
   };
 }

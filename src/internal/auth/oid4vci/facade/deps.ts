@@ -24,6 +24,7 @@ import {
 } from '../../../prototype-safety/own-property.js';
 import { FORMAT_SD_JWT_VC_DC } from '../../matcher.js';
 import type { AuthorizationRedirect } from '../authz-flow/types.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
 import { readFinalCredentialRequest } from '../credential-wire/request-body.js';
 import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
@@ -49,6 +50,7 @@ export interface ResolvedReceiveDeps {
   /** 呼び出し単位のプロファイル（未指定なら `undefined`。`'haip'` なら `createDpopProof` は関数であることが確認済み）。 */
   readonly profile: ReceiveProfile | undefined;
   readonly keyAttestationProvider: KeyAttestationProvider | undefined;
+  readonly getClientAttestation: ClientAttestationProvider | undefined;
   readonly verifyReceived: ((raw: string) => void | Promise<void>) | undefined;
   readonly fetchImpl: FetchLike | undefined;
   readonly correlationContext: CorrelationContext | undefined;
@@ -75,6 +77,7 @@ export const RECEIVE_DEPS_KEYS = [
   'createDpopProof',
   'profile',
   'keyAttestationProvider',
+  'getClientAttestation',
   'verifyReceived',
   'fetchImpl',
   // 純データ。
@@ -102,7 +105,7 @@ export type AssertAllReceiveDepsKeysListed<T extends never = MissingReceiveDepsK
  * （以前は未指定扱いで黙って捨てていた）。
  *
  * 汚染を黙って捨てると、利用者は自分が渡していない値の存在に気づけない。ファサードと `Wallet.receiveCredential`
- * の両方が同じ規則（**18 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
+ * の両方が同じ規則（**19 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
  * `signer` / `holderDid` / `keyId` を含めるのは、規則を 1 本に保ち、読み方が将来変わっても汚染が素通りしないため。
  * `deps` 自身またはそのクラスのプロトタイプが同じキーを持つなら、それが優先され拒否しない。
  *
@@ -199,13 +202,19 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
     deps,
     nonObjectPrototypeProperty<unknown>(deps, 'createDpopProof'),
   );
+  const getClientAttestation = optionalFunction(deps, 'getClientAttestation');
+  const clientAssertion = optionalString(deps, 'clientAssertion');
+  // Wallet Attestation（Appendix E）と ARF の WUA（`client_assertion`）は併用しない。通信の前に拒否する（HAIP 1.0 §4.4.1 / Q17）。
+  if (getClientAttestation !== undefined && clientAssertion !== undefined) {
+    throw facadeFailure('client_assertion_conflict');
+  }
   return {
     signer,
     holderDid,
     keyId,
     authorize: optionalFunction(deps, 'authorize') as ResolvedReceiveDeps['authorize'],
     txCode: optionalString(deps, 'txCode'),
-    clientAssertion: optionalString(deps, 'clientAssertion'),
+    clientAssertion,
     clientAssertionType: optionalString(deps, 'clientAssertionType'),
     clientId: optionalString(deps, 'clientId'),
     redirectUri: optionalString(deps, 'redirectUri'),
@@ -219,6 +228,7 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
       'createDpopProof',
     ) as ResolvedReceiveDeps['createDpopProof'],
     profile,
+    getClientAttestation: getClientAttestation as ResolvedReceiveDeps['getClientAttestation'],
     keyAttestationProvider: optionalFunction(
       deps,
       'keyAttestationProvider',

@@ -17,6 +17,7 @@ import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { FetchLike } from '../../../fetch-di.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import type { CredentialProofTypes } from '../../eudi/issuance/metadata-configurations.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
 import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { CredentialDefinition } from '../oid4vci.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
@@ -94,8 +95,12 @@ export interface AuthorizationCodeFlowOptions {
    * ファサードは取得した AS Metadata の `issuer` を渡す。
    */
   readonly authorizationServerIssuer: string;
-  /** Wallet の client_id（AS 登録済み）。PAR / 認可 URL / Token Request で同一の値を使う。 */
-  readonly clientId: string;
+  /**
+   * Wallet の client_id（AS 登録済み）。PAR / 認可 URL / Token Request で同一の値を使う。
+   * `deps.getClientAttestation`（Wallet Attestation）を使うときは省略でき、その `sub` を使う。指定した場合は
+   * `sub` と一致しなければ PAR の前に 8010（`client_id_attestation_sub_mismatch`）で拒否する。それ以外では必須。
+   */
+  readonly clientId?: string;
   /** 認可後のコールバック先（カスタムスキーム等）。AS 登録済み URI と一致させる。 */
   readonly redirectUri: string;
   /** 要求するフォーマット（例: `dc+sd-jwt` / `jwt_vc_json`）。 */
@@ -211,4 +216,12 @@ export interface AuthorizationCodeFlowDeps {
    * `ctx` に利用者固有の値を載せない）。未指定なら Key Attestation を付けない（`proofTypes` が要求していれば `8020`）。
    */
   readonly keyAttestationProvider?: KeyAttestationProvider;
+  /**
+   * Wallet Attestation（OID4VCI 1.0 Appendix E。HAIP 1.0 §4.4.1）の供給元。**SDK は Client Attestation を作らない・キャッシュしない**。
+   * このフロー（= 1 つの AS）で 1 回だけ `ctx.audience`（AS の issuer identifier）を渡して呼び、PAR と Token Request の
+   * 両方に `OAuth-Client-Attestation` / `OAuth-Client-Attestation-PoP` ヘッダで載せる（PoP は送信のたびに作り直す。署名鍵は `signer`）。
+   * `options.clientAssertion`（ARF の WUA）とは併用できず、併用は通信前に 8010（`client_assertion_conflict`）で拒否する。
+   * 詳細・`reason` は `client-attestation.ts`。
+   */
+  readonly getClientAttestation?: ClientAttestationProvider;
 }

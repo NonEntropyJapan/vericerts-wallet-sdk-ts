@@ -43,7 +43,16 @@ export async function viaAuthorizationCode(
   if (deps.authorize === undefined) {
     throw facadeFailure('missing_authorize');
   }
-  if (deps.clientId === undefined || deps.redirectUri === undefined) {
+  // `profile: 'haip'` の `authorization_code` 経路は Wallet Attestation（Appendix E）が必須（HAIP 1.0 §4.4.1。Q16）。
+  // 無ければ、無認証の PAR / Token を送らないよう、AS Metadata の取得より前に拒否する。`profile` 未指定は必須にしない。
+  if (deps.profile === 'haip' && deps.getClientAttestation === undefined) {
+    throw facadeFailure('client_authentication_required');
+  }
+  // `client_id` は Wallet Attestation を使うときは省略でき、その `sub` を使う。
+  if (
+    (deps.clientId === undefined && deps.getClientAttestation === undefined) ||
+    deps.redirectUri === undefined
+  ) {
     throw facadeFailure('missing_client_registration');
   }
   // `scope` は PAR を送る前に決める（取れなければ AS Metadata の取得より前に拒否し、通信を増やさない）。
@@ -94,6 +103,7 @@ export async function viaAuthorizationCode(
       fetchImpl: deps.fetchImpl,
       createDpopProof: deps.createDpopProof,
       keyAttestationProvider: deps.keyAttestationProvider,
+      getClientAttestation: deps.getClientAttestation,
       // 相関 ID は下位フローがそのまま PAR / Token / Credential の 3 経路へ載せる。
       correlationContext: deps.correlationContext,
     },

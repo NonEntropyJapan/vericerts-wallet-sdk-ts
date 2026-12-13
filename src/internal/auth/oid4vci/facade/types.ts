@@ -11,6 +11,7 @@ import type { FetchLike } from '../../../fetch-di.js';
 import type { VCFormat } from '../../../issuer/module/issue-options.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import type { AuthorizationRedirect } from '../authz-flow/types.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
 import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 
@@ -64,7 +65,7 @@ export interface ReceivedVerifiableCredential {
  *
  * 文字列や相関 ID などのデータは自身のプロパティから読み取る。関数値は
  * プロトタイプメソッドも採用する（`nonObjectPrototypeProperty`）。`Object.prototype` 由来（汚染）の値は
- * 全 18 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
+ * 全 19 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
  *
  * @experimental 挙動・シグネチャが変わることがある（v1.0 で `@stable` 昇格予定）。
  */
@@ -84,7 +85,9 @@ export interface ReceiveCredentialDeps {
   readonly authorize?: (authorizationUrl: string) => Promise<AuthorizationRedirect>;
   /** Offer の `tx_code` が要求する PIN。pre-authorized_code 経路でのみ使う。 */
   readonly txCode?: string;
-  /** `<WUA>~<WUA-PoP>` 形式の client assertion。PAR / Token の両方へ載る。 */
+  /**
+   * `<WUA>~<WUA-PoP>` 形式の client assertion。PAR / Token の両方へ載る。`getClientAttestation`（Appendix E）とは併用できない。
+   */
   readonly clientAssertion?: string;
   /** `clientAssertion` 指定時に必須の `client_assertion_type`（RFC 7521 §4.2）。 */
   readonly clientAssertionType?: string;
@@ -141,6 +144,22 @@ export interface ReceiveCredentialDeps {
    * （`key_attestation_invalid` / `key_attestation_unavailable` / `key_attestation_required`）で拒否する。
    */
   readonly keyAttestationProvider?: KeyAttestationProvider;
+  /**
+   * Wallet Attestation（OID4VCI 1.0 Appendix E。HAIP 1.0 §4.4.1）の供給元。`authorization_code` 経路で、PAR と Token Request の
+   * 両方に `OAuth-Client-Attestation` / `OAuth-Client-Attestation-PoP` ヘッダで載せる。**SDK は Client Attestation を作らない**
+   * （Wallet Provider の責務）。`ctx.audience`（送り先 AS の issuer identifier）を渡して受領のたびに呼び、SDK はキャッシュしない
+   * （Issuer ごとに別の Attestation を要求できる = 再利用禁止を呼び出し側が守れる形）。PoP は SDK が `signer` で組み立てる
+   * （署名鍵は Attestation の `cnf.jwk` と一致しなければならない）。`client_id` は Attestation の `sub` を使い、`clientId` を
+   * 別の値で渡すと PAR の前に拒否する（省略できる）。
+   *
+   * - `profile: 'haip'` の `authorization_code` 経路では**必須**（無ければ送信前に 8010 `client_authentication_required`。無認証の
+   *   PAR / Token を送らない）。`profile` 未指定は必須にしない（従来どおり）。
+   * - `clientAssertion`（ARF の WUA を `client_assertion` で送る入力）とは併用できない（両方渡すと通信前に 8010 `client_assertion_conflict`）。
+   * - pre-authorized_code 経路（ARF WUA を含む）の挙動は変わらない。この供給元は使わない。
+   * - 失敗は 8010 の `reason`: `client_attestation_unavailable` / `invalid_client_attestation` / `client_attestation_expired` /
+   *   `client_attestation_key_mismatch` / `client_id_attestation_sub_mismatch`。期限切れ・鍵不一致に `10103` / `10104` は使わない。
+   */
+  readonly getClientAttestation?: ClientAttestationProvider;
   /**
    * 受領した VC の署名検証フック。
    *
