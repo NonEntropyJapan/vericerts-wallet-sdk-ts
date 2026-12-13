@@ -12,6 +12,7 @@ import type { LogAttributes } from '../../../internal/observability/logger.js';
 import { MemoryStorage } from '../../../storage/storage.js';
 import { createWallet } from '../../factory.js';
 import type { Wallet } from '../../types.js';
+import { entriesAfterRecording, exportedEntries, pollUntil } from '../received-log-fixtures.js';
 import {
   buildSdJwtVc,
   buildSdJwtVcWith,
@@ -29,7 +30,12 @@ import {
 /** 失敗を注入できる storage。`failWrites` が真の間、`set` が失敗する。 */
 class FlakyStorage extends MemoryStorage {
   failWrites = false;
+  /** 設定すると、Dashboard ログへの書き込みはこの Promise が解決するまで終わらない。 */
+  holdLogWrites: Promise<void> | undefined;
   override async set(key: string, value: Uint8Array): Promise<void> {
+    if (this.holdLogWrites !== undefined && key.startsWith('dashboard-log/')) {
+      await this.holdLogWrites;
+    }
     if (this.failWrites) {
       throw new Error('storage quota exceeded: secret-detail');
     }
@@ -70,20 +76,13 @@ async function setup(sdJwt: string): Promise<{
   return { wallet, storage, errors };
 }
 
-/** エクスポートした Dashboard ログのエントリ（末尾の Merkle ルート行を除く）。 */
-async function exportedEntries(wallet: Wallet): Promise<Record<string, unknown>[]> {
-  const text = await (await wallet.exportDashboardLog()).text();
-  const lines = text.split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-  return lines.slice(0, -1);
-}
-
 describe('credentialReceived の記録（EUDI 受領経路）', () => {
   it('receivePID: 署名付きで 1 件記録し、payload に Issuer と vct のみを持つ（クレーム値・VC 本体なし）', async () => {
     const sdJwt = buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS);
     const { wallet } = await setup(sdJwt);
     await wallet.receivePID(offerURI());
 
-    const entries = await exportedEntries(wallet);
+    const entries = await entriesAfterRecording(wallet, 1);
     expect(entries.map((entry) => entry.type)).toEqual(['credentialReceived']);
     const entry = entries[0] as Record<string, unknown>;
     expect(typeof entry.signature).toBe('string');
@@ -99,7 +98,7 @@ describe('credentialReceived の記録（EUDI 受領経路）', () => {
     const { wallet } = await setup(buildSdJwtVc(EAA_VCT, EAA_CLAIMS));
     await wallet.receiveEAA(offerURI());
 
-    const entries = await exportedEntries(wallet);
+    const entries = await entriesAfterRecording(wallet, 1);
     expect(entries.map((entry) => entry.type)).toEqual(['credentialReceived']);
     expect((entries[0] as Record<string, unknown>).payload).toEqual({
       issuer: ISSUER_DID,
@@ -126,10 +125,32 @@ describe('credentialReceived の記録（EUDI 受領経路）', () => {
     const pid = await wallet.receivePID(offerURI());
 
     expect(pid.vct).toBe(PID_VCT);
+    // 記録はバックグラウンドで走るため、失敗がロガーへ出るのを待つ。
+    await pollUntil(
+      async () => errors.length,
+      (count) => count >= 1,
+    );
     expect(errors).toHaveLength(1);
     expect(errors[0]?.message).toContain('credentialReceived');
     expect(JSON.stringify(errors[0])).not.toContain('Bianchi');
     storage.failWrites = false;
     expect(await exportedEntries(wallet)).toEqual([]);
+  });
+
+  it('記録の完了を待たずに受領結果を返し、記録は後から追記される', async () => {
+    const { wallet, storage } = await setup(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
+    let release: () => void = () => {};
+    storage.holdLogWrites = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    // 記録が止まっていても受領は解決する（記録を待っていれば、ここで終わらない）。
+    const pid = await wallet.receivePID(offerURI());
+    expect(pid.vct).toBe(PID_VCT);
+    expect(await exportedEntries(wallet)).toEqual([]);
+
+    release();
+    const entries = await entriesAfterRecording(wallet, 1);
+    expect(entries.map((entry) => entry.type)).toEqual(['credentialReceived']);
   });
 });

@@ -49,8 +49,10 @@ import { buildReceiveDeps } from './receive-deps.js';
  * `ReceiveCredentialDeps` の 15 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
  * と同じく `8010` / `invalid_receive_deps` で**拒否**する（`Wallet` は `resolveActiveHolder` の前）。
  *
- * 受領（と既定検証）に成功したら `recordReceived` で `credentialReceived` を Dashboard ログへ記録する。記録の失敗で
- * 受領を失敗させない（`recordReceived` は reject しない。失敗はロガーへ出る）。
+ * 受領（と既定検証）に成功したら `recordReceived` で `credentialReceived` を Dashboard ログへ記録する。記録は
+ * **バックグラウンドで走らせ、受領結果をすぐ返す**（戻り値を受け取った時点では、まだログに載っていないことがある）。
+ * 記録の失敗で受領を失敗させない（`recordReceived` は reject しない。失敗はロガーへ出る）。
+ * `opts.verifyReceived` で既定検証を置換した場合も、受領できた VC は同じように記録される（標準の検証を通らずに記録される）。
  */
 export async function receiveCredentialWith(
   personas: PersonaManager,
@@ -72,6 +74,6 @@ export async function receiveCredentialWith(
   if (!hasCustomVerify) {
     await verifyReceivedCredential(issuerTrust, received);
   }
-  await recordReceived?.(() => receivedCredentialInput(received));
+  void recordReceived?.(() => receivedCredentialInput(received));
   return received;
 }

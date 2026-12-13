@@ -44,11 +44,11 @@ function decodeOrUndefined(stored: Uint8Array): DashboardLogEntry | undefined {
  * エントリ payload が指定 VC を参照するかを判定する。
  *
  * **VC ID の持ち方は種別ごとに違う。** `correctionRequest` は payload 直下の `vcId`、
- * `consentRevoked` は `scope.vcId`、`presentation` は **`credentialIds`（配列）** である
- * （`presentation-log.ts` の `buildPresentationEventPayload` は直下 `vcId` を書かない）。
- * 配列形を見落とすと、「どの RP がいつ何のクレームを見たか」という第三者開示履歴だけが
+ * `consentRevoked` は `scope.vcId`、`presentation`・`credentialReceived`・`consentGranted` は
+ * **`credentialIds`（配列）** である（`presentation-log.ts` の `buildPresentationEventPayload` は直下 `vcId` を
+ * 書かない）。配列形を見落とすと、「どの RP がいつ何のクレームを見たか」という第三者開示履歴や、受領・同意の記録だけが
  * `deleteCredential` 後も残る。Art.17 が消去の対象としているのはまさにその記録なので、3 形すべてを
- * 確認する。
+ * 確認する。種別では絞らず、いずれかの形で VC を参照するエントリが対象になる。
  */
 export function payloadReferencesVc(
   payload: Readonly<Record<string, unknown>>,
@@ -72,8 +72,8 @@ export function payloadReferencesVc(
  * （Art.17 忘れられる権利）。公開の削除経路は証跡付きの `DashboardLog.deleteEntriesForVc`。
  *
  * 当該 VC を参照するエントリを storage から削除する。参照は payload 直下の `vcId`
- * （`correctionRequest`）・`scope.vcId`（`consentRevoked`）・`credentialIds` 配列（`presentation`）の
- * 3 形を対象とする（{@link payloadReferencesVc}）。削除監査記録（`deletion-log/`）は対象外。
+ * （`correctionRequest`）・`scope.vcId`（`consentRevoked`）・`credentialIds` 配列（`presentation` /
+ * `credentialReceived` / `consentGranted`）の 3 形を対象とする（{@link payloadReferencesVc}）。削除監査記録（`deletion-log/`）は対象外。
  *
  * 復号不能（破損）なエントリは VC を参照するか判定できないため削除せず読み飛ばし、他のエントリの
  * 削除を続行する（破損は `DashboardLog.verify` が `undecodable` として報告する）。

@@ -252,8 +252,9 @@ export class EudiFacade {
         this.issuerTrust,
         opts,
       );
-      // 保持の前後を問わず記録の失敗は受領を失敗させない（`recordReceived` は reject しない）。
-      await this.recordReceived?.(() =>
+      // 保持の前に記録を始める。待たずにバックグラウンドで走らせ（受領結果をすぐ返す）、記録の失敗は
+      // 受領を失敗させない（`recordReceived` は reject せず、失敗はロガーへ出る）。
+      void this.recordReceived?.(() =>
         sdJwtReceivedInput(ownProperty<string>(pid, 'raw'), pid.vct),
       );
       this.storedPid = pid;
@@ -291,7 +292,8 @@ export class EudiFacade {
       this.issuerTrust,
       opts,
     );
-    await this.recordReceived?.(() => sdJwtReceivedInput(ownProperty<string>(eaa, 'raw'), eaa.vct));
+    // 保持の前に、待たずにバックグラウンドで記録する（`receivePID` と同じ）。
+    void this.recordReceived?.(() => sdJwtReceivedInput(ownProperty<string>(eaa, 'raw'), eaa.vct));
     this.storedEaas.push(eaa);
     return eaa;
   }
