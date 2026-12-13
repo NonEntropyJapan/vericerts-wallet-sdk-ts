@@ -20,11 +20,11 @@
 
 import { ErrorCodes } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
-import { verifyCertificateChain } from '../etsi-tsl/chain.js';
+import { MAX_INTERMEDIATES, verifyCertificateChain } from '../etsi-tsl/chain.js';
 import { grantedTrustAnchors, type QtspServiceCertificate } from '../etsi-tsl/tsl.js';
 import { derEquals } from '../etsi-tsl/x509.js';
 import { allClaimsAuthorized, authorizeClaims, isCrossBorder } from './authorization.js';
-import { parseRpAccessCertificate } from './cert.js';
+import { certificateSerialHex, parseRpAccessCertificate } from './cert.js';
 import type {
   ClaimAuthorization,
   RequestedClaim,
@@ -45,8 +45,10 @@ export interface VerifyRpAccessOptions {
   /** チェーンを辿る中間 CA 証明書 DER（任意）。 */
   readonly intermediatesDer?: readonly Uint8Array[];
   /**
-   * Trusted List Status で失効と判定された RP 証明書のシリアル番号（16 進・小文字）。
-   * `subscribeRpAccessCertificateRevocation` が維持する集合を渡す。
+   * Trusted List Status で失効と判定された証明書のシリアル番号（16 進・小文字）。
+   * `subscribeRpAccessCertificateRevocation` が維持する集合を渡す。照合するのは RP 証明書（リーフ）と、
+   * `intermediatesDer` で渡された中間証明書のシリアル（どれか 1 枚でも含まれれば失効）。
+   * Trust Anchor 自身は照合しない。
    *
    * 省略時は失効情報源が無いため**未確認**として扱い、結果の `revocation` は
    * `checked: false` / `method: 'none'` になる（「失効なしを確認した」とは主張しない）。
@@ -80,13 +82,17 @@ function denyAll(requested: readonly RequestedClaim[], reason: string): ClaimAut
 /**
  * 失効状態を組み立てる（Trusted List ベース）。
  *
+ * `serials` は RP 証明書（リーフ）と `intermediatesDer` の各中間証明書のシリアル。1 つでも
+ * `revokedSerials` に含まれれば失効。解析できない中間証明書はここでは数えない（チェーン検証が
+ * `trusted:false` にするため、失効判定が新たな失敗を作らない）。
+ *
  * `revokedSerials` 未指定時は参照できる失効情報源が無く、実際には何も確認していない。
  * ここで `checked: true` / `method: 'trusted-list'` を返すと「失効確認済み」という
  * 事実に反する主張になるため、`checked: false` / `method: 'none'`（未確認）を返す。
  */
 function revocationStatus(
   revokedSerials: ReadonlySet<string> | undefined,
-  serialHex: string,
+  serials: readonly string[],
   now: number,
 ): RevocationStatus {
   if (revokedSerials === undefined) {
@@ -94,10 +100,34 @@ function revocationStatus(
   }
   return {
     checked: true,
-    revoked: revokedSerials.has(serialHex),
+    revoked: serials.some((serial) => revokedSerials.has(serial)),
     method: 'trusted-list',
     checkedAt: toIso(now),
   };
+}
+
+/**
+ * リーフと中間証明書のシリアル（失効照合の対象）。読めない中間証明書は除く。
+ * 失効情報源が無い（`revokedSerials` 未指定）ときは照合しないので、中間証明書を解析しない。
+ * 配列でない `intermediatesDer` はここでは触らない（チェーン検証が `trusted:false` に倒す）。
+ */
+function chainSerials(
+  leafSerialHex: string,
+  intermediatesDer: readonly Uint8Array[] | undefined,
+  revokedSerials: ReadonlySet<string> | undefined,
+): string[] {
+  const serials = [leafSerialHex];
+  if (revokedSerials === undefined || !Array.isArray(intermediatesDer)) {
+    return serials;
+  }
+  // `verifyCertificateChain` は MAX_INTERMEDIATES を超える入力を解析前に拒否するので、ここも同じ上限で打ち切る。
+  for (const der of intermediatesDer.slice(0, MAX_INTERMEDIATES + 1)) {
+    const serial = certificateSerialHex(der);
+    if (serial !== undefined) {
+      serials.push(serial);
+    }
+  }
+  return serials;
 }
 
 /**
@@ -132,6 +162,7 @@ export async function verifyRpAccessCertificate(
   if (parsed === undefined) {
     return invalidResult(options.requestedClaims, now, ErrorCodes.RP_ACCESS_CERT_SIG_INVALID);
   }
+  const serials = chainSerials(parsed.serialHex, intermediatesDer, revokedSerials);
   const rp: RpDescriptor = { ...parsed.identity };
   const crossBorderWarning = isCrossBorder(rp.country);
   const errors: string[] = [];
@@ -151,7 +182,7 @@ export async function verifyRpAccessCertificate(
         ErrorCodes.RP_ACCESS_CERT_OUT_OF_VALIDITY,
       ),
       trustChain: [],
-      revocation: revocationStatus(revokedSerials, parsed.serialHex, now),
+      revocation: revocationStatus(revokedSerials, serials, now),
       crossBorderWarning,
       errors,
     };
@@ -163,9 +194,9 @@ export async function verifyRpAccessCertificate(
     trustAnchorsDer: anchorsDer,
     now,
   });
-  // (4) 失効（Trusted List Status）。RP 証明書のシリアルが失効集合にあれば revoked。
+  // (4) 失効（Trusted List Status）。RP 証明書または中間証明書のシリアルが失効集合にあれば revoked。
   // 失効集合が渡されない場合は `checked: false`（未確認）であり、失効なしとは主張しない。
-  const revocation = revocationStatus(revokedSerials, parsed.serialHex, now);
+  const revocation = revocationStatus(revokedSerials, serials, now);
   const revoked = revocation.revoked;
   if (!chain.trusted) {
     errors.push(ErrorCodes.RP_ACCESS_CERT_SIG_INVALID);

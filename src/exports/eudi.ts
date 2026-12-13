@@ -1,9 +1,14 @@
 /**
- * `Wallet.presentPID` の第 3 引数に渡すオプション。メソッドと同じく試験提供中（`@experimental`）。
- * `PresentOptions` は `@vericerts/vericerts-wallet-sdk` と `@vericerts/vericerts-wallet-sdk/eudi` のどちらからも
- * `import type` できる。
+ * `Wallet.presentPID` / `Wallet.presentEAA` の末尾の引数に渡すオプション。メソッドと同じく試験提供中
+ * （`@experimental`）。`PresentOptions` / `PresentEAAOptions` は `@vericerts/vericerts-wallet-sdk` と
+ * `@vericerts/vericerts-wallet-sdk/eudi` のどちらからも `import type` できる。`OnVerifierRedirect` は
+ * `onVerifierRedirect`（Verifier が応答で返した `redirect_uri` を受け取る通知）の型。
  */
-export type { PresentOptions } from '../internal/auth/eudi/presentation/index.js';
+export type {
+  OnVerifierRedirect,
+  PresentEAAOptions,
+  PresentOptions,
+} from '../internal/auth/eudi/presentation/index.js';
 export type {
   BatchCredentialPool,
   BatchCredentialRequest,

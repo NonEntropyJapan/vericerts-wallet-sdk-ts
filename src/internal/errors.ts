@@ -42,6 +42,11 @@ export interface VericertsErrorOptions {
   readonly context?: Record<string, unknown>;
   /** 原因となった例外等。Error 標準の `options.cause` に委譲する。 */
   readonly cause?: unknown;
+  /**
+   * 再試行可否のインスタンス単位の上書き（省略時はレジストリの値）。コードは再試行可能でも、
+   * 当該の発生状況では再送が無意味・有害なとき（例: 8035 `redirect_uri_unsafe` は VP 送信済み）に `false` を渡す。
+   */
+  readonly retriable?: boolean;
 }
 
 /**
@@ -64,8 +69,8 @@ export class VericertsError extends Error {
    */
   constructor(code: ErrorCode, options?: VericertsErrorOptions) {
     const def = ERROR_REGISTRY[code];
-    // `options` は呼び出し側が渡すプレーンオブジェクトであり、`cause` / `context` のどちらか
-    // 片方だけを省略する呼び出しが SDK 全域に存在する。オプショナルチェイニングは `options` が
+    // `options` は呼び出し側が渡すプレーンオブジェクトであり、`cause` / `context` / `retriable` の
+    // いずれかを省略する呼び出しが SDK 全域に存在する。オプショナルチェイニングは `options` が
     // `undefined` の場合しか短絡しないため、実オブジェクトに対する省略側の読み取りは
     // `Object.prototype` まで鎖を辿ってしまう。own 限定で読み、汚染値を拾わないようにする。
     const cause = options === undefined ? undefined : ownProperty<unknown>(options, 'cause');
@@ -75,7 +80,9 @@ export class VericertsError extends Error {
     this.name = 'VericertsError';
     this.code = code;
     this.category = def.category;
-    this.retriable = def.retriable;
+    const retriable =
+      options === undefined ? undefined : ownProperty<unknown>(options, 'retriable');
+    this.retriable = typeof retriable === 'boolean' ? retriable : def.retriable;
     if (context !== undefined) {
       this.context = context;
     }

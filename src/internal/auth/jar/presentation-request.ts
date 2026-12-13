@@ -135,6 +135,10 @@ function buildFetchJarOptions(
       'requestObjectSigningAlgValuesSupported',
     ),
     revokedSerials: ownProperty<ReadonlySet<string>>(options, 'revokedSerials'),
+    bindX509HashResponseUriToSanOrigin: ownProperty<boolean>(
+      options,
+      'bindX509HashResponseUriToSanOrigin',
+    ),
     now: ownProperty<number>(options, 'now'),
     fetchImpl: ownProperty<FetchLike>(options, 'fetchImpl'),
   };
