@@ -61,6 +61,14 @@ export interface EncryptedResponsePayload {
   readonly presentationSubmission?: Readonly<Record<string, unknown>>;
 }
 
+/** `direct_post.jwt` で暗号化するエラー応答ペイロード（OID4VP §8.5。`error` + `state` のみ）。 */
+export interface EncryptedErrorPayload {
+  /** OID4VP §8.5 の `error` 種別。 */
+  readonly error: string;
+  /** リクエストの `state`（要求に無ければ省略する）。 */
+  readonly state?: string;
+}
+
 /** 未対応 / 解決不能な暗号化パラメータを 8036 に正規化する。 */
 function unsupported(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.VP_RESPONSE_ENCRYPTION_UNSUPPORTED, { context: { reason } });
@@ -187,14 +195,21 @@ export function resolveResponseEncryption(
 }
 
 /** 応答ペイロードを OID4VP のパラメータ名（snake_case）へ直列化する。 */
-function serializePayload(payload: EncryptedResponsePayload): string {
+function serializePayload(payload: EncryptedResponsePayload | EncryptedErrorPayload): string {
+  // エラー応答（`error` を own に持つ）は `error` + `state?` だけを直列化する。成功データは載せない。
+  const error = ownProperty<unknown>(payload, 'error');
+  if (error !== undefined) {
+    const errorState = ownProperty<unknown>(payload, 'state');
+    return JSON.stringify({ error, ...(errorState !== undefined ? { state: errorState } : {}) });
+  }
+  const success = payload as EncryptedResponsePayload;
   // 任意プロパティは自身のプロパティに限って読む。呼び出し側が「未指定ならプロパティ自体を
   // 生やさない」形で組み立てていても、ここで継承値を拾い直すと汚染値が JWE 平文（= Verifier
   // へ送る応答本文）に混入する。
-  const presentationSubmission = ownProperty<unknown>(payload, 'presentationSubmission');
+  const presentationSubmission = ownProperty<unknown>(success, 'presentationSubmission');
   return JSON.stringify({
-    vp_token: payload.vpToken,
-    state: payload.state,
+    vp_token: success.vpToken,
+    state: success.state,
     ...(presentationSubmission !== undefined
       ? { presentation_submission: presentationSubmission }
       : {}),
@@ -210,7 +225,7 @@ function serializePayload(payload: EncryptedResponsePayload): string {
  * （RFC 7518 §4.6.2 の既定である空 PartyUInfo として Concat KDF に入力される）。
  *
  * @param params `resolveResponseEncryption` が解決した暗号化パラメータ。
- * @param payload 暗号化する応答ペイロード。
+ * @param payload 暗号化する応答ペイロード（成功応答、またはエラー応答 `{ error, state? }`）。
  * @param nonce リクエストの `nonce`（`apv` の導出元）。
  * @param walletNonce Wallet が生成した `wallet_nonce`（`apu` の導出元。任意）。
  * @returns JWE Compact Serialization 文字列。
@@ -218,7 +233,7 @@ function serializePayload(payload: EncryptedResponsePayload): string {
  */
 export function buildEncryptedResponse(
   params: ResponseEncryptionParams,
-  payload: EncryptedResponsePayload,
+  payload: EncryptedResponsePayload | EncryptedErrorPayload,
   nonce: string,
   walletNonce?: string,
 ): Promise<string> {

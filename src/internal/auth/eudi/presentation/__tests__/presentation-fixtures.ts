@@ -15,7 +15,7 @@ import { encodeDisclosure } from '../../../../credential/sdjwt/disclosure.js';
 import { type CredentialSigner, createPrivateKeySigner } from '../../../../credential/vc/signer.js';
 import type { EAACredential, PIDClaims, PIDCredential } from '../../../../eudi/pid/index.js';
 import { PID_VCT } from '../../../../eudi/pid/index.js';
-import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import type { PresentDeps } from '../types.js';
 
 /** Issuer（PID Provider 相当）の決定論的な P-256 秘密鍵。 */
@@ -136,6 +136,16 @@ export function createSubmitStub(): SubmitStub {
     return Promise.resolve(new Response('', { status: 200 }));
   };
   return { fetchImpl, calls };
+}
+
+/** 送信の記録のうち、VP Token（`vp_token`）を載せたもの（エラー応答は含まない）。 */
+export function submittedVpTokenCalls(calls: readonly SubmitCall[]): SubmitCall[] {
+  return calls.filter((call) => new URLSearchParams(call.body).has('vp_token'));
+}
+
+/** 送信の記録のうち、OID4VP §8.5 のエラー応答の `error` 値（送信順）。 */
+export function submittedErrors(calls: readonly SubmitCall[]): string[] {
+  return calls.flatMap((call) => new URLSearchParams(call.body).getAll('error'));
 }
 
 /** Holder 署名鍵（ES256、`kid` 付きの実鍵）。 */

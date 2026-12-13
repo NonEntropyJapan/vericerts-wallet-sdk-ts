@@ -14,7 +14,7 @@
 import { describe, expect, it } from 'bun:test';
 import { withPollutedPrototypeAsync } from '../../../__tests__/prototype-pollution.fixtures.js';
 import { createCorrelationContext } from '../../../observability/correlation.js';
-import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
 import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
 import type { PresentationRequest } from '../../request.js';
 import { sampleRequest } from './direct-post-jwt/direct-post-jwt.fixtures.js';

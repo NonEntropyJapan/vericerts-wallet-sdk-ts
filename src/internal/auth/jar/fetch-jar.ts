@@ -50,6 +50,9 @@ import {
   fetchFollowingPublicRedirects,
 } from '../../http/public-redirect-fetch.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
+import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { OnRequestRejected } from '../oid4vp/oid4vp-error-mapping.js';
+import { errorTargetFromJar, notifyRequestRejected } from '../oid4vp/oid4vp-error-mapping.js';
 import type { PresentationRequest } from '../request.js';
 import { jarFailure } from './jar-failure.js';
 import type { JarTrustOptions } from './jar-signature.js';
@@ -83,6 +86,13 @@ const JAR_MEDIA_TYPE = 'application/oauth-authz-req+jwt';
 export interface FetchJarOptions extends JarTrustOptions {
   /** HTTP 呼び出しの差し替えシーム（テスト注入用）。省略時はグローバル `fetch`。 */
   readonly fetchImpl?: FetchLike;
+  /**
+   * 取得済みの Request Object を検証・解析して拒否したとき、投げる前に 1 回だけ呼ばれる通知フック。
+   * Verifier へ OID4VP §8.5 のエラー応答を返すための `error` 種別と送信先（未検証のペイロードから
+   * 取り出す。`client_metadata` は含めない）を渡す。送信先を作れない・送らない失敗（取得前・取得失敗）では
+   * 呼ばれない。フックの例外は握りつぶし、元の `8030` をそのまま投げる。戻り値・例外の型は変わらない。
+   */
+  readonly onRequestRejected?: OnRequestRejected;
 }
 
 /**
@@ -182,11 +192,20 @@ export async function fetchJAR(
     const jarJwt = text.trim();
     // 解析より先に署名を検証する。順序が逆だと、署名が不正な Request Object の
     // `dcql_query` を解析した結果が（たとえ最終的に拒否されても）呼び出し側の分岐材料になり得る。
-    const verifier = await verifyJarSignatureIdentifyingVerifier(jarJwt, options);
-    // 必須パラメータ検証・`response_uri` の HTTPS / オリジン一致検査は `parseVerifiedJarRequest` が
-    // 直接形式と共通の規則で行う。`x509_hash` の要求だけ、署名検証の結果（`verifier`）を渡して
-    // `client_id` の origin 一致検査を免除する。
-    return parseVerifiedJarRequest(jarJwt, verifier);
+    try {
+      const verifier = await verifyJarSignatureIdentifyingVerifier(jarJwt, options);
+      // 必須パラメータ検証・`response_uri` の HTTPS / オリジン一致検査は `parseVerifiedJarRequest` が
+      // 直接形式と共通の規則で行う。`x509_hash` の要求だけ、署名検証の結果（`verifier`）を渡して
+      // `client_id` の origin 一致検査を免除する。
+      return parseVerifiedJarRequest(jarJwt, verifier);
+    } catch (failure) {
+      // 取得済みの Request Object から送信先を作れる失敗だけを、投げる前に通知する（再取得はしない）。
+      const hook = ownProperty<OnRequestRejected>(options, 'onRequestRejected');
+      if (typeof hook === 'function') {
+        notifyRequestRejected(hook, failure, errorTargetFromJar(jarJwt));
+      }
+      throw failure;
+    }
   } finally {
     clearTimeout(timer);
     // 本文を読まずに throw した経路が接続を掴んだまま残らないようにする（読了後は no-op）。
