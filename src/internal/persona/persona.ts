@@ -73,7 +73,9 @@ const PERSONA_KEY_PREFIX = 'persona/';
 const ACTIVE_PERSONA_KEY = 'persona/active';
 /**
  * storage 上で「公開を始めた index の最大値」を保存するキー（10 進の整数文字列）。保存済みペルソナとは別に持つ。
- * `persona/` の配下に置かない（`listPersonas` がメタデータとして読まない）。seed 由来なので seed 差し替え時に消す（`reset.ts`）。
+ * `persona/` の配下に置かない（`listPersonas` がメタデータとして読まない）。seed 差し替えの掃除（`reset.ts`）でも消さない:
+ * 同じ mnemonic を入れ直すと同じ index・同じ wallet 鍵が導出され、公開後に失敗した index を再利用してしまう（fail closed。
+ * 別の seed に差し替えた場合は index が飛ぶだけで害はない。`pseudonym-discarded/` を消さないのと同じ考え方）。
  */
 export const USED_INDEX_KEY = 'persona-used-index';
 

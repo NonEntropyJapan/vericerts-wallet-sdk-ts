@@ -164,7 +164,7 @@ describe('PersonaManager.withExclusiveCreation の使用済み index', () => {
     expect(await second.withExclusiveCreation(async (index) => index)).toBe(3);
   });
 
-  it('seed 由来の状態の掃除で使用済みの記録も消え、採番は 0 に戻る', async () => {
+  it('seed 由来の状態の掃除でも使用済みの記録は残り、同じ mnemonic の再 import でも採番は戻らない', async () => {
     const km = new KeyManager();
     await km.importMnemonic(TEST_MNEMONIC);
     const storage = new MemoryStorage();
@@ -172,7 +172,7 @@ describe('PersonaManager.withExclusiveCreation の使用済み index', () => {
     await manager.withExclusiveCreation(async (_index, markIndexUsed) => markIndexUsed());
     expect(await manager.withExclusiveCreation(async (index) => index)).toBe(1);
     await clearSeedBoundPersonaState(storage);
-    expect(await manager.withExclusiveCreation(async (index) => index)).toBe(0);
+    expect(await manager.withExclusiveCreation(async (index) => index)).toBe(1);
   });
 
   it('使用済みの記録が壊れていたら、採番せず 2005 で止まる', async () => {
