@@ -92,7 +92,7 @@ export interface PARRequest {
   readonly code_challenge: string;
   /** 認可後のコールバック先（カスタムスキーム等）。AS 登録済み URI と一致させる。 */
   readonly redirect_uri: string;
-  /** 要求する credential_configuration_id（OAuth scope）。 */
+  /** 認可要求の OAuth `scope`（空白区切り）。 */
   readonly scope?: string;
   /** OID4VCI authorization_details（`[{ type: "openid_credential", ... }]`）。 */
   readonly authorization_details?: readonly OAuth2AuthzDetails[];

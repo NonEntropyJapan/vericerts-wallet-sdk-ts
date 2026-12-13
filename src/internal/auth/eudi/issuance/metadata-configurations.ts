@@ -1,6 +1,6 @@
 /**
  * Issuer Metadata の `credential_configurations_supported` から、要求対象の configuration id だけの
- * `credential_definition.type` / `format` を解決する。
+ * `credential_definition.type` / `format` / `vct` / `scope` を解決する。
  *
  * **走査量は入力の積にしない。** 解決対象の id（Offer 由来）と各 id の `type` 配列（Metadata 由来）は
  * どちらも攻撃者が件数・長さを選べる。以前は id ごとに `type` 全体を走査・コピーしていたため、
@@ -128,6 +128,18 @@ export function resolveCredentialFormats(
   credentialConfigurationIds: readonly string[] | undefined,
 ): ReadonlyMap<string, string> | undefined {
   return resolveStringMember(parsed, credentialConfigurationIds, 'format');
+}
+
+/**
+ * 指定された credential configuration id だけの `scope`（認可要求に使う OAuth scope）を解決する
+ * （OID4VCI 1.0 §11.2.3。{@link resolveCredentialDefinitionTypes} と同じ規則。告知が無い /
+ * 非文字列は未収載。空白を含むかどうかの判定は使う側が行う）。
+ */
+export function resolveCredentialScopes(
+  parsed: object,
+  credentialConfigurationIds: readonly string[] | undefined,
+): ReadonlyMap<string, string> | undefined {
+  return resolveStringMember(parsed, credentialConfigurationIds, 'scope');
 }
 
 /**

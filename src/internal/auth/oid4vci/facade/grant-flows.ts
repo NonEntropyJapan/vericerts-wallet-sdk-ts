@@ -25,6 +25,7 @@ import {
   resolveCredentialVct,
 } from './credential-definition.js';
 import { facadeFailure, type ResolvedReceiveDeps } from './deps.js';
+import { resolveAuthorizationScope } from './scope.js';
 
 /**
  * `authorization_code` 経路。AS Metadata を引いて 4 エンドポイントを揃え、
@@ -44,6 +45,8 @@ export async function viaAuthorizationCode(
   if (deps.clientId === undefined || deps.redirectUri === undefined) {
     throw facadeFailure('missing_client_registration');
   }
+  // `scope` は PAR を送る前に決める（取れなければ AS Metadata の取得より前に拒否し、通信を増やさない）。
+  const scope = resolveAuthorizationScope(offer, issuer, deps.scope);
   const as = resolveAuthorizationServer(
     grant,
     issuer.authorizationServers,
@@ -75,7 +78,7 @@ export async function viaAuthorizationCode(
         offer,
         deps.finalCredentialRequest,
       ),
-      scope: offer.credential_configuration_ids.join(' '),
+      scope,
       clientAssertion: deps.clientAssertion,
       clientAssertionType: deps.clientAssertionType,
     },

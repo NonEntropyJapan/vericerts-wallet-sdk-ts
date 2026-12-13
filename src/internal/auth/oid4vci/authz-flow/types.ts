@@ -112,7 +112,7 @@ export interface AuthorizationCodeFlowOptions {
    * （`RequestCredentialOptions.credentialConfigurationId`）。省略時は旧 Draft 形。
    */
   readonly credentialConfigurationId?: string;
-  /** 要求する credential_configuration_id（OAuth scope）。`authorizationDetails` と併用可。 */
+  /** 認可要求の OAuth `scope`（空白区切り）。`authorizationDetails` と併用可。 */
   readonly scope?: string;
   /** OID4VCI `authorization_details`（`[{ type: "openid_credential", ... }]`、RFC 9396）。 */
   readonly authorizationDetails?: readonly OAuth2AuthzDetails[];

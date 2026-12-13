@@ -33,6 +33,7 @@ import { fetchWellKnownJson } from '../../well-known-json/index.js';
 import {
   resolveCredentialDefinitionTypes,
   resolveCredentialFormats,
+  resolveCredentialScopes,
   resolveCredentialVcts,
 } from './metadata-configurations.js';
 
@@ -110,6 +111,14 @@ export interface IssuerEndpoints {
    * 非文字列は未収載）。
    */
   readonly credentialVcts?: ReadonlyMap<string, string>;
+  /**
+   * 要求対象の credential configuration id ごとの `scope`（`credential_configurations_supported[id].scope`）。任意。
+   *
+   * authorization_code 経路の認可要求（PAR）の `scope` を Issuer Metadata から作る（HAIP 1.0 §4.2 / §4.3）ための値。
+   * 解決規則は {@link IssuerEndpoints.credentialDefinitionTypes} と同じ（要求対象の id だけ・告知が無い /
+   * 非文字列は未収載）。空白を含む値の扱いは使う側（`facade/scope.ts`）が決める。
+   */
+  readonly credentialScopes?: ReadonlyMap<string, string>;
 }
 
 /**
@@ -181,6 +190,7 @@ function parseIssuerEndpoints(
     credentialDefinitionTypes: resolveCredentialDefinitionTypes(parsed, credentialConfigurationIds),
     credentialFormats: resolveCredentialFormats(parsed, credentialConfigurationIds),
     credentialVcts: resolveCredentialVcts(parsed, credentialConfigurationIds),
+    credentialScopes: resolveCredentialScopes(parsed, credentialConfigurationIds),
   };
 }
 

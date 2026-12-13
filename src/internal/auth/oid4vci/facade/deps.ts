@@ -39,6 +39,7 @@ export interface ResolvedReceiveDeps {
   readonly clientAssertionType: string | undefined;
   readonly clientId: string | undefined;
   readonly redirectUri: string | undefined;
+  readonly scope: string | undefined;
   readonly format: string;
   /** `credentialRequestVersion: '1.0'` のとき `true`（`credential_configuration_id` 形で送る）。 */
   readonly finalCredentialRequest: boolean;
@@ -75,6 +76,7 @@ export const RECEIVE_DEPS_KEYS = [
   'clientAssertionType',
   'clientId',
   'redirectUri',
+  'scope',
   'format',
   'credentialRequestVersion',
   'correlationContext',
@@ -93,7 +95,7 @@ export type AssertAllReceiveDepsKeysListed<T extends never = MissingReceiveDepsK
  * （以前は未指定扱いで黙って捨てていた）。
  *
  * 汚染を黙って捨てると、利用者は自分が渡していない値の存在に気づけない。ファサードと `Wallet.receiveCredential`
- * の両方が同じ規則（**15 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
+ * の両方が同じ規則（**16 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
  * `signer` / `holderDid` / `keyId` を含めるのは、規則を 1 本に保ち、読み方が将来変わっても汚染が素通りしないため。
  * `deps` 自身またはそのクラスのプロトタイプが同じキーを持つなら、それが優先され拒否しない。
  *
@@ -194,6 +196,7 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
     clientAssertionType: optionalString(deps, 'clientAssertionType'),
     clientId: optionalString(deps, 'clientId'),
     redirectUri: optionalString(deps, 'redirectUri'),
+    scope: optionalString(deps, 'scope'),
     format: optionalString(deps, 'format') ?? FORMAT_SD_JWT_VC_DC,
     finalCredentialRequest: readFinalCredentialRequest(deps, () =>
       facadeFailure('invalid_receive_deps'),

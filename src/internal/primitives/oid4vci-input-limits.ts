@@ -47,3 +47,16 @@ export function isAuthorizationServerValue(value: unknown): value is string {
     typeof value === 'string' && value.length > 0 && value.length <= MAX_AUTHORIZATION_SERVER_LENGTH
   );
 }
+
+/** 認可要求の `scope` として使う 1 値の長さ上限（Offer・Metadata・呼び出し側のいずれ由来でも課す）。 */
+export const MAX_SCOPE_LENGTH = 512;
+
+/**
+ * OAuth の `scope` 1 値として妥当か（非空・空白を含まない・{@link MAX_SCOPE_LENGTH} 以内）。
+ *
+ * 空白で区切られた複数値を 1 つの値として通すと、Issuer / 呼び出し側が意図しない scope を認可要求へ
+ * 紛れ込ませられる（連結は Wallet が行う）。
+ */
+export function isScopeToken(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_SCOPE_LENGTH && /^\S+$/u.test(value);
+}

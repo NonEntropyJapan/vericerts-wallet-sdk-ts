@@ -63,7 +63,7 @@ export interface ReceivedVerifiableCredential {
  *
  * 文字列や相関 ID などのデータは自身のプロパティから読み取る。関数値は
  * プロトタイプメソッドも採用する（`nonObjectPrototypeProperty`）。`Object.prototype` 由来（汚染）の値は
- * 全 15 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
+ * 全 16 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
  *
  * @experimental 挙動・シグネチャが変わることがある（v1.0 で `@stable` 昇格予定）。
  */
@@ -87,6 +87,15 @@ export interface ReceiveCredentialDeps {
   readonly clientAssertion?: string;
   /** `clientAssertion` 指定時に必須の `client_assertion_type`（RFC 7521 §4.2）。 */
   readonly clientAssertionType?: string;
+  /**
+   * `authorization_code` grant の認可要求（PAR）に載せる `scope`（空白を含まない 1 値）。任意。
+   *
+   * 優先順は `scope`（本値）> Offer の `scope` > Issuer Metadata の
+   * `credential_configurations_supported[id].scope`（`credential_configuration_ids` の各 id について決める）。
+   * どこからも取れないときは、PAR を送る前に `8010`（`context.reason: "scope_unavailable"`）で拒否する
+   * （HAIP 1.0 §4.2 / §4.3。configuration id への黙ったフォールバックはしない）。空白を含む値は使わない。
+   */
+  readonly scope?: string;
   /** PAR に載せる `client_id`。`authorization_code` grant では必須。 */
   readonly clientId?: string;
   /** 認可のコールバック先。`authorization_code` grant では必須。 */

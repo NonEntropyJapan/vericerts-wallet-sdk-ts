@@ -36,7 +36,10 @@ import {
   fetchFollowingPublicRedirects,
 } from '../../../http/public-redirect-fetch.js';
 import { isBoundedStringList } from '../../../primitives/bounded-input.js';
-import { CREDENTIAL_CONFIGURATION_ID_LIMITS } from '../../../primitives/oid4vci-input-limits.js';
+import {
+  CREDENTIAL_CONFIGURATION_ID_LIMITS,
+  isScopeToken,
+} from '../../../primitives/oid4vci-input-limits.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../../prototype-safety/parse-json.js';
 import { type CredentialGrants, parseGrants } from './oid4vci-offer-grants.js';
@@ -74,6 +77,16 @@ export interface CredentialOffer {
   readonly credential_configuration_ids: string[];
   /** 認可フローの grant 群。省略可能（Authorization Code Flow 等）。 */
   readonly grants?: CredentialGrants;
+  /**
+   * Offer が運ぶ認可要求用の `scope`（1 値）。任意。
+   *
+   * **OID4VCI 1.0 §4.1.1 の Offer パラメータに `scope` は無い**（Wallet は `credential_configuration_ids` を
+   * Issuer Metadata の `scope` を引くキーに使う）。ここで読むのは §4.1.1 が許す追加パラメータ
+   * （"Additional Credential Offer parameters MAY be defined"）としての top-level `scope` で、
+   * 優先順は `opts.scope` > Offer > Metadata（`facade/scope.ts`）。空白を含むなど `scope` 1 値として
+   * 不適切な値は「無い」ものとして捨てる（未知パラメータは無視する規則に揃える。拒否はしない）。
+   */
+  readonly scope?: string;
 }
 
 /**
@@ -247,10 +260,12 @@ function parseOfferJson(text: string): CredentialOffer {
     throw new VericertsError(ErrorCodes.OFFER_URI_PARSE_FAILED);
   }
   const grants = parseGrants(ownProperty<unknown>(obj, 'grants'));
+  const scope = ownProperty<unknown>(obj, 'scope');
   const offer: CredentialOffer = {
     credential_issuer: credentialIssuer,
     credential_configuration_ids: [...ids],
     ...(grants !== undefined ? { grants } : {}),
+    ...(isScopeToken(scope) ? { scope } : {}),
   };
   return offer;
 }

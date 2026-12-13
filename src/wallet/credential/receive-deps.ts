@@ -88,6 +88,7 @@ export function buildReceiveDeps(
     clientAssertionType: readData(source, 'clientAssertionType'),
     clientId: readData(source, 'clientId'),
     redirectUri: readData(source, 'redirectUri'),
+    scope: readData(source, 'scope'),
     format: readData(source, 'format'),
     credentialRequestVersion: readData(source, 'credentialRequestVersion'),
     correlationContext: readData(source, 'correlationContext'),
