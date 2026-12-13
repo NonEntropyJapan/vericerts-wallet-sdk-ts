@@ -70,9 +70,10 @@
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { timingSafeEqualString } from '../../../timing-safe.js';
 import { generateNonce } from '../../nonce/generate.js';
+import { buildCredentialProof, planCredentialProof } from '../credential-proof.js';
 import { dpopProofRebuilder } from '../dpop-nonce/index.js';
 import type { RequestCredentialResult } from '../oid4vci.js';
-import { generateProofJWT, requestCredential } from '../oid4vci.js';
+import { requestCredential } from '../oid4vci.js';
 import { buildAuthorizationUrl } from '../oid4vci-authz-url.js';
 import { credentialRequestDpop } from '../oid4vci-credential-dpop.js';
 import { generatePkcePair } from '../oid4vci-pkce.js';
@@ -160,6 +161,14 @@ export async function receiveCredentialViaAuthorizationCode(
   const opts = resolveOptions(options);
   const endpoints = opts.endpoints;
 
+  // Key Attestation の載せ方は通信前（PAR の前）に決める。`key_attestations_required` なのに供給元が無い・`attestation`
+  // のみ告知で旧 Draft 形、は 1 バイトも送らずに拒否する（1.0 形は `credentialConfigurationId` の指定で決まる）。
+  const proofPlan = planCredentialProof(
+    opts.proofTypes,
+    resolved.keyAttestationProvider,
+    opts.credentialConfigurationId !== undefined,
+  );
+
   // 1〜2. PKCE（S256 必須）と CSRF 防止 state（128-bit）。どちらもフロー内で生成し使い切る。
   const pkce = generatePkcePair();
   const state = generateNonce();
@@ -221,15 +230,13 @@ export async function receiveCredentialViaAuthorizationCode(
     ownProperty<string>(endpoints, 'nonceEndpoint'),
     resolved.fetchImpl,
   );
-  const proofJwt = generateProofJWT(
-    {
-      nonce,
-      audience: opts.credentialIssuer,
-      issuer: resolved.holderDid,
-      keyId: resolved.keyId,
-    },
-    resolved.signer,
-  );
+  const proof = await buildCredentialProof(proofPlan, {
+    nonce,
+    audience: opts.credentialIssuer,
+    holderDid: resolved.holderDid,
+    keyId: resolved.keyId,
+    signer: resolved.signer,
+  });
 
   // 9. VC 受領。deferred はそのまま返す（判断は呼び出し側）。
   //    DPoP proof は `token_type` が `DPoP` のときだけ、`htu` = Credential Endpoint・`ath` 用に
@@ -252,7 +259,7 @@ export async function receiveCredentialViaAuthorizationCode(
     credentialDefinition: opts.credentialDefinition,
     vct: opts.vct,
     credentialConfigurationId: opts.credentialConfigurationId,
-    proofJwt,
+    ...proof,
     // 値が undefined でも own プロパティとして載せ、下流の own 限定読みを無効化しない。
     dpop: credentialDpop,
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.credentialEndpoint, {

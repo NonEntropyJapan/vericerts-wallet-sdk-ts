@@ -1,5 +1,5 @@
 /**
- * `Wallet.receiveCredential` は `ReceiveCredentialDeps` の全 17 キーについて、
+ * `Wallet.receiveCredential` は `ReceiveCredentialDeps` の全 18 キーについて、
  * `Object.prototype` 由来の値（データ汚染・アクセサ汚染）を `8010` / `invalid_receive_deps` で拒否する。
  *
  * 内部ファサード（`facade/deps.ts`）も同じ汚染を拒否する（`facade/__tests__/deps/receive-proto-pollution.test.ts`）。
@@ -47,6 +47,7 @@ function pollutedValues(invoked: string[]): Record<keyof ReceiveCredentialDeps, 
     credentialRequestVersion: '1.0',
     createDpopProof: fn('createDpopProof'),
     profile: 'haip',
+    keyAttestationProvider: fn('keyAttestationProvider'),
     verifyReceived: fn('verifyReceived'),
     correlationContext: { traceparent: 'polluted' },
     fetchImpl: fn('fetchImpl'),
@@ -72,9 +73,9 @@ describe('Wallet.receiveCredential（Object.prototype 汚染の拒否）', () =>
     globalThis.fetch = realFetch;
   });
 
-  it('拒否対象のキー一覧は ReceiveCredentialDeps の全 17 キーと一致する', () => {
+  it('拒否対象のキー一覧は ReceiveCredentialDeps の全 18 キーと一致する', () => {
     const expected: string[] = Object.keys(pollutedValues([])).sort();
-    expect(expected).toHaveLength(17);
+    expect(expected).toHaveLength(18);
     const actual: string[] = [...RECEIVE_DEPS_KEYS].sort();
     expect(actual).toEqual(expected);
   });

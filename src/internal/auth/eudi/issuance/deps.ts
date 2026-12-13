@@ -23,6 +23,7 @@ import {
   ownProperty,
 } from '../../../prototype-safety/own-property.js';
 import { readFinalCredentialRequest } from '../../oid4vci/credential-wire/request-body.js';
+import type { KeyAttestationProvider } from '../../oid4vci/key-attestation.js';
 import type { DpopProofFactory } from '../../oid4vci/oid4vci-credential-dpop.js';
 import { resolveReceiveProfile } from '../../oid4vci/receive-profile.js';
 import type { ReceiveDeps } from './types.js';
@@ -51,6 +52,29 @@ export interface ResolvedDeps {
    * `profile: 'haip'` のときは関数であることが確認済み。
    */
   readonly createDpopProof: DpopProofFactory | undefined;
+  /** Key Attestation の供給元（未指定なら `undefined`）。取り出し元 `deps` をレシーバに束ね直してある。 */
+  readonly keyAttestationProvider: KeyAttestationProvider | undefined;
+}
+
+/**
+ * 関数値の DI（`createDpopProof` / `keyAttestationProvider`）を、取り出し元 `deps` をレシーバに束ね直して返す。
+ * 未指定は `undefined`、関数でない値は `8020`（`invalid_receive_deps`）で落とす。プロトタイプメソッドも採用する
+ * （`Object.prototype` 由来の値は読み出し側の `nonObjectPrototypeProperty` が未指定として扱う）。
+ */
+function bindFunctionDi(
+  deps: ReceiveDeps,
+  raw: unknown,
+): ((...args: never[]) => unknown) | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  if (typeof raw !== 'function') {
+    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, {
+      context: { reason: 'invalid_receive_deps' },
+    });
+  }
+  return (...args: never[]): unknown =>
+    (raw as (this: ReceiveDeps, ...a: never[]) => unknown).call(deps, ...args);
 }
 
 /**
@@ -99,33 +123,20 @@ export function resolveReceiveDeps(deps: ReceiveDeps): ResolvedDeps {
             nonce,
           )
       : undefined;
-  // `createDpopProof` は関数値の DI なのでプロトタイプメソッドも採用し、取り出し元をレシーバに束ね直す。
   // `profile: 'haip'` の検査（未知の値の拒否・`createDpopProof` 必須）は通信の前、つまり本関数で行う。
   const dpop = nonObjectPrototypeProperty<unknown>(deps, 'createDpopProof');
   resolveReceiveProfile(deps, dpop);
-  if (dpop !== undefined && typeof dpop !== 'function') {
-    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, {
-      context: { reason: 'invalid_receive_deps' },
-    });
-  }
-  const createDpopProof =
-    dpop === undefined
-      ? undefined
-      : (htu: string, ctx?: Parameters<DpopProofFactory>[1]): string =>
-          (
-            dpop as (
-              this: ReceiveDeps,
-              htu: string,
-              ctx?: Parameters<DpopProofFactory>[1],
-            ) => string
-          ).call(deps, htu, ctx);
   return {
     signer,
     holderDid,
     keyId,
     fetchImpl: bindInjectedFetch(deps, 'fetchImpl'),
     buildClientAttestation,
-    createDpopProof,
+    createDpopProof: bindFunctionDi(deps, dpop) as ResolvedDeps['createDpopProof'],
+    keyAttestationProvider: bindFunctionDi(
+      deps,
+      nonObjectPrototypeProperty<unknown>(deps, 'keyAttestationProvider'),
+    ) as ResolvedDeps['keyAttestationProvider'],
     metrics: nonObjectPrototypeProperty<Metrics>(deps, 'metrics'),
     finalCredentialRequest: readFinalCredentialRequest(
       deps,

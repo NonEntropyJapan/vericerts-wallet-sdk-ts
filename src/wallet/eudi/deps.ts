@@ -76,36 +76,40 @@ function attestationBuilder(
     );
 }
 
-/** `receivePID` / `receiveEAA` の呼び出しオプションのうち、DPoP とプロファイルに関わるもの。 */
-type CallDpopOptions = Pick<ReceiveDeps, 'createDpopProof' | 'profile'>;
+/** `receivePID` / `receiveEAA` の呼び出しオプションのうち、DPoP・プロファイル・Key Attestation に関わるもの。 */
+type CallReceiveOptions = Pick<
+  ReceiveDeps,
+  'createDpopProof' | 'profile' | 'keyAttestationProvider'
+>;
 
 /**
- * 呼び出しオプションから `createDpopProof` / `profile` を読み、受領フローへ渡す形にする。
+ * 呼び出しオプションから `createDpopProof` / `profile` / `keyAttestationProvider` を読み、受領フローへ渡す形にする。
  *
  * `Wallet.receiveCredential` と同じ規則: いずれかが `Object.prototype` 由来（汚染）なら、通信・署名鍵の解決の前に
- * `8010` / `invalid_receive_deps` で拒否する（`profile` の有無によらない）。`createDpopProof` は関数値の DI なので
- * プロトタイプメソッドも採用し、元の `opts` を `this` に束縛する。`profile` は純データなので own 限定で読む。
+ * `8010` / `invalid_receive_deps` で拒否する（`profile` の有無によらない）。`createDpopProof` / `keyAttestationProvider` は
+ * 関数値の DI なのでプロトタイプメソッドも採用し、元の `opts` を `this` に束縛する。`profile` は純データなので own 限定で読む。
  * 値の検証（未知の `profile`・`'haip'` での `createDpopProof` 必須）は受領フロー入口（`resolveReceiveDeps`）が行う。
  * 指定の無いキーは生やさない（`undefined` を載せると継承値との区別が消える）。
  */
-function readCallDpopOptions(opts: object | undefined): CallDpopOptions {
+function readCallReceiveOptions(opts: object | undefined): CallReceiveOptions {
   const source = opts ?? {};
-  for (const key of ['createDpopProof', 'profile']) {
+  for (const key of ['createDpopProof', 'profile', 'keyAttestationProvider']) {
     if (isObjectPrototypeProperty(source, key)) {
       throw facadeFailure('invalid_receive_deps');
     }
   }
-  const raw = nonObjectPrototypeProperty<unknown>(source, 'createDpopProof');
+  const bound = (key: 'createDpopProof' | 'keyAttestationProvider'): unknown => {
+    const raw = nonObjectPrototypeProperty<unknown>(source, key);
+    return typeof raw === 'function' ? raw.bind(source) : raw;
+  };
+  const createDpopProof = bound('createDpopProof') as ReceiveDeps['createDpopProof'];
+  const keyAttestationProvider = bound(
+    'keyAttestationProvider',
+  ) as ReceiveDeps['keyAttestationProvider'];
   const profile = ownProperty<ReceiveDeps['profile']>(source, 'profile');
   return {
-    ...(raw === undefined
-      ? {}
-      : {
-          createDpopProof:
-            typeof raw === 'function'
-              ? (raw.bind(source) as ReceiveDeps['createDpopProof'])
-              : (raw as ReceiveDeps['createDpopProof']),
-        }),
+    ...(createDpopProof === undefined ? {} : { createDpopProof }),
+    ...(keyAttestationProvider === undefined ? {} : { keyAttestationProvider }),
     ...(profile === undefined ? {} : { profile }),
   };
 }
@@ -116,9 +120,9 @@ function readCallDpopOptions(opts: object | undefined): CallDpopOptions {
  * @param ctx 生成時に確定している依存材料。
  * @param currentWua 現行 WUA（`withAttestation` が `true` のときだけ参照する）。
  * @param withAttestation Token Request に WUA を添付するか。
- * @param opts 呼び出しオプション（`createDpopProof` / `profile` を読む）。
+ * @param opts 呼び出しオプション（`createDpopProof` / `profile` / `keyAttestationProvider` を読む）。
  * @throws アクティブペルソナ未設定（code `2005`）、WUA 未保持での添付要求（`10101`）、
- *         `createDpopProof` / `profile` が `Object.prototype` 由来（`8010`）の場合。
+ *         `createDpopProof` / `profile` / `keyAttestationProvider` が `Object.prototype` 由来（`8010`）の場合。
  */
 export async function buildReceiveDeps(
   ctx: EudiDepsContext,
@@ -126,7 +130,7 @@ export async function buildReceiveDeps(
   withAttestation: boolean,
   opts?: object,
 ): Promise<ReceiveDeps> {
-  const dpopOptions = readCallDpopOptions(opts);
+  const callOptions = readCallReceiveOptions(opts);
   const { signer, did, keyId } = await resolveActiveHolder(
     ctx.personas,
     ctx.keymanager,
@@ -140,7 +144,7 @@ export async function buildReceiveDeps(
     metrics: ctx.metrics,
     // 添付しない場合はキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。
     ...(withAttestation ? { buildClientAttestation: attestationBuilder(signer, currentWua) } : {}),
-    ...dpopOptions,
+    ...callOptions,
   };
 }
 

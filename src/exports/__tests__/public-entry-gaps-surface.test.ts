@@ -37,6 +37,8 @@ import type {
   DpopProofContext,
   DpopProofFactory,
   JarFederationTrustAnchorOption,
+  KeyAttestationContext,
+  KeyAttestationProvider,
   MatchCredentialsOptions,
 } from '../experimental.js';
 import type { DashboardLogTailAnchor } from '../gdpr.js';
@@ -314,6 +316,8 @@ export type PublicSignatureTypes = [
   DashboardLogTailAnchor,
   DpopProofContext,
   DpopProofFactory,
+  KeyAttestationContext,
+  KeyAttestationProvider,
   JarFederationTrustAnchorOption,
   EudiJarFederationTrustAnchorOption,
 ];

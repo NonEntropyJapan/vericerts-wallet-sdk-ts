@@ -4,6 +4,8 @@
  * `@vericerts/vericerts-wallet-sdk/eudi` のどちらからも `import type` できる。`OnVerifierRedirect` は
  * `onVerifierRedirect`（Verifier が応答で返した `redirect_uri` を受け取る通知）の型。
  */
+
+export type { ReceiveCallOptions } from '../internal/auth/eudi/issuance/index.js';
 export type {
   OnVerifierRedirect,
   PresentEAAOptions,

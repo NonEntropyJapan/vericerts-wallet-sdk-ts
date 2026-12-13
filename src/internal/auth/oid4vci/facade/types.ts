@@ -11,6 +11,7 @@ import type { FetchLike } from '../../../fetch-di.js';
 import type { VCFormat } from '../../../issuer/module/issue-options.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import type { AuthorizationRedirect } from '../authz-flow/types.js';
+import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 
 /**
@@ -63,7 +64,7 @@ export interface ReceivedVerifiableCredential {
  *
  * 文字列や相関 ID などのデータは自身のプロパティから読み取る。関数値は
  * プロトタイプメソッドも採用する（`nonObjectPrototypeProperty`）。`Object.prototype` 由来（汚染）の値は
- * 全 17 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
+ * 全 18 キーについて `8010` で拒否する（`rejectPollutedReceiveDeps`）。`facade/deps.ts` に集約する。
  *
  * @experimental 挙動・シグネチャが変わることがある（v1.0 で `@stable` 昇格予定）。
  */
@@ -130,6 +131,16 @@ export interface ReceiveCredentialDeps {
    * 未指定は従来どおり（Bearer、または呼び出し側任意の DPoP）で、挙動は変わらない。own 限定で読む。
    */
   readonly profile?: 'haip';
+  /**
+   * Key Attestation の供給元（HAIP 1.0 §4.5.1）。コンパクト JWT を返す。**SDK は Key Attestation を生成しない**
+   * （鍵保管コンポーネント / Wallet Provider の責務）。`ctx` は `{ audience, nonce, attestedKeys }` のみで、Holder DID・
+   * WUA・ペルソナ ID など利用者固有の値は載せない。受領のたびに Issuer 向けに呼び、SDK はキャッシュしない。
+   * Issuer Metadata の `proof_types_supported` に従い、`jwt` proof のヘッダ `key_attestation`、または `attestation`
+   * proof type（`credentialRequestVersion: '1.0'` のみ。旧 Draft 形は送る前に `8020`）で載せる。送る前に構造を検査し
+   * （署名は検証しない）、不合格・供給失敗・`key_attestations_required` なのに未指定は 1 バイトも送らず `8020`
+   * （`key_attestation_invalid` / `key_attestation_unavailable` / `key_attestation_required`）で拒否する。
+   */
+  readonly keyAttestationProvider?: KeyAttestationProvider;
   /**
    * 受領した VC の署名検証フック。
    *

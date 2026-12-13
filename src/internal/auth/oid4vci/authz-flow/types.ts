@@ -16,6 +16,8 @@
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { FetchLike } from '../../../fetch-di.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
+import type { CredentialProofTypes } from '../../eudi/issuance/metadata-configurations.js';
+import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { CredentialDefinition } from '../oid4vci.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 import type { OAuth2AuthzDetails } from '../par/index.js';
@@ -112,6 +114,12 @@ export interface AuthorizationCodeFlowOptions {
    * （`RequestCredentialOptions.credentialConfigurationId`）。省略時は旧 Draft 形。
    */
   readonly credentialConfigurationId?: string;
+  /**
+   * 要求する configuration の `proof_types_supported`（Issuer Metadata。未告知なら省略）。Key Attestation を
+   * `jwt` proof のヘッダに載せるか `attestation` proof type で送るかを PAR の前に決めるのに使う
+   * （`credential-proof.ts`）。`attestation` proof type は `credentialConfigurationId`（1.0 形）が指定されたときだけ送れる。
+   */
+  readonly proofTypes?: CredentialProofTypes;
   /** 認可要求の OAuth `scope`（空白区切り）。`authorizationDetails` と併用可。 */
   readonly scope?: string;
   /** OID4VCI `authorization_details`（`[{ type: "openid_credential", ... }]`、RFC 9396）。 */
@@ -198,4 +206,9 @@ export interface AuthorizationCodeFlowDeps {
    * 露出面が小さい。
    */
   readonly createDpopProof?: DpopProofFactory;
+  /**
+   * Key Attestation の供給元（`ReceiveCredentialDeps.keyAttestationProvider` と同じ。SDK は生成しない・キャッシュしない・
+   * `ctx` に利用者固有の値を載せない）。未指定なら Key Attestation を付けない（`proofTypes` が要求していれば `8020`）。
+   */
+  readonly keyAttestationProvider?: KeyAttestationProvider;
 }

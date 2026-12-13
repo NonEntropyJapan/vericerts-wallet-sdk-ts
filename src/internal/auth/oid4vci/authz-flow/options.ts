@@ -19,6 +19,7 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { isPublicHttpsUrl } from '../../../http/public-https-url.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
+import type { CredentialProofTypes } from '../../eudi/issuance/metadata-configurations.js';
 import type { CredentialDefinition } from '../oid4vci.js';
 import type { OAuth2AuthzDetails } from '../par/index.js';
 import type { AuthorizationCodeEndpoints, AuthorizationCodeFlowOptions } from './types.js';
@@ -41,6 +42,7 @@ export interface ResolvedOptions {
   readonly credentialDefinition: CredentialDefinition;
   readonly vct?: string;
   readonly credentialConfigurationId: string | undefined;
+  readonly proofTypes: CredentialProofTypes | undefined;
   readonly scope: string | undefined;
   readonly authorizationDetails: readonly OAuth2AuthzDetails[] | undefined;
   readonly clientAssertion: string | undefined;
@@ -132,6 +134,7 @@ export function resolveOptions(options: AuthorizationCodeFlowOptions): ResolvedO
     credentialDefinition: credentialDefinition as CredentialDefinition,
     vct: ownProperty<string>(options, 'vct'),
     credentialConfigurationId: ownProperty<string>(options, 'credentialConfigurationId'),
+    proofTypes: ownProperty<CredentialProofTypes>(options, 'proofTypes'),
     scope: ownProperty<string>(options, 'scope'),
     authorizationDetails: ownProperty<readonly OAuth2AuthzDetails[]>(
       options,

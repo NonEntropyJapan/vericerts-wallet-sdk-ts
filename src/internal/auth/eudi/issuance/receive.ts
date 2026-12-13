@@ -49,6 +49,11 @@ import { PID_VCT, resolveAttestationCatalogue } from '../../../eudi/pid/index.js
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { FORMAT_SD_JWT_VC_DC } from '../../matcher.js';
+import {
+  buildCredentialProof,
+  planCredentialProof,
+  proofTypesOf,
+} from '../../oid4vci/credential-proof.js';
 import { dpopProofRebuilder } from '../../oid4vci/dpop-nonce/index.js';
 import { resolveCredentialVct } from '../../oid4vci/facade/credential-definition.js';
 import type { CredentialOffer } from '../../oid4vci/offer/oid4vci-offer.js';
@@ -56,7 +61,7 @@ import {
   PRE_AUTHORIZED_CODE_GRANT,
   parseCredentialOffer,
 } from '../../oid4vci/offer/oid4vci-offer.js';
-import { generateProofJWT, requestCredential } from '../../oid4vci/oid4vci.js';
+import { requestCredential } from '../../oid4vci/oid4vci.js';
 import { credentialRequestDpop } from '../../oid4vci/oid4vci-credential-dpop.js';
 import { resolveProofNonceAndDpopNonce } from '../../oid4vci/oid4vci-proof-nonce.js';
 import { resolvePreAuthorizedTokenEndpoint } from '../../oid4vci/token/oid4vci-token-endpoint.js';
@@ -140,6 +145,13 @@ async function receiveRawCredential(
     offer.credential_issuer,
     deps.fetchImpl,
   );
+  // Key Attestation の載せ方は通信前に決める（`key_attestations_required` なのに供給元が無い・`attestation` のみ告知で
+  // 旧 Draft 形、は 1 回限りの pre-authorized_code を使う前に拒否する）。
+  const proofPlan = planCredentialProof(
+    proofTypesOf(endpoints, offer),
+    deps.keyAttestationProvider,
+    deps.finalCredentialRequest,
+  );
   const token = await requestAccessToken(endpoints, tokenEndpoint, preAuthorizedCode, deps);
   // **EUDI 経路は常に `vct` を送る**（ARF / HAIP が SD-JWT VC を必須にするため従来形へ倒さない。
   // ファサードとの非対称の理由は `resolveCredentialVct` の JSDoc）。
@@ -149,15 +161,13 @@ async function receiveRawCredential(
     endpoints.nonceEndpoint,
     deps.fetchImpl,
   );
-  const proofJwt = generateProofJWT(
-    {
-      nonce,
-      audience: offer.credential_issuer,
-      issuer: deps.holderDid,
-      keyId: deps.keyId,
-    },
-    deps.signer,
-  );
+  const proof = await buildCredentialProof(proofPlan, {
+    nonce,
+    audience: offer.credential_issuer,
+    holderDid: deps.holderDid,
+    keyId: deps.keyId,
+    signer: deps.signer,
+  });
   const result = await requestCredential({
     credentialEndpoint: endpoints.credentialEndpoint,
     accessToken: token.accessToken,
@@ -168,7 +178,7 @@ async function receiveRawCredential(
     credentialConfigurationId: deps.finalCredentialRequest
       ? offer.credential_configuration_ids[0]
       : undefined,
-    proofJwt,
+    ...proof,
     // **AS が DPoP 束縛トークンを返した場合にだけ** Credential Endpoint 用の proof（`ath` 付き）を載せる。
     // Nonce Endpoint の `DPoP-Nonce` は最初の proof から載せ、`use_dpop_nonce` の再送は 1 回だけ。
     dpop: credentialRequestDpop(

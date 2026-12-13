@@ -36,10 +36,9 @@ type CompleteReceiveDeps = {
  * **グローバル `fetch` そのものには束縛しない**（ブラウザで `Illegal invocation` になり `3004` に化けるため。
  * `internal/fetch-di.ts`）。
  */
-function readBoundFunction<K extends 'authorize' | 'createDpopProof' | 'fetchImpl'>(
-  opts: object,
-  key: K,
-): ReceiveCredentialDeps[K] {
+function readBoundFunction<
+  K extends 'authorize' | 'createDpopProof' | 'keyAttestationProvider' | 'fetchImpl',
+>(opts: object, key: K): ReceiveCredentialDeps[K] {
   const raw = nonObjectPrototypeProperty<unknown>(opts, key);
   if (typeof raw !== 'function') {
     return raw as ReceiveCredentialDeps[K];
@@ -82,6 +81,7 @@ export function buildReceiveDeps(
     authorize: readBoundFunction(source, 'authorize'),
     createDpopProof: readBoundFunction(source, 'createDpopProof'),
     profile: readData(source, 'profile'),
+    keyAttestationProvider: readBoundFunction(source, 'keyAttestationProvider'),
     verifyReceived,
     fetchImpl: readBoundFunction(source, 'fetchImpl'),
     txCode: readData(source, 'txCode'),

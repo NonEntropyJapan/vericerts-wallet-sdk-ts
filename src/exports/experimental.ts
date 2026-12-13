@@ -246,6 +246,10 @@ export const verifyWalletUnitAttestation = markExperimental(
 export const verifyWscdBinding = markExperimental('verifyWscdBinding', verifyWscdBindingImpl);
 export type { JarFederationTrustAnchorOption } from '../internal/auth/jar/jar-trust-oidf.js';
 export type {
+  KeyAttestationContext,
+  KeyAttestationProvider,
+} from '../internal/auth/oid4vci/key-attestation.js';
+export type {
   DpopProofContext,
   DpopProofFactory,
 } from '../internal/auth/oid4vci/oid4vci-credential-dpop.js';

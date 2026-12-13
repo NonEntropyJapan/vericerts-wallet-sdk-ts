@@ -10,10 +10,11 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import type { IssuerEndpoints } from '../../eudi/issuance/metadata.js';
 import { receiveCredentialViaAuthorizationCode } from '../authz-flow/receive.js';
+import { buildCredentialProof, planCredentialProof, proofTypesOf } from '../credential-proof.js';
 import { dpopProofRebuilder } from '../dpop-nonce/index.js';
 import { resolveAuthorizationServer } from '../identifier/authorization-server.js';
 import type { AuthorizationCodeGrant, CredentialOffer } from '../offer/oid4vci-offer.js';
-import { generateProofJWT, requestCredential } from '../oid4vci.js';
+import { requestCredential } from '../oid4vci.js';
 import { fetchAuthorizationServerMetadata } from '../oid4vci-as-metadata.js';
 import { credentialRequestDpop } from '../oid4vci-credential-dpop.js';
 import { resolveProofNonceAndDpopNonce } from '../oid4vci-proof-nonce.js';
@@ -78,6 +79,8 @@ export async function viaAuthorizationCode(
         offer,
         deps.finalCredentialRequest,
       ),
+      // Key Attestation の載せ方を決めるための Issuer の `proof_types_supported`（通信前の判定に使う）。
+      proofTypes: proofTypesOf(issuer, offer),
       scope,
       clientAssertion: deps.clientAssertion,
       clientAssertionType: deps.clientAssertionType,
@@ -90,6 +93,7 @@ export async function viaAuthorizationCode(
       // 値が undefined でも own プロパティとして載せ、下流の DI 解決が汚染値を掴まないようにする。
       fetchImpl: deps.fetchImpl,
       createDpopProof: deps.createDpopProof,
+      keyAttestationProvider: deps.keyAttestationProvider,
       // 相関 ID は下位フローがそのまま PAR / Token / Credential の 3 経路へ載せる。
       correlationContext: deps.correlationContext,
     },
@@ -128,6 +132,13 @@ export async function viaPreAuthorizedCode(
     offer.credential_issuer,
     deps.fetchImpl,
   );
+  // Key Attestation の載せ方は通信前に決める（`key_attestations_required` なのに供給元が無い・`attestation` のみ告知で
+  // 旧 Draft 形、は 1 回限りの pre-authorized_code を使う前に拒否する）。
+  const proofPlan = planCredentialProof(
+    proofTypesOf(issuer, offer),
+    deps.keyAttestationProvider,
+    deps.finalCredentialRequest,
+  );
   // Token Endpoint 用の proof（RFC 9449 §5）。`htu` は
   // 送信先ごとに束縛される（RFC 9449 §4.3）ため、Credential Endpoint 用とは
   // **別に生成する**（使い回すと `htu` が食い違って AS に拒否される）。`createDpopProof` 未指定なら
@@ -151,15 +162,13 @@ export async function viaPreAuthorizedCode(
     issuer.nonceEndpoint,
     deps.fetchImpl,
   );
-  const proofJwt = generateProofJWT(
-    {
-      nonce,
-      audience: offer.credential_issuer,
-      issuer: deps.holderDid,
-      keyId: deps.keyId,
-    },
-    deps.signer,
-  );
+  const proof = await buildCredentialProof(proofPlan, {
+    nonce,
+    audience: offer.credential_issuer,
+    holderDid: deps.holderDid,
+    keyId: deps.keyId,
+    signer: deps.signer,
+  });
   // **AS が DPoP 束縛トークンを返した場合にだけ** Credential Endpoint 用の proof を載せる。
   // 判定と `ath` 用の access_token 受け渡しは `credentialRequestDpop` に集約する。
   const credentialDpop = credentialRequestDpop(
@@ -178,7 +187,7 @@ export async function viaPreAuthorizedCode(
     // SD-JWT VC は告知された `vct` で型を伝える。告知が無ければ従来どおり credential_definition。
     vct: resolveCredentialVct(offer, issuer),
     credentialConfigurationId: resolveCredentialConfigurationId(offer, deps.finalCredentialRequest),
-    proofJwt,
+    ...proof,
     dpop: credentialDpop,
     rebuildDpop: dpopProofRebuilder(deps.createDpopProof, issuer.credentialEndpoint, {
       accessToken: token.accessToken,

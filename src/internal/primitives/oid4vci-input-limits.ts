@@ -24,6 +24,13 @@ export const CREDENTIAL_DEFINITION_TYPE_LIMITS: StringListLimits = {
   maxTotalLength: 16 * 1024,
 };
 
+/** Metadata の `proof_types_supported[*].proof_signing_alg_values_supported`（超過は「告知なし」として扱う）。 */
+export const PROOF_SIGNING_ALG_LIMITS: StringListLimits = {
+  maxCount: 32,
+  maxItemLength: 64,
+  maxTotalLength: 32 * 64,
+};
+
 /** Metadata の `authorization_servers`（超過は `ISSUER_COMMUNICATION_FAILED`）。 */
 export const AUTHORIZATION_SERVERS_LIMITS: StringListLimits = {
   maxCount: 16,

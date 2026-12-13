@@ -242,12 +242,14 @@ export function jsonResponse(body: Readonly<Record<string, unknown>>): Response 
  * @param sdJwt Credential Endpoint が返す SD-JWT VC。
  * @param extraRoutes 追加の URL → 応答（WUA 発行エンドポイント等。既定の 4 経路が優先）。
  * @param tokenType Token Endpoint が返す `token_type`（既定は `Bearer`。DPoP 束縛の受領を再現するときは `DPoP`）。
+ * @param proofTypes `PID_VCT` の configuration に告知する `proof_types_supported`（既定は告知しない。Key Attestation の受領を再現するときに指定する）。
  * @returns 注入する `fetchImpl` と呼び出し記録。
  */
 export function createStub(
   sdJwt: string,
   extraRoutes: Readonly<Record<string, () => Response>> = {},
   tokenType = 'Bearer',
+  proofTypes?: Readonly<Record<string, unknown>>,
 ): StubFetch {
   const calls: FetchCall[] = [];
   const routes: Readonly<Record<string, () => Response>> = {
@@ -260,6 +262,13 @@ export function createStub(
         // WUA-PoP は AS 発行 c_nonce を要求するため、Nonce Endpoint を
         // 告知していない Issuer への WUA 添付は 8010 に倒れる。既定は告知する構成にする。
         nonce_endpoint: NONCE_URL,
+        ...(proofTypes === undefined
+          ? {}
+          : {
+              credential_configurations_supported: {
+                [PID_VCT]: { proof_types_supported: proofTypes },
+              },
+            }),
       }),
     [NONCE_URL]: () => jsonResponse({ c_nonce: AS_C_NONCE }),
     [TOKEN_URL]: () =>

@@ -28,7 +28,7 @@
  * 保持先を決めたうえで別スコープで導入する。したがってプロセス / タブをまたいだ保持はされない。
  */
 
-import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
+import type { ReceiveCallOptions, ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
 import type {
   PresentCallOptions,
   PresentDeps,
@@ -221,7 +221,10 @@ export class EudiFacade {
   }
 
   /** PID を受領し、Issuer 署名を検証してから保持する。 */
-  async receivePID(offerURI: string, opts?: PIDReceiveOptions): Promise<PIDCredential> {
+  async receivePID(
+    offerURI: string,
+    opts?: PIDReceiveOptions & ReceiveCallOptions,
+  ): Promise<PIDCredential> {
     // 任意オプションは own 限定で読む（鎖読みだと `walletAttestation` を**省略した**正当な
     // 呼び出しが `Object.prototype.walletAttestation` を拾い、意図せず WUA を添付する）。
     const withAttestation = ownProperty<unknown>(opts ?? {}, 'walletAttestation') === true;
@@ -260,7 +263,10 @@ export class EudiFacade {
   }
 
   /** (Q)EAA を受領し、Issuer 署名を検証してから保持する。 */
-  async receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential> {
+  async receiveEAA(
+    offerURI: string,
+    opts?: EAAReceiveOptions & ReceiveCallOptions,
+  ): Promise<EAACredential> {
     const eaa = await receiveVerifiedEAA(
       offerURI,
       this.catalogue,

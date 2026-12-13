@@ -16,6 +16,7 @@ import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { ClientAttestation } from '../../../eudi/wua/types.js';
 import type { FetchLike } from '../../../fetch-di.js';
 import type { Metrics } from '../../../observability/metrics.js';
+import type { KeyAttestationProvider } from '../../oid4vci/key-attestation.js';
 import type { DpopProofFactory } from '../../oid4vci/oid4vci-credential-dpop.js';
 
 /**
@@ -80,4 +81,21 @@ export interface ReceiveDeps {
    * （`context.reason: "unknown_profile"`）で拒否する。未指定は従来どおり。own 限定で読む。
    */
   readonly profile?: 'haip';
+  /**
+   * Key Attestation の供給元（HAIP 1.0 §4.5.1。`ReceiveCredentialDeps.keyAttestationProvider` と同じ。SDK は生成しない・
+   * キャッシュしない・`ctx` に利用者固有の値を載せない）。Issuer Metadata の `proof_types_supported` に従い `jwt` proof の
+   * `key_attestation` ヘッダまたは `attestation` proof type（`credentialRequestVersion: '1.0'` のみ）で載せる。
+   */
+  readonly keyAttestationProvider?: KeyAttestationProvider;
 }
+
+/**
+ * `Wallet.receivePID` / `receiveEAA` の呼び出しオプションのうち、DPoP・プロファイル・Key Attestation に関わるもの
+ * （`ReceiveDeps` と同じ意味。`PIDReceiveOptions` / `EAAReceiveOptions` と交差させて使う）。
+ *
+ * `eudi/pid`（Domain）は `auth`（Protocol）へ依存できないため、これらは受領フロー側（本ファイル）に置く。
+ */
+export type ReceiveCallOptions = Pick<
+  ReceiveDeps,
+  'createDpopProof' | 'profile' | 'keyAttestationProvider'
+>;
