@@ -145,6 +145,10 @@ function readSource(sign: unknown): PlcOperationSource {
 /**
  * 既存の did:plc に wallet 認証鍵を `<did>#vericerts` として追加する（上記の流れ）。
  *
+ * 公開（submit）の後に再解決の確認（`verify()`）が例外を投げたときは、**公開されたかどうか不明**（公開済みで確認だけ失敗した
+ * 場合も、公開自体が反映されていない場合もある）。同じ入力での再実行は安全: 公開済みなら既に `vericerts` が載っているので
+ * 書き込まずに `unchanged` へ進み、再解決の確認だけをやり直す（冪等）。
+ *
  * @returns 追加した（または既にあった）検証メソッドの DID URL。
  * @throws wallet 認証鍵が P-256 でない（code `1030`）、`rotationKeys` と共有・別の鍵が `vericerts` にある・失効済み・
  *         署名済み操作が期待値と不一致（code `2001`）、署名主体が rotation key でない・承認されなかった（code `2006`、
