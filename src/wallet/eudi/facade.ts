@@ -253,7 +253,9 @@ export class EudiFacade {
         opts,
       );
       // 保持の前後を問わず記録の失敗は受領を失敗させない（`recordReceived` は reject しない）。
-      await this.recordReceived?.(() => sdJwtReceivedInput(pid.raw, pid.vct));
+      await this.recordReceived?.(() =>
+        sdJwtReceivedInput(ownProperty<string>(pid, 'raw'), pid.vct),
+      );
       this.storedPid = pid;
       return pid;
     });
@@ -289,7 +291,7 @@ export class EudiFacade {
       this.issuerTrust,
       opts,
     );
-    await this.recordReceived?.(() => sdJwtReceivedInput(eaa.raw, eaa.vct));
+    await this.recordReceived?.(() => sdJwtReceivedInput(ownProperty<string>(eaa, 'raw'), eaa.vct));
     this.storedEaas.push(eaa);
     return eaa;
   }

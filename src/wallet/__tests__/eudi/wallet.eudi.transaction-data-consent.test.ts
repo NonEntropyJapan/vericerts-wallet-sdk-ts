@@ -68,11 +68,15 @@ async function setup(): Promise<{
   return { wallet, storage, calls: stub.calls };
 }
 
-/** エクスポートした Dashboard ログのエントリ（末尾の Merkle ルート行を除く）。 */
+/**
+ * エクスポートした Dashboard ログのエントリ（末尾の Merkle ルート行を除く）。
+ *
+ * `setup` の `receivePID` が記録する `credentialReceived` は本テストの対象外なので除く。
+ */
 async function exportedEntries(wallet: Wallet): Promise<Record<string, unknown>[]> {
   const text = await (await wallet.exportDashboardLog()).text();
   const lines = text.split('\n').map((line) => JSON.parse(line) as Record<string, unknown>);
-  return lines.slice(0, -1);
+  return lines.slice(0, -1).filter((entry) => entry.type !== 'credentialReceived');
 }
 
 describe('Wallet.presentPID: opts.consentedTransactionData', () => {
