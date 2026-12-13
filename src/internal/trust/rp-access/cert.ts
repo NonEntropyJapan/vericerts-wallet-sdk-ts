@@ -196,6 +196,27 @@ function extractScope(ext: Asn1Node | undefined): RpAuthorizedScope {
 }
 
 /**
+ * 証明書の serialNumber を、`ParsedRpAccessCertificate.serialHex` と同じ正規化（16 進・小文字・
+ * 先頭の符号 0x00 なし）で返す。失効照合専用で、RP の識別情報・スコープは読まない（中間 CA 証明書にも使う）。
+ *
+ * @param der 証明書の DER バイト列。
+ * @returns serialNumber の 16 進。構造を読めなければ `undefined`（例外を外へ出さない）。
+ */
+export function certificateSerialHex(der: Uint8Array): string | undefined {
+  try {
+    const tbs = readChildren(readNode(der))[0];
+    if (tbs === undefined || tbs.tag !== TAG_SEQUENCE) {
+      return undefined;
+    }
+    const tbsChildren = readChildren(tbs);
+    const serialNode = tbsChildren[tbsStartIndex(tbsChildren)];
+    return serialNode === undefined ? undefined : integerToHex(serialNode.content);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * DER エンコードされた RP Access Certificate をパースする。
  *
  * @param der 証明書の DER バイト列。

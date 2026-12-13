@@ -129,8 +129,8 @@ export interface JarTrustOptions {
    */
   readonly requestObjectSigningAlgValuesSupported?: readonly string[];
   /**
-   * Trusted List Status で失効と判定された RP 証明書のシリアル番号（16 進・小文字）。
-   * 省略時は失効**未確認**として扱う（`verifyRpAccessCertificate` と同じ規則）。
+   * Trusted List Status で失効と判定された証明書のシリアル番号（16 進・小文字）。リーフと、`x5c` で
+   * 渡された中間証明書のシリアルを照合する（中間の照合は TSL 層のみ。OIDF / ARF 層はリーフのみ）。省略時は失効**未確認**として扱う（`verifyRpAccessCertificate` と同じ規則）。
    */
   readonly revokedSerials?: ReadonlySet<string>;
   /** 検証基準時刻（Unix 秒・任意。既定は現在時刻）。 */
