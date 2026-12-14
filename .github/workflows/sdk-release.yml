@@ -1,0 +1,96 @@
+name: SDK Release
+
+# Manual release of any version: checks, then (after environment approval)
+# annotated tag, npm publish (Trusted Publishing) and GitHub Release.
+# dry_run: true stops after the checks and `npm publish --dry-run`.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, equal to package.json (for example 0.2.0)
+        required: true
+        type: string
+      dry_run:
+        description: Run the checks and npm publish --dry-run only; no tag, publish or Release
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sdk-release-vericerts-wallet
+  cancel-in-progress: false
+
+env:
+  SDK_RELEASE_VERSION: ${{ inputs.version }}
+
+jobs:
+  check:
+    name: Release checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      # Fail, not skip, when dispatched from any other ref.
+      - name: Require the main branch
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::SDK Release runs only on refs/heads/main (dispatched on $GITHUB_REF)"
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - name: Check version, tag, npm, CHANGELOG, CI run and CI artifact
+        run: node scripts/ci/sdk-release.mjs check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Production audit
+        run: node scripts/ci/sdk-release.mjs audit
+      - name: npm publish --dry-run
+        run: node scripts/ci/sdk-release.mjs npm-dry-run
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  publish:
+    name: Tag, publish to npm, GitHub Release
+    needs: check
+    # Never runs for a dry run. The environment's required reviewers approve it.
+    if: ${{ inputs.dry_run == false && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: sdk-release
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    env:
+      SDK_RELEASE_DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      # Approval may take a while: re-run the checks against the current state.
+      - name: Re-check after approval
+        run: node scripts/ci/sdk-release.mjs check
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Tag, publish and release
+        run: node scripts/ci/sdk-release.mjs publish
+        env:
+          GH_TOKEN: ${{ github.token }}

@@ -156,6 +156,64 @@ records `publicRevision: null`. Workflow uploads retain validation artifacts in
 Actions. Package validation and publish dry-run leave the registry unchanged.
 See [packed consumer](../packed-consumer/README.md) for artifact and receipt commands.
 
+## Publishing a release
+
+Publish a version with `.github/workflows/sdk-release.yml` ("SDK Release"). It is
+the only publishing path; `sdk-publish.yml` is retired (see Versions) and the
+continuous publish in `ci.yml` stays disabled unless its repository variable is
+set. Merging to main never publishes.
+
+Run it from the Actions tab (or `gh workflow run sdk-release.yml --ref main -f
+version=0.2.0 -f dry_run=true`). Inputs: `version` (equal to `package.json`, for
+example `0.2.0`) and `dry_run` (default `true`). It targets the current main HEAD
+and fails from any other ref. Always dispatch a `dry_run: true` first.
+
+`Release checks` runs `scripts/ci/sdk-release.mjs` and fails, publishing
+nothing, when any of these fails:
+
+- the workflow was not dispatched on `main`, or main moved since the dispatch;
+- `package.json` version differs from the input;
+- tag `v<version>` already exists, or npm already has that version;
+- CHANGELOG.md has no non-empty `## <version>` section;
+- the newest `ci.yml` push run for the SHA is not a success, or its artifact fails
+  the SDK Artifact Check verification and the packed-tarball inspection (allowed
+  files, exports, LICENSE, NOTICE, SBOM);
+- the production audit (dependencies, bundled packages and peers) finds High or
+  Critical advisories;
+- `npm publish --dry-run` of that CI tarball fails.
+
+With `dry_run: true` the run ends there: no tag, npm publish or GitHub Release is
+made, and the `publish` job is skipped.
+
+With `dry_run: false` the `publish` job waits for the `sdk-release` environment's
+required reviewers. After approval it re-runs the checks, then: creates the
+annotated tag `v<version>` on the SHA; runs `npm publish` of the CI-tested tarball
+with `--tag latest` (`--tag next` when the version contains `-`) through npm
+Trusted Publishing, which adds provenance; reads back the version, integrity and
+dist-tag with `npm view`; and creates the GitHub Release from the CHANGELOG
+section (a pre-release for `next`). The job summary lists the tag, SHA and npm URL.
+If the upload step errors, the registry read-back decides whether the release
+continues. A failed run after the tag exists needs an administrator to review it
+before any new dispatch, because the tag is never moved or deleted.
+
+### Administrator setup (once, before the first real run)
+
+Nothing here is configured by the workflow or by this repository's code.
+
+1. GitHub environment `sdk-release`: add required reviewers; restrict deployment
+   branches to `main`. The workflow needs no secrets or variables.
+2. npm package `@vericerts/vericerts-wallet-sdk` → Settings → Trusted Publisher:
+   add a GitHub Actions publisher for this repository (owner
+   `NonEntropyJapan`, repository `vericerts-wallet-sdk-ts`), workflow filename
+   `sdk-release.yml`, environment name `sdk-release`. The existing publisher
+   entries for `sdk-publish.yml` and `ci.yml` stay as they are.
+3. Keep Actions able to run workflows with `id-token: write` and `contents: write`
+   on the `publish` job (the other job is read-only); the repository's default
+   `GITHUB_TOKEN` permission can stay read-only.
+
+The publish job uses the GitHub-hosted runner's npm; Trusted Publishing needs
+npm CLI 11.5.1 or later and the script stops when it is older.
+
 ## Continuous SDK evidence
 
 The SDK CI path is read-only. An unset
@@ -232,4 +290,5 @@ record fail the history check. The first-release scripts
 `0.1.2` was published. They stay because `continuous-release.mjs` reads the
 seed from `first-release-plan.mjs`, and `prepare-workspace.mjs` and `ci.yml`
 still use them. `.github/workflows/sdk-publish.yml` also stays, unchanged.
-Do not dispatch `sdk-publish.yml` again.
+Do not dispatch `sdk-publish.yml` again. Publish with `sdk-release.yml` instead
+(see Publishing a release).
