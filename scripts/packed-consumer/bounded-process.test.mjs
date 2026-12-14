@@ -4,10 +4,10 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { digest } from '../packed-consumer/archive.mjs';
-import { fixture } from '../packed-consumer/artifact-fixtures.mjs';
-import { readPackMetadata } from '../packed-consumer/metadata.mjs';
+import { digest } from './archive.mjs';
+import { fixture } from './artifact-fixtures.mjs';
 import { boundedExecFileSync, boundedSpawnSync } from './bounded-process.mjs';
+import { readPackMetadata } from './metadata.mjs';
 
 const hang =
   "process.stdout.write('out-marker'); process.stderr.write('err-marker'); setTimeout(() => {}, 600000)";

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { boundedSpawnSync } from '../lib/bounded-process.mjs';
+import { boundedSpawnSync } from '../packed-consumer/bounded-process.mjs';
 import { isolatedEnv } from '../packed-consumer/process.mjs';
 
 export function cleanEnvironment(extra = {}) {

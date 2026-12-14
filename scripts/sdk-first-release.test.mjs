@@ -6,9 +6,9 @@ import test from 'node:test';
 import { compareFirstReleaseTarballs } from './ci/first-release-distribution.mjs';
 import { firstReleaseBaseline, writeFirstReleasePlan } from './ci/first-release-plan.mjs';
 import { prepareWorkspace } from './ci/prepare-workspace.mjs';
-import { boundedExecFileSync } from './lib/bounded-process.mjs';
 import { digest } from './packed-consumer/archive.mjs';
 import { fixture as packageFixture } from './packed-consumer/artifact-fixtures.mjs';
+import { boundedExecFileSync } from './packed-consumer/bounded-process.mjs';
 import { packageName } from './release-plan.mjs';
 import {
   ledgerRef,

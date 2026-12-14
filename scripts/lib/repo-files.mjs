@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { boundedExecFileSync } from './bounded-process.mjs';
+import { boundedExecFileSync } from '../packed-consumer/bounded-process.mjs';
 export function git(root, args) {
   return boundedExecFileSync('git', ['-C', root, '-c', 'core.excludesFile=', ...args], {
     env: Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_'))),

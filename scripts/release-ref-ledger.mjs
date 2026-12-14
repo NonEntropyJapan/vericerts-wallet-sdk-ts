@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { boundedExecFileSync } from './lib/bounded-process.mjs';
+import { boundedExecFileSync } from './packed-consumer/bounded-process.mjs';
 import { packageName, planPublishRecovery } from './release-plan.mjs';
 
 export const ledgerRef = 'refs/heads/sdk-release-ledger';

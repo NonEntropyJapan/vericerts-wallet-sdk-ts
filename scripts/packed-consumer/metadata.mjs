@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CommandTimeoutError } from '../lib/bounded-process.mjs';
+import { CommandTimeoutError } from './bounded-process.mjs';
 import { run } from './process.mjs';
 
 export const isAllowedPackFile = (name) =>
