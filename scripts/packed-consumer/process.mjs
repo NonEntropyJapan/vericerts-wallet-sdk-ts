@@ -61,11 +61,14 @@ export function isolatedEnv(extra = {}, cwd = process.cwd()) {
   };
 }
 
-export function run(command, args, cwd, extraEnv = {}) {
+// Installs and browser downloads are slow, so the default bound is generous; callers
+// that expect a sub-second command pass a short one.
+export function run(command, args, cwd, extraEnv = {}, { timeout = 600_000 } = {}) {
   const result = boundedSpawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
+    timeout,
     env: isolatedEnv(extraEnv, cwd),
   });
   if (result.error || result.status !== 0) {
