@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { boundedSpawnSync } from '../lib/bounded-process.mjs';
 import { isolatedEnv } from '../packed-consumer/process.mjs';
 
 export function cleanEnvironment(extra = {}) {
@@ -14,7 +14,7 @@ export function cleanEnvironment(extra = {}) {
 }
 
 export function execute(command, args, cwd, options = {}) {
-  const result = spawnSync(command, args, {
+  const result = boundedSpawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,

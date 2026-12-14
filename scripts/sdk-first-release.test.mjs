@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,6 +6,7 @@ import test from 'node:test';
 import { compareFirstReleaseTarballs } from './ci/first-release-distribution.mjs';
 import { firstReleaseBaseline, writeFirstReleasePlan } from './ci/first-release-plan.mjs';
 import { prepareWorkspace } from './ci/prepare-workspace.mjs';
+import { boundedExecFileSync } from './lib/bounded-process.mjs';
 import { digest } from './packed-consumer/archive.mjs';
 import { fixture as packageFixture } from './packed-consumer/artifact-fixtures.mjs';
 import { packageName } from './release-plan.mjs';
@@ -90,7 +90,7 @@ function fixture(t) {
   );
   writeFileSync(join(pack, 'index.js'), prepared.indexSource.replace(' as const', ''));
   const [metadata] = JSON.parse(
-    execFileSync(
+    boundedExecFileSync(
       'npm',
       [
         'pack',
@@ -107,7 +107,7 @@ function fixture(t) {
   const bytes = readFileSync(join(pack, metadata.filename));
   const integrity = `sha512-${digest(bytes, 'sha512', 'base64')}`;
   const mirror = join(root, 'ledger.git');
-  execFileSync('git', ['init', '-q', '--bare', '--object-format=sha1', mirror]);
+  boundedExecFileSync('git', ['init', '-q', '--bare', '--object-format=sha1', mirror]);
   const storage = localGitReleaseRef(mirror);
   const owner = {
     runId: 75,
@@ -376,7 +376,7 @@ test('the verify job hands its approved plan to workspace preparation in the sam
   const source = join(root, 'source');
   mkdirSync(source);
   const git = (...args) =>
-    execFileSync('git', ['-C', source, ...args], { encoding: 'utf8' }).trim();
+    boundedExecFileSync('git', ['-C', source, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '--object-format=sha1');
   mkdirSync(join(source, 'src'));
   mkdirSync(join(source, 'schemas'));
@@ -617,7 +617,7 @@ test('compares real tarballs, preserving raw SBOM differences without counting t
     const dir = join(f.root, name);
     mkdirSync(dir);
     const [metadata] = JSON.parse(
-      execFileSync(
+      boundedExecFileSync(
         'npm',
         [
           'pack',

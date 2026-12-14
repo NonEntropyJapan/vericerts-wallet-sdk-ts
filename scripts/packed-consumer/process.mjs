@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { boundedSpawnSync } from '../lib/bounded-process.mjs';
 
 let npmConfigs;
 function emptyNpmConfigs() {
@@ -62,7 +62,7 @@ export function isolatedEnv(extra = {}, cwd = process.cwd()) {
 }
 
 export function run(command, args, cwd, extraEnv = {}) {
-  const result = spawnSync(command, args, {
+  const result = boundedSpawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     maxBuffer: 32 * 1024 * 1024,
