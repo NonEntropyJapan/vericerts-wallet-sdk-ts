@@ -7,6 +7,7 @@ import { packageName } from '../release-plan.mjs';
 import { npmReleaseReader } from '../release-readers.mjs';
 import {
   changelogSection,
+  npmPreflight,
   parseVersion,
   publishRelease,
   publishTarball,
@@ -14,6 +15,7 @@ import {
   releaseChannel,
   repository,
   requireMainDispatch,
+  resolveDryRun,
   runReleaseChecks,
   supportsTrustedPublishing,
   verifyPublished,
@@ -226,6 +228,9 @@ test('the newest CI run for the SHA must have succeeded', async () => {
   await assert.rejects(readVerifiedCiTarball({ github: ciRuns([]), sha, verify }), /No SDK CI run/);
 });
 
+// The real preflight runs `npm --version`; tests inject their own.
+const runPublish = (args) => publishRelease({ preflight: () => {}, ...args });
+
 function recordingPublish() {
   const calls = [];
   return Object.assign((call) => calls.push(call), { calls });
@@ -244,7 +249,7 @@ test('a dry run only runs npm publish --dry-run: no tag, no Release', async () =
   for (const dryRun of [true, undefined, 'false', 'true']) {
     const github = fakeGithub();
     const publish = recordingPublish();
-    const result = await publishRelease({ release, dryRun, github, env: {}, publish });
+    const result = await runPublish({ release, dryRun, github, env: {}, publish });
     assert.equal(result.published, false);
     assert.equal(github.calls.length, 0);
     assert.deepEqual(publish.calls, [
@@ -259,7 +264,7 @@ test('a real run tags, publishes, verifies, then creates the Release, in that or
     order.push(`${method} ${path}`);
     return fakeGithub()(method, path, body);
   };
-  const result = await publishRelease({
+  const result = await runPublish({
     release,
     dryRun: false,
     github,
@@ -281,7 +286,7 @@ test('a real run tags, publishes, verifies, then creates the Release, in that or
 test('an unverified upload creates no Release; a CLI error after upload is accepted', async () => {
   const github = fakeGithub();
   await assert.rejects(
-    publishRelease({
+    runPublish({
       release,
       dryRun: false,
       github,
@@ -301,7 +306,7 @@ test('an unverified upload creates no Release; a CLI error after upload is accep
   );
 
   const accepted = fakeGithub();
-  await publishRelease({
+  await runPublish({
     release,
     dryRun: false,
     github: accepted,
@@ -317,7 +322,7 @@ test('an unverified upload creates no Release; a CLI error after upload is accep
 test('a pre-release is published to next and marked as a pre-release', async () => {
   const github = fakeGithub();
   const publish = recordingPublish();
-  await publishRelease({
+  await runPublish({
     release: { ...release, version: '0.3.0-rc.1', channel: 'next' },
     dryRun: false,
     github,
@@ -335,7 +340,7 @@ test('a real run stops before tagging when main moved during the approval wait',
   const github = fakeGithub({ mainSha: 'e'.repeat(40) });
   const publish = recordingPublish();
   await assert.rejects(
-    publishRelease({ release, dryRun: false, github, env: {}, publish }),
+    runPublish({ release, dryRun: false, github, env: {}, publish }),
     /main is now/,
   );
   assert.equal(publish.calls.length, 0);
@@ -379,23 +384,6 @@ test('npm dry run never receives the OIDC token; a real publish does', () => {
   assert.ok(!real.args.includes('--dry-run'));
   assert.deepEqual(real.args.slice(0, 4), ['publish', 't.tgz', '--tag', 'next']);
   assert.equal(real.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'secret');
-
-  assert.throws(
-    () =>
-      publishTarball({
-        tarball: 't.tgz',
-        tag: 'latest',
-        dryRun: false,
-        env: { PATH: env.PATH },
-        run,
-      }),
-    /OIDC job/,
-  );
-  assert.throws(
-    () =>
-      publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: true, env, run: () => '11.5.0' }),
-    /11\.5\.1 or later/,
-  );
 });
 
 test('read-back requires the integrity and the dist-tag, retrying until npm agrees', async () => {
@@ -419,5 +407,105 @@ test('read-back requires the integrity and the dist-tag, retrying until npm agre
       attempts: 2,
     }),
     /dist-tag next is undefined/,
+  );
+});
+
+test('preflight rejects an old npm CLI or a missing OIDC context', () => {
+  const oidc = {
+    PATH: process.env.PATH,
+    GITHUB_ACTIONS: 'true',
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.invalid',
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret',
+  };
+  const npm = (version) => () => version;
+  npmPreflight({ env: oidc, dryRun: false, run: npm('11.5.1\n') });
+  npmPreflight({ env: { PATH: oidc.PATH }, dryRun: true, run: npm('11.5.1') });
+  assert.throws(
+    () => npmPreflight({ env: oidc, dryRun: true, run: npm('11.5.0') }),
+    /11\.5\.1 or later/,
+  );
+  assert.throws(
+    () => npmPreflight({ env: { PATH: oidc.PATH }, dryRun: false, run: npm('11.6.0') }),
+    /OIDC job/,
+  );
+});
+
+test('a failed preflight stops before the tag is created', async () => {
+  const github = fakeGithub();
+  const publish = recordingPublish();
+  const preflight = () => {
+    throw new Error('SDK Trusted Publishing requires npm CLI 11.5.1 or later');
+  };
+  await assert.rejects(
+    publishRelease({ release, dryRun: false, github, env: {}, preflight, publish }),
+    /11\.5\.1/,
+  );
+  assert.equal(github.calls.length, 0);
+  assert.equal(publish.calls.length, 0);
+});
+
+test('only the approved publish job of a non-dry run may publish', () => {
+  const approved = { GITHUB_JOB: 'publish', SDK_RELEASE_DRY_RUN: 'false' };
+  assert.equal(resolveDryRun('publish', approved), false);
+  assert.equal(resolveDryRun('npm-dry-run', approved), true);
+  assert.equal(resolveDryRun('npm-dry-run', {}), true);
+  for (const env of [
+    {},
+    { GITHUB_JOB: 'publish' },
+    { GITHUB_JOB: 'publish', SDK_RELEASE_DRY_RUN: 'true' },
+    { GITHUB_JOB: 'publish', SDK_RELEASE_DRY_RUN: '' },
+    { GITHUB_JOB: 'check', SDK_RELEASE_DRY_RUN: 'false' },
+  ])
+    assert.throws(() => resolveDryRun('publish', env), /approved publish job/, JSON.stringify(env));
+  assert.throws(() => resolveDryRun('check', approved), /approved publish job/);
+});
+
+test('modes that need no GitHub token fail on their own conditions, not on the token', () => {
+  for (const mode of ['audit', 'npm-dry-run', 'publish']) {
+    const result = spawnSync(process.execPath, [script, mode], {
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, ...mainEnv('0.2.0', { GITHUB_REF: 'refs/heads/feature' }) },
+    });
+    assert.equal(result.status, 1, mode);
+    assert.doesNotMatch(result.stderr, /Missing GitHub token/, mode);
+  }
+});
+
+test('the verified CI tarball is returned with its evidence', async () => {
+  const tarball = Buffer.from('sdk');
+  const archive = Buffer.from('zip');
+  const run = { id: 7, head_sha: sha, status: 'completed', conclusion: 'success', repository: {} };
+  const transport = {
+    async getBytes() {
+      return archive;
+    },
+  };
+  const digestOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+  const verify = async (event, capture) => {
+    assert.equal(event.workflow_run, run);
+    await capture.getBytes('https://api.github.com/artifact', 1);
+    return { sha, runId: 7, archiveSha256: digestOf(archive), tarballSha256: digestOf(tarball) };
+  };
+  const result = await readVerifiedCiTarball({
+    github: ciRuns([run, { ...run, id: 3, conclusion: 'failure' }]),
+    transport,
+    sha,
+    verify,
+    decode: () => ({ bytes: tarball }),
+  });
+  assert.equal(result.runId, 7);
+  assert.equal(result.bytes, tarball);
+  await assert.rejects(
+    readVerifiedCiTarball({
+      github: ciRuns([run]),
+      transport,
+      sha,
+      verify: async (_event, capture) => {
+        await capture.getBytes('https://api.github.com/artifact', 1);
+        return { sha, runId: 7, archiveSha256: digestOf(archive), tarballSha256: 'f'.repeat(64) };
+      },
+      decode: () => ({ bytes: tarball }),
+    }),
+    /differs from its verified evidence/,
   );
 });

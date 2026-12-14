@@ -132,6 +132,7 @@ export async function readVerifiedCiTarball({
   transport,
   sha,
   verify = verifyCompletedCiArtifact,
+  decode = decodeArtifact,
 }) {
   const { status, body } = await github(
     'GET',
@@ -159,7 +160,7 @@ export async function readVerifiedCiTarball({
   );
   ensure(evidence.sha === sha && evidence.runId === run.id, 'SDK CI evidence is for another run');
   ensure(Buffer.isBuffer(archive), 'SDK CI artifact was not downloaded');
-  const { bytes } = decodeArtifact(archive);
+  const { bytes } = decode(archive);
   ensure(
     digest(archive) === evidence.archiveSha256 && digest(bytes) === evidence.tarballSha256,
     'SDK CI tarball differs from its verified evidence',
@@ -210,6 +211,38 @@ export function supportsTrustedPublishing(npmVersion) {
   return true;
 }
 
+// Run before the tag exists: a missing npm feature or OIDC context must not
+// leave an orphan tag behind.
+export function npmPreflight({ env, dryRun, run = execFileSync }) {
+  const installed = run('npm', ['--version'], {
+    env: { PATH: env.PATH, CI: 'true' },
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+  ensure(
+    supportsTrustedPublishing(installed),
+    'SDK Trusted Publishing requires npm CLI 11.5.1 or later',
+  );
+  if (!dryRun)
+    ensure(
+      env.GITHUB_ACTIONS === 'true' &&
+        env.ACTIONS_ID_TOKEN_REQUEST_URL &&
+        env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+      'SDK publication requires the GitHub-hosted OIDC job',
+    );
+}
+
+// The publish job must be the approved non-dry-run one; the dry-run step never
+// publishes. A missing or non-'false' SDK_RELEASE_DRY_RUN is not a publish.
+export function resolveDryRun(mode, env) {
+  if (mode === 'npm-dry-run') return true;
+  ensure(
+    mode === 'publish' && env.GITHUB_JOB === 'publish' && env.SDK_RELEASE_DRY_RUN === 'false',
+    'Publishing requires the approved publish job of a non-dry run',
+  );
+  return false;
+}
+
 // `npm publish` of the verified tarball. `dryRun` never receives the OIDC
 // token, so it cannot publish even if the flag were dropped.
 export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }) {
@@ -223,11 +256,6 @@ export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }
     NPM_CONFIG_CACHE: join(directory, 'cache'),
   };
   try {
-    const installed = run('npm', ['--version'], { cwd: directory, env: clean, encoding: 'utf8' });
-    ensure(
-      supportsTrustedPublishing(installed),
-      'SDK Trusted Publishing requires npm CLI 11.5.1 or later',
-    );
     const args = [
       'publish',
       tarball,
@@ -242,12 +270,6 @@ export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }
       run('npm', [...args, '--dry-run'], { cwd: directory, env: clean, stdio: 'inherit' });
       return;
     }
-    ensure(
-      env.GITHUB_ACTIONS === 'true' &&
-        env.ACTIONS_ID_TOKEN_REQUEST_URL &&
-        env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-      'SDK publication requires the GitHub-hosted OIDC job',
-    );
     run('npm', args, {
       cwd: directory,
       env: {
@@ -328,12 +350,14 @@ export async function publishRelease({
   dryRun,
   github,
   env,
+  preflight = npmPreflight,
   publish = publishTarball,
   view,
   verify = verifyPublished,
   summary = () => {},
 }) {
   const { version, sha, channel, notes, tarball, integrity } = release;
+  preflight({ env, dryRun: dryRun !== false });
   if (dryRun !== false) {
     publish({ tarball, tag: channel, dryRun: true, env });
     summary(
@@ -395,7 +419,12 @@ async function main(mode, env) {
   const outputDirectory = join(env.RUNNER_TEMP ?? tmpdir(), 'sdk-release');
   const metadataFile = join(outputDirectory, 'release.json');
   const tarballFile = join(outputDirectory, 'sdk.tgz');
-  const github = createGithub(env.GH_TOKEN);
+  // Only the modes that call the GitHub API need a token.
+  let client;
+  const github = (...args) => {
+    client ??= createGithub(env.GH_TOKEN);
+    return client(...args);
+  };
   const summary = writeSummary(env);
 
   if (mode === 'check') {
@@ -432,11 +461,7 @@ async function main(mode, env) {
       digest(readFileSync(tarballFile)) === release.tarballSha256,
       'The checked tarball changed after the checks',
     );
-    const dryRun = mode === 'npm-dry-run' ? true : env.SDK_RELEASE_DRY_RUN !== 'false';
-    ensure(
-      mode === 'npm-dry-run' || (env.GITHUB_JOB === 'publish' && dryRun === false),
-      'Publishing requires the approved publish job of a non-dry run',
-    );
+    const dryRun = resolveDryRun(mode, env);
     await publishRelease({
       release: { ...release, tarball: tarballFile },
       dryRun,

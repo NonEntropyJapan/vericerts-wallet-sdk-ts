@@ -60,8 +60,6 @@ jobs:
         run: node scripts/ci/sdk-release.mjs audit
       - name: npm publish --dry-run
         run: node scripts/ci/sdk-release.mjs npm-dry-run
-        env:
-          GH_TOKEN: ${{ github.token }}
 
   publish:
     name: Tag, publish to npm, GitHub Release

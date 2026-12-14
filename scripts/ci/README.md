@@ -189,12 +189,26 @@ With `dry_run: false` the `publish` job waits for the `sdk-release` environment'
 required reviewers. After approval it re-runs the checks, then: creates the
 annotated tag `v<version>` on the SHA; runs `npm publish` of the CI-tested tarball
 with `--tag latest` (`--tag next` when the version contains `-`) through npm
-Trusted Publishing, which adds provenance; reads back the version, integrity and
-dist-tag with `npm view`; and creates the GitHub Release from the CHANGELOG
-section (a pre-release for `next`). The job summary lists the tag, SHA and npm URL.
-If the upload step errors, the registry read-back decides whether the release
-continues. A failed run after the tag exists needs an administrator to review it
-before any new dispatch, because the tag is never moved or deleted.
+Trusted Publishing (the same method as the 0.1.2 release); reads back the version,
+integrity and dist-tag with `npm view`; and creates the GitHub Release from the
+CHANGELOG section (a pre-release for `next`). The job summary lists the tag, SHA
+and npm URL. The npm CLI version and the OIDC context are checked before the tag
+is created. If the upload step errors, the registry read-back decides whether the
+release continues.
+
+npm attaches a provenance attestation under Trusted Publishing only when the
+source repository is public. This repository is private and 0.1.2 has no
+attestation, so a release from it is published without one. The workflow neither
+passes `--provenance` nor checks for an attestation.
+
+The tag is never moved or deleted by the workflow, and a new dispatch stops while
+the tag or the npm version exists. Recovery is manual, by an administrator:
+
+- tag created but npm did not receive the version: delete the tag
+  (`git push origin :refs/tags/v<version>`), fix the cause, dispatch again;
+- npm has the version but the Release is missing: create it from the CHANGELOG
+  section with `gh release create v<version> --notes-file <file>` (add
+  `--prerelease` for a `next` version).
 
 ### Administrator setup (once, before the first real run)
 
