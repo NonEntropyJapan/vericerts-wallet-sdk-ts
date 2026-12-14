@@ -243,8 +243,9 @@ export function resolveDryRun(mode, env) {
   return false;
 }
 
-// `npm publish` of the verified tarball. `dryRun` never receives the OIDC
-// token, so it cannot publish even if the flag were dropped.
+// `npm publish` of the verified tarball. The caller (`publishRelease`) has
+// already run `npmPreflight`. `dryRun` never receives the OIDC token, so it
+// cannot publish even if the flag were dropped.
 export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }) {
   const directory = mkdtempSync(join(tmpdir(), 'sdk-release-npm-'));
   const clean = {

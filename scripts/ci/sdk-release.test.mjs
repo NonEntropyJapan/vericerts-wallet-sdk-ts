@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { packageName } from '../release-plan.mjs';
@@ -457,17 +460,54 @@ test('only the approved publish job of a non-dry run may publish', () => {
     { GITHUB_JOB: 'check', SDK_RELEASE_DRY_RUN: 'false' },
   ])
     assert.throws(() => resolveDryRun('publish', env), /approved publish job/, JSON.stringify(env));
+  for (const env of [
+    { GITHUB_JOB: 'publish', SDK_RELEASE_DRY_RUN: 'False' },
+    { GITHUB_JOB: 'publish', SDK_RELEASE_DRY_RUN: ' false' },
+    { GITHUB_JOB: 'Publish', SDK_RELEASE_DRY_RUN: 'false' },
+  ])
+    assert.throws(() => resolveDryRun('publish', env), /approved publish job/);
   assert.throws(() => resolveDryRun('check', approved), /approved publish job/);
 });
 
-test('modes that need no GitHub token fail on their own conditions, not on the token', () => {
-  for (const mode of ['audit', 'npm-dry-run', 'publish']) {
-    const result = spawnSync(process.execPath, [script, mode], {
-      encoding: 'utf8',
-      env: { PATH: process.env.PATH, ...mainEnv('0.2.0', { GITHUB_REF: 'refs/heads/feature' }) },
-    });
-    assert.equal(result.status, 1, mode);
-    assert.doesNotMatch(result.stderr, /Missing GitHub token/, mode);
+test('each mode fails on its own condition and only check needs a GitHub token', () => {
+  const temp = mkdtempSync(join(tmpdir(), 'sdk-release-test-'));
+  try {
+    const run = (mode, extra = {}) =>
+      spawnSync(process.execPath, [script, mode], {
+        encoding: 'utf8',
+        env: {
+          PATH: process.env.PATH,
+          RUNNER_TEMP: temp,
+          ...mainEnv('0.2.0', { GITHUB_REF: 'refs/heads/feature' }),
+          ...extra,
+        },
+      });
+    const expectations = {
+      audit: /only from a workflow_dispatch on refs\/heads\/main/,
+      'npm-dry-run': /release\.json/,
+      publish: /release\.json/,
+      check: /Missing GitHub token|only from a workflow_dispatch/,
+    };
+    for (const [mode, message] of Object.entries(expectations)) {
+      const result = run(mode);
+      assert.equal(result.status, 1, mode);
+      assert.match(result.stderr, message, mode);
+      if (mode !== 'check') assert.doesNotMatch(result.stderr, /Missing GitHub token/, mode);
+    }
+    // With release files present, publish still refuses outside the approved job.
+    mkdirSync(join(temp, 'sdk-release'));
+    writeFileSync(join(temp, 'sdk-release', 'sdk.tgz'), 'x');
+    writeFileSync(
+      join(temp, 'sdk-release', 'release.json'),
+      JSON.stringify({ tarballSha256: createHash('sha256').update('x').digest('hex') }),
+    );
+    for (const extra of [{}, { SDK_RELEASE_DRY_RUN: 'true', GITHUB_JOB: 'publish' }]) {
+      const result = run('publish', extra);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /approved publish job/);
+    }
+  } finally {
+    rmSync(temp, { recursive: true, force: true });
   }
 });
 

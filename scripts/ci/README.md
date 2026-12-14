@@ -201,6 +201,10 @@ source repository is public. This repository is private and 0.1.2 has no
 attestation, so a release from it is published without one. The workflow neither
 passes `--provenance` nor checks for an attestation.
 
+`dry_run: true` does not exercise npm Trusted Publishing: the checking job has no
+`id-token`, so a wrong npm publisher setting (repository, workflow file name or
+environment name) is first detected by the real run, after the tag exists.
+
 The tag is never moved or deleted by the workflow, and a new dispatch stops while
 the tag or the npm version exists. Recovery is manual, by an administrator:
 
