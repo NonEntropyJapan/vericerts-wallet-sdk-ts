@@ -380,11 +380,13 @@ test('npm dry run never receives the OIDC token; a real publish does', () => {
   publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: true, env, run });
   const dry = seen.at(-1);
   assert.ok(dry.args.includes('--dry-run'));
+  assert.ok(!dry.args.includes('--provenance'));
   assert.equal(dry.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
 
   publishTarball({ tarball: 't.tgz', tag: 'next', dryRun: false, env, run });
   const real = seen.at(-1);
   assert.ok(!real.args.includes('--dry-run'));
+  assert.ok(real.args.includes('--provenance'));
   assert.deepEqual(real.args.slice(0, 4), ['publish', 't.tgz', '--tag', 'next']);
   assert.equal(real.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'secret');
 });

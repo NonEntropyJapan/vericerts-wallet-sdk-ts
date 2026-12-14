@@ -196,10 +196,13 @@ and npm URL. The npm CLI version and the OIDC context are checked before the tag
 is created. If the upload step errors, the registry read-back decides whether the
 release continues.
 
-npm attaches a provenance attestation under Trusted Publishing only when the
-source repository is public. This repository is private and 0.1.2 has no
-attestation, so a release from it is published without one. The workflow neither
-passes `--provenance` nor checks for an attestation.
+The real publish passes `--provenance`, so npm attaches a provenance attestation
+signed through the same OIDC token (no npm token secret). npm generates the
+attestation only when the source repository is public at the time of publishing;
+publishing with `--provenance` from a private repository fails. The repository must
+therefore be public before the first real run. 0.1.2 was published from the private
+repository and has no attestation. The `dry_run: true` path does not pass
+`--provenance` (it has no `id-token`).
 
 `dry_run: true` does not exercise npm Trusted Publishing: the checking job has no
 `id-token`, so a wrong npm publisher setting (repository, workflow file name or
@@ -228,6 +231,8 @@ Nothing here is configured by the workflow or by this repository's code.
 3. Keep Actions able to run workflows with `id-token: write` and `contents: write`
    on the `publish` job (the other job is read-only); the repository's default
    `GITHUB_TOKEN` permission can stay read-only.
+4. The repository must be public at the time of the real run: `npm publish
+   --provenance` cannot produce an attestation from a private repository.
 
 The publish job uses the GitHub-hosted runner's npm; Trusted Publishing needs
 npm CLI 11.5.1 or later and the script stops when it is older.

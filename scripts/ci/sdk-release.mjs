@@ -271,7 +271,10 @@ export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }
       run('npm', [...args, '--dry-run'], { cwd: directory, env: clean, stdio: 'inherit' });
       return;
     }
-    run('npm', args, {
+    // --provenance needs the OIDC token, so only the real run passes it. npm
+    // generates the attestation only when the source repository is public at
+    // publish time; from a private repository the publish fails.
+    run('npm', [...args, '--provenance'], {
       cwd: directory,
       env: {
         ...clean,
