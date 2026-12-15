@@ -97,6 +97,19 @@ export {
 export type { FetchLike } from '../internal/fetch-di.js';
 export type { DidResolverLike } from '../internal/identity/bounded-resolver.js';
 export type { QtspServiceCertificate } from '../internal/trust/etsi-tsl/index.js';
+export type {
+  BatchIssuanceOptions,
+  BatchIssuanceResult,
+  BatchKey,
+  BatchKeyProvider,
+  BatchPoolEntry,
+  BatchPoolStatus,
+  BatchPoolStatusOptions,
+  BatchPoolStore,
+  BatchPurgeResult,
+  ConsumeBatchOptions,
+  ConsumedBatchCredential,
+} from '../wallet/eudi/batch-ports.js';
 export {
   buildReceivedIssuerTrust,
   type ReceivedIssuerTrust,

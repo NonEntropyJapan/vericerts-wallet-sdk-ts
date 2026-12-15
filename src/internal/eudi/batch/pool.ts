@@ -5,11 +5,20 @@
  * 実際の永続化（IndexedDB）・WSCD 鍵削除は呼び出し側 facade が担う。
  */
 
+import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { BatchPoolItem, ConsumeResult, PurgeResult } from './types.js';
 
-/** 有効な（未使用かつ未期限切れ）VC か判定する。 */
+/**
+ * 有効期限（epoch ミリ秒）。呼び出し側のプール（`createWallet({ batchPool })` の注入実装）が返した値を読むので
+ * own 限定で読み、読めなければ 0（期限切れ扱い。使わず、パージ対象にする = fail-closed）。
+ */
+function expiresAtOf(item: BatchPoolItem): number {
+  return ownProperty<number>(item, 'expiresAt') ?? 0;
+}
+
+/** 有効な（未使用かつ未期限切れ）VC か判定する。`used` が読めなければ使用済み扱い（fail-closed）。 */
 function isUsable(item: BatchPoolItem, now: number): boolean {
-  return !item.used && item.expiresAt > now;
+  return ownProperty<boolean>(item, 'used') === false && expiresAtOf(item) > now;
 }
 
 /**
@@ -47,7 +56,7 @@ export function consumeCredential(
     if (!isUsable(item, now)) {
       continue;
     }
-    if (target === undefined || item.expiresAt < target.expiresAt) {
+    if (target === undefined || expiresAtOf(item) < expiresAtOf(target)) {
       target = item;
     }
   }
@@ -62,7 +71,10 @@ export function consumeCredential(
     consumedAt: now,
     consumedRp: rp,
   };
-  const nextPool = pool.map((item) => (item.id === target.id ? consumedItem : item));
+  const targetId = ownProperty<string>(target, 'id');
+  const nextPool = pool.map((item) =>
+    ownProperty<string>(item, 'id') === targetId ? consumedItem : item,
+  );
 
   return { consumed: true, item: consumedItem, pool: nextPool };
 }
@@ -81,8 +93,11 @@ export function purgeExpired(pool: readonly BatchPoolItem[], now: number): Purge
   const kept: BatchPoolItem[] = [];
   const removedKeyHandles: string[] = [];
   for (const item of pool) {
-    if (item.expiresAt <= now) {
-      removedKeyHandles.push(item.keyHandle);
+    if (expiresAtOf(item) <= now) {
+      const keyHandle = ownProperty<string>(item, 'keyHandle');
+      if (keyHandle !== undefined) {
+        removedKeyHandles.push(keyHandle);
+      }
     } else {
       kept.push(item);
     }

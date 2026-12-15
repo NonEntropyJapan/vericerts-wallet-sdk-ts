@@ -67,6 +67,18 @@ import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
 import { type RecordCredentialReceived, sdJwtReceivedInput } from '../received-log.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
+import { BatchFacade } from './batch-facade.js';
+import type {
+  BatchIssuanceOptions,
+  BatchIssuanceResult,
+  BatchKeyProvider,
+  BatchPoolStatus,
+  BatchPoolStatusOptions,
+  BatchPoolStore,
+  BatchPurgeResult,
+  ConsumeBatchOptions,
+  ConsumedBatchCredential,
+} from './batch-ports.js';
 import {
   buildPresentationRequestOptions,
   buildPresentDeps,
@@ -107,11 +119,26 @@ function presentCallOptions(
     opts ?? {},
     'consentedTransactionData',
   );
+  // `signer` はメソッドを持つ DI オブジェクトなので `nonObjectPrototypeProperty`（`onVerifierRedirect` と同じ）。
+  const signer = nonObjectPrototypeProperty<PresentCallOptions['signer']>(opts ?? {}, 'signer');
   return {
+    ...(signer !== undefined ? { signer } : {}),
     ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
     ...(selection !== undefined ? { selection } : {}),
     ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
   };
+}
+
+/**
+ * `signer`（KB-JWT 署名鍵の上書き）は、対応する `credential` と一緒でなければ拒否する。保持中の PID / (Q)EAA は
+ * アクティブペルソナ鍵に束縛されており、別の鍵で署名すると検証側で原因不明の `cnf` 不一致になるため（署名・送信の前）。
+ */
+function assertSignerWithCredential(call: PresentCallOptions, hasCredential: boolean): void {
+  if (call.signer !== undefined && !hasCredential) {
+    throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+      context: { reason: 'signer_requires_credential' },
+    });
+  }
 }
 
 /** EUDI API の委譲先。依存を束ねて `WalletImpl` を薄く保つ。 */
@@ -149,6 +176,7 @@ export class EudiFacade {
    * @param signing 取り込んだ DID のペルソナで署名するための Resolver・外部秘密鍵の提供元。
    * @param dashboardLog Transaction Data の同意を記録する Dashboard ログ（未指定なら `transaction_data` を持つ提示は `10403`）。
    * @param recordReceived 受領した PID / (Q)EAA を `credentialReceived` として記録する関数（best-effort。未指定なら記録しない）。
+   * @param batch Batch Issuance のプールの保管先と短命鍵の供給元（`createWallet` が既定実装または注入された実装を渡す）。
    */
   constructor(
     private readonly personas: PersonaManager,
@@ -156,13 +184,14 @@ export class EudiFacade {
     private readonly catalogue: AttestationCatalogueSource,
     private readonly metrics: Metrics,
     private readonly issuerTrust: ReceivedIssuerTrust,
-    private readonly fetchImpl?: FetchLike,
-    private readonly walletProviderJwk?: PublicKeyJwk,
-    private readonly wscdPublicKeyJwk?: PublicKeyJwk,
-    rpTrustAnchors?: readonly QtspServiceCertificate[],
-    private readonly signing?: ActiveSignerOptions,
-    dashboardLog?: Pick<DashboardLog, 'append'>,
-    private readonly recordReceived?: RecordCredentialReceived,
+    private readonly fetchImpl: FetchLike | undefined,
+    private readonly walletProviderJwk: PublicKeyJwk | undefined,
+    private readonly wscdPublicKeyJwk: PublicKeyJwk | undefined,
+    rpTrustAnchors: readonly QtspServiceCertificate[] | undefined,
+    private readonly signing: ActiveSignerOptions | undefined,
+    dashboardLog: Pick<DashboardLog, 'append'> | undefined,
+    private readonly recordReceived: RecordCredentialReceived | undefined,
+    batch: { readonly pool: BatchPoolStore; readonly keys: BatchKeyProvider },
   ) {
     this.depsContext = {
       personas,
@@ -173,6 +202,36 @@ export class EudiFacade {
       signing,
       dashboardLog,
     };
+    this.batch = new BatchFacade(this.depsContext, catalogue, issuerTrust, batch.pool, batch.keys);
+  }
+
+  /** Batch Issuance（`requestBatchIssuance` ほか 3 メソッド）の実装。 */
+  private readonly batch: BatchFacade;
+
+  /** Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する（実体は `batch-facade.ts`）。 */
+  requestBatchIssuance(
+    offerURI: string,
+    opts?: BatchIssuanceOptions,
+  ): Promise<BatchIssuanceResult> {
+    return this.batch.requestBatchIssuance(offerURI, opts);
+  }
+
+  /** プールから VC を 1 枚消費し、VC と署名鍵のセットを返す（実体は `batch-facade.ts`）。 */
+  consumeBatchCredential(
+    vct: string,
+    opts?: ConsumeBatchOptions,
+  ): Promise<ConsumedBatchCredential> {
+    return this.batch.consumeBatchCredential(vct, opts);
+  }
+
+  /** プールの残量と補充の要否を返す（実体は `batch-facade.ts`）。 */
+  getBatchPoolStatus(vct: string, opts?: BatchPoolStatusOptions): Promise<BatchPoolStatus> {
+    return this.batch.getBatchPoolStatus(vct, opts);
+  }
+
+  /** 期限切れの VC を削除し、短命鍵を破棄する（実体は `batch-facade.ts`）。 */
+  purgeExpiredBatchCredentials(): Promise<BatchPurgeResult> {
+    return this.batch.purgeExpiredBatchCredentials();
   }
 
   /**
@@ -280,14 +339,16 @@ export class EudiFacade {
   ): Promise<VerifiablePresentation> {
     // `credential` を鎖で読むと、汚染された `Object.prototype.credential` が保持済み PID を
     // 上書きし、**攻撃者が用意した SD-JWT が Verifier へ提示される**（`present.ts` と同じ根拠）。
-    const credential = ownProperty<PIDCredential>(opts ?? {}, 'credential') ?? this.storedPid;
+    const explicit = ownProperty<PIDCredential>(opts ?? {}, 'credential');
+    const call = presentCallOptions(opts);
+    assertSignerWithCredential(call, explicit !== undefined);
+    const credential = explicit ?? this.storedPid;
     if (credential === null) {
       // 提示対象が特定できない状態で推測しない。理由は固定識別子のみ。
       throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
         context: { reason: 'no_stored_credential' },
       });
     }
-    const call = presentCallOptions(opts);
     return withOid4vpResponseMetrics(this.metrics, async () =>
       presentPIDCredential(requestURI, disclosedClaims, credential, await this.presentDeps(call)),
     );
@@ -318,8 +379,12 @@ export class EudiFacade {
     opts?: PresentEAAOptions,
   ): Promise<VerifiablePresentation> {
     const call = presentCallOptions(opts);
+    // `credential` を鎖で読まない理由は `presentPID` と同じ。指定されたら保持中の (Q)EAA ではなくその 1 枚だけが候補。
+    const explicit = ownProperty<EAACredential>(opts ?? {}, 'credential');
+    assertSignerWithCredential(call, explicit !== undefined);
+    const candidates = explicit === undefined ? this.storedEaas : [explicit];
     return withOid4vpResponseMetrics(this.metrics, async () =>
-      presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps(call)),
+      presentEAACredential(requestURI, vctFilter, candidates, await this.presentDeps(call)),
     );
   }
 

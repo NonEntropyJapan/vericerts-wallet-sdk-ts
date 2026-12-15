@@ -24,6 +24,8 @@ export const TRUST_EUDI_ERROR_CODES = {
   TRANSACTION_DATA_HASH_MISMATCH: '10402',
   /** Transaction Data 同意ログの記録失敗（`presentPID` / `presentEAA` で同意済み `transaction_data` を Dashboard ログへ記録できない。記録先が無い `consent_log_not_configured`・追記失敗 `consent_log_append_failed`。提示は送らない（fail-closed）、10403）。一時的な storage 障害は再試行で直り得るため再試行可。 */
   TRANSACTION_DATA_CONSENT_LOG_FAILED: '10403',
+  /** Batch プール枯渇（`consumeBatchCredential` で、指定 `vct` の未使用・未期限切れの VC が 1 枚も無い、10401）。新しい Credential Offer での `requestBatchIssuance`（補充）が必要なため再試行不可。`10020`（`BATCH_EXHAUSTED`）は予約のまま使わない。 */
+  BATCH_POOL_EXHAUSTED: '10401',
   /** Pseudonym Attestation バインド不一致（`issuePseudonymAttestation` で HKDF 派生鍵と署名鍵が不一致、10010）。再派生が必要なため再試行不可。 */
   PSEUDONYM_BINDING_INVALID: '10010',
   /** RP 識別子不正（`derivePseudonym` / `issuePseudonymAttestation` で形式違反・未登録 RP、10201）。RP 識別子確認が必要なため再試行不可。 */
