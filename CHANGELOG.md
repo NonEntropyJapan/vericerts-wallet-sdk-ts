@@ -78,6 +78,7 @@
 - This repository's `package.json` now sets `overrides` so `ws` resolves to `^8.23.0` (GHSA-37g9-w4hg-h9qr, a memory exhaustion DoS through unbounded automatic pong responses in `ws` `>=8.0.0 <8.23.0`). `bun.lock` now resolves a single `ws` 8.23.1 and `bun audit` reports no High or Critical advisories. A regression test (`scripts/__tests__/ci-ws-override.test.ts`) checks the override and every `ws` entry in `bun.lock`.
 - Release process: merges into `develop` publish a `next` prerelease, merges into `main` publish a patch bump under `latest`, and a `vN.M.O` tag on `main` publishes that version under `latest` (see the README, "Releases"). Automatic publishing stays off until an administrator sets the `SDK_CONTINUOUS_*` repository variables. The one-time `sdk-publish.yml` workflow used for 0.1.2 is removed; `sdk-release.yml` remains the manual path. This changes no runtime behavior of the package.
 - Repository scripts only (not published): the unused modules of the one-time first-release path, with their tests, are removed. The release workflows and gates are unchanged.
+- Repository scripts only (not published): `scripts/release-rehearsal.mjs` and its test, which nothing but that test used, are removed. The release workflows and gates are unchanged. The release policy digest changes with `scripts/`, so rebuild the release checkpoint if this merges before the v0.2.0 tag.
 
 ### Notice for consumers
 
