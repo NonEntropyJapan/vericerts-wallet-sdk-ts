@@ -122,7 +122,7 @@ SHA-256 and SRI, and receipt hash.
 
 ## Local source and package tests
 
-Use Node 24 and the Bun version from `.bun-version` for the complete suite:
+Use Node 24 or 26 and the Bun version from `.bun-version` for the complete suite:
 
 ```sh
 bun run test
