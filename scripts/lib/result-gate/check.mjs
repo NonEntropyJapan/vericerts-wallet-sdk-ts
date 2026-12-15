@@ -66,7 +66,6 @@ export function checkTestResults(results, { expectedFiles, allowance = {}, label
 // Node verification job. They are outside the Bun JUnit contract.
 const nodeVerificationTests = new Set([
   'scripts/ci/continuous-release.test.mjs',
-  'scripts/ci/first-release-publish.test.mjs',
   'scripts/ci/hosted-release-rehearsal.test.mjs',
   'scripts/ci/sdk-release.test.mjs',
 ]);
