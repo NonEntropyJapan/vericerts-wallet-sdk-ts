@@ -56,16 +56,16 @@ export function prepareCiArtifact({
   return receipt;
 }
 
-function canonicalPrivateRepository(repo) {
-  return repo?.full_name === repository && repo.private === true;
+function canonicalRepository(repo) {
+  return repo?.full_name === repository;
 }
 
 export async function verifyCompletedCiArtifact(event, transport) {
   const run = event?.workflow_run;
   if (
     event?.action !== 'completed' ||
-    !canonicalPrivateRepository(event.repository) ||
-    !canonicalPrivateRepository(run?.head_repository) ||
+    !canonicalRepository(event.repository) ||
+    !canonicalRepository(run?.head_repository) ||
     run.event !== 'push' ||
     run.path !== workflow ||
     !branches.includes(run.head_branch) ||
@@ -73,7 +73,7 @@ export async function verifyCompletedCiArtifact(event, transport) {
     !['success', 'failure'].includes(run.conclusion) ||
     !gitSha.test(run.head_sha)
   ) {
-    throw new Error('Not a completed private SDK branch run');
+    throw new Error('Not a completed canonical SDK branch run');
   }
   return verifyOrdinaryCiEvidence(event, transport);
 }
@@ -137,7 +137,7 @@ async function main([mode, inputDirectory, outputDirectory], env) {
   if (
     ['prepare', 'prepare-with-production-audit'].includes(mode) &&
     env.GITHUB_EVENT_NAME === 'push' &&
-    canonicalPrivateRepository(event.repository) &&
+    canonicalRepository(event.repository) &&
     env.GITHUB_REPOSITORY === repository &&
     env.GITHUB_REF === event.ref &&
     env.GITHUB_SHA === event.after

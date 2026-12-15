@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process';
 import path from 'node:path';
+import { boundedSpawnSync } from '../packed-consumer/bounded-process.mjs';
 import { isolatedEnv } from '../packed-consumer/process.mjs';
 
 export function cleanEnvironment(extra = {}) {
@@ -13,11 +13,16 @@ export function cleanEnvironment(extra = {}) {
   return { ...env, ...extra };
 }
 
+// Callers run whole profiles and installs, so the bound sits just under the 30 minute
+// job limit: a hang still reports the command and its output tails before the job is cancelled.
+const executeTimeoutMs = 25 * 60_000;
+
 export function execute(command, args, cwd, options = {}) {
-  const result = spawnSync(command, args, {
+  const result = boundedSpawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     maxBuffer: 128 * 1024 * 1024,
+    timeout: executeTimeoutMs,
     ...options,
     env: { ...cleanEnvironment(), ...options.env, PWD: cwd, INIT_CWD: cwd },
   });
