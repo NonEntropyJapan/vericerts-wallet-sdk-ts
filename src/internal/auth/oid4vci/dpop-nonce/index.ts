@@ -31,6 +31,13 @@ export type DpopProofRebuilder = (nonce: string) => DpopProof;
 /** `nonce-value`（RFC 9449 §8）は `1*NQCHAR`（`%x21 / %x23-5B / %x5D-7E`）。上限は過大な値の拒否用。 */
 const NONCE_VALUE = /^[\x21\x23-\x5B\x5D-\x7E]{1,512}$/;
 
+/**
+ * `DPoP-Nonce` の値として使えるか（`nonce-value` の形と長さ。チャレンジ応答と Nonce Endpoint 応答で同じ規則を共有する）。
+ */
+export function isDpopNonceValue(value: string): boolean {
+  return NONCE_VALUE.test(value);
+}
+
 /** RS の `WWW-Authenticate: DPoP error="use_dpop_nonce"`（RFC 9449 §9）。 */
 const WWW_AUTHENTICATE_USE_DPOP_NONCE = /\berror="use_dpop_nonce"/;
 
@@ -56,7 +63,7 @@ async function challengedNonce(response: Response): Promise<string | undefined> 
     return undefined;
   }
   const nonce = response.headers.get('DPoP-Nonce');
-  if (nonce === null || !NONCE_VALUE.test(nonce)) {
+  if (nonce === null || !isDpopNonceValue(nonce)) {
     return undefined;
   }
   const authenticate = response.headers.get('WWW-Authenticate');

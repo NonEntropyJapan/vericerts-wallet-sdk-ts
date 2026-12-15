@@ -49,6 +49,8 @@ describe('requestCNonce のリダイレクト先 HTTPS 検査', () => {
   });
 
   it('HTTPS の最終 URL は通す', async () => {
-    expect(await requestCNonce(NONCE_ENDPOINT, stubFetchWithFinalUrl(NONCE_ENDPOINT))).toBe('abc');
+    expect(await requestCNonce(NONCE_ENDPOINT, stubFetchWithFinalUrl(NONCE_ENDPOINT))).toEqual({
+      cNonce: 'abc',
+    });
   });
 });

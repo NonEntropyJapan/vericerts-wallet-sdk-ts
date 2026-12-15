@@ -96,6 +96,11 @@ export interface GenerateProofJwtOptions {
    * `iat` 算出に使う現在時刻（ミリ秒、テスト注入用）。省略時は `Date.now()`。
    */
   readonly now?: number;
+  /**
+   * Key Attestation（コンパクト JWT。OID4VCI 1.0 §D.1）。指定すると JWS ヘッダ `key_attestation` に載せる。
+   * 構造の検査は呼び出し側（`credential-proof.ts`）が済ませている前提で、ここでは非空文字列だけを確かめる。
+   */
+  readonly keyAttestation?: string;
 }
 
 /** `requestCredential` のオプション。 */
@@ -113,8 +118,17 @@ export interface RequestCredentialOptions {
    * 送る（旧 Draft 形。draft-13 Annex A.3。1.0 Final の要求に `vct` は無い。根拠は `credential-wire/request-body.ts`）。
    */
   readonly vct?: string;
-  /** `generateProofJWT` で生成した JWT Proof 文字列。 */
-  readonly proofJwt: string;
+  /**
+   * `generateProofJWT` で生成した JWT Proof 文字列。`attestationProof` を指定しないとき必須
+   * （どちらか一方だけを指定する。併用は `8020`）。
+   */
+  readonly proofJwt?: string;
+  /**
+   * `attestation` proof type の Key Attestation（コンパクト JWT。OID4VCI 1.0 §8.2.1.3）。指定すると
+   * `proofs: { attestation: [<JWT>] }` で送る（`proofJwt` と併用しない）。**1.0 形（`credentialConfigurationId` 指定）でしか
+   * 送れない**（旧 Draft 形では `8020`）。構造の検査は呼び出し側（`credential-proof.ts`）が済ませている前提。
+   */
+  readonly attestationProof?: string;
   /** 指定すると OID4VCI 1.0 Final 形 `{ credential_configuration_id, proofs }` で送る（`credential-wire/request-body.ts`）。 */
   readonly credentialConfigurationId?: string;
   /**
@@ -153,17 +167,17 @@ export interface RequestCredentialOptions {
 /**
  * c_nonce にバインドした OID4VCI JWT Proof（`openid4vci-proof+jwt`）を生成する。
  *
- * - header: `{ typ: 'openid4vci-proof+jwt', alg, kid }`
+ * - header: `{ typ: 'openid4vci-proof+jwt', alg, kid, key_attestation? }`
  * - payload: `{ iss, aud, iat, nonce? }`（`nonce` は Issuer が要求する場合のみ）
  *
  * 署名鍵は `CredentialSigner`（`credential/signer.ts`）で DI する。`issue.ts` と同じく
  * signing-input（`base64url(header).base64url(payload)`）を signer に署名させ、コンパクト JWS を
  * 組み立てる。生 privateKey は本関数に渡さない。
  *
- * @param options nonce / audience / issuer（Holder DID）/ keyId（kid）/ now。
+ * @param options nonce / audience / issuer（Holder DID）/ keyId（kid）/ now / keyAttestation（ヘッダ `key_attestation`）。
  * @param signer JWT Proof 署名鍵（alg / sign を提供）。
  * @returns コンパクト JWT Proof 文字列（`header.payload.signature`）。
- * @throws nonce（指定時）/ audience / issuer / keyId が空の場合（VericertsError、code `3081`）、
+ * @throws nonce・keyAttestation（指定時）/ audience / issuer / keyId が空の場合（VericertsError、code `3081`）、
  *         signer の署名演算が失敗した場合（code `1020`、signer 側）。
  */
 export function generateProofJWT(
@@ -177,10 +191,12 @@ export function generateProofJWT(
   const audience = ownProperty<string>(options, 'audience');
   const issuer = ownProperty<string>(options, 'issuer');
   const keyId = ownProperty<string>(options, 'keyId');
+  const keyAttestation = ownProperty<string>(options, 'keyAttestation');
   // 必須クレームが空だと検証側で proof 不一致（3081）に倒れるため生成時点で弾く（`nonce` は省略可）。
   // 入力値は漏えい面を最小化するため message に含めない。
   if (
     (nonce !== undefined && !isNonBlankString(nonce)) ||
+    (keyAttestation !== undefined && !isNonBlankString(keyAttestation)) ||
     !isNonBlankString(audience) ||
     !isNonBlankString(issuer) ||
     !isNonBlankString(keyId)
@@ -194,7 +210,12 @@ export function generateProofJWT(
     typeof nowMs === 'number' ? Math.floor(nowMs / 1000) : nowMs,
     ErrorCodes.HOLDER_PROOF_INVALID,
   );
-  const header = { typ: PROOF_JWT_TYP, alg: signer.alg, kid: keyId };
+  const header = {
+    typ: PROOF_JWT_TYP,
+    alg: signer.alg,
+    kid: keyId,
+    ...(keyAttestation === undefined ? {} : { key_attestation: keyAttestation }),
+  };
   const payload = { iss: issuer, aud: audience, iat, ...(nonce === undefined ? {} : { nonce }) };
 
   const headerSeg = base64urlText(JSON.stringify(header));
@@ -235,7 +256,9 @@ export function generateProofJWT(
 export async function requestCredential(
   options: RequestCredentialOptions,
 ): Promise<RequestCredentialResult> {
-  const { credentialEndpoint, accessToken, format, credentialDefinition, proofJwt } = options;
+  const { credentialEndpoint, accessToken, format, credentialDefinition } = options;
+  // `proofJwt` は `attestationProof` と排他の任意メンバなので own 限定で読む（鎖読みだと汚染値が jwt proof に化ける）。
+  const proofJwt = ownProperty<string>(options, 'proofJwt');
   // `fetchImpl` は分割代入（＝鎖読み）で取り出さない。汚染下では DI を**省略した**正当な
   // 呼び出しが攻撃者の関数へ委譲され、Bearer access_token ごと渡ったうえ受領する VC を
   // 攻撃者が選べる。読み分けとレシーバ束ね直しの根拠は `internal/fetch-di.ts`。

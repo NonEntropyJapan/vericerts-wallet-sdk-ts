@@ -51,6 +51,8 @@ export type DpopProofFactory = (htu: string, ctx?: DpopProofContext) => DpopProo
  * @param accessToken Token Response の `access_token`（proof の `ath` 用）。
  * @param credentialEndpoint Credential Endpoint（proof の `htu`）。
  * @param createDpopProof 呼び出し側の proof 生成関数。未指定なら `undefined`。
+ * @param dpopNonce Nonce Endpoint が返した `DPoP-Nonce`（あれば最初の proof の `nonce` に載せる。無ければ nonce なしの
+ *        proof で送り、`use_dpop_nonce` を受けたときだけ 1 回再送する）。
  * @returns DPoP 束縛トークンかつ生成関数ありのときだけ proof、それ以外は `undefined`
  *          （`Authorization: Bearer` で送られる）。
  */
@@ -59,9 +61,13 @@ export function credentialRequestDpop(
   accessToken: string,
   credentialEndpoint: string,
   createDpopProof: DpopProofFactory | undefined,
+  dpopNonce?: string,
 ): DpopProof | undefined {
   if (tokenType.toLowerCase() !== 'dpop') {
     return undefined;
   }
-  return createDpopProof?.(credentialEndpoint, { accessToken });
+  return createDpopProof?.(
+    credentialEndpoint,
+    dpopNonce === undefined ? { accessToken } : { accessToken, nonce: dpopNonce },
+  );
 }

@@ -10,6 +10,7 @@
 
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import type { DpopProof } from '../../dpop/dpop-common.js';
+import type { ClientAttestationHeaderFactory } from '../client-attestation.js';
 import type { DpopProofRebuilder } from '../dpop-nonce/index.js';
 import type { FetchLike } from '../oid4vci.js';
 
@@ -140,6 +141,12 @@ export interface AuthorizationCodeTokenRequest {
   readonly dpop?: DpopProof;
   /** `use_dpop_nonce` チャレンジ（RFC 9449 §8）時の nonce 付き proof 再生成関数。{@link PreAuthorizedTokenRequest.rebuildDpop} と同じ。 */
   readonly rebuildDpop?: DpopProofRebuilder;
+  /**
+   * Wallet Attestation（OID4VCI 1.0 Appendix E）のヘッダ生成関数（`PARRequest.clientAttestation` と同じ。
+   * `OAuth-Client-Attestation` / `OAuth-Client-Attestation-PoP` ヘッダで送り、`clientAssertion` との併用は
+   * 送信前に 8010 で拒否する）。この Token Request（authorization_code グラント）だけが対象。
+   */
+  readonly clientAttestation?: ClientAttestationHeaderFactory;
   /**
    * 1 回のユーザー操作に紐づく相関 ID。PAR 経路
    * （`PARRequest.correlationContext`）/ Credential Endpoint 経路と**同じ値**を渡すことで、

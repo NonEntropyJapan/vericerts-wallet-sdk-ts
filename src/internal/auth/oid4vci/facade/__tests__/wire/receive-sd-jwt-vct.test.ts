@@ -23,6 +23,7 @@ import {
   authorizationCodeOfferURI,
   buildSdJwtVc,
   CONFIGURATION_ID,
+  CONFIGURATION_SCOPE,
   CREDENTIAL_URL,
   createStubFetch,
   facadeDeps,
@@ -113,7 +114,11 @@ describe('receiveCredential: authorization_code 経路も告知された vct を
       issuerMetadataResponse({
         authorization_servers: [AS],
         credential_configurations_supported: {
-          [CONFIGURATION_ID]: { format: 'dc+sd-jwt', vct: ADVERTISED_VCT },
+          [CONFIGURATION_ID]: {
+            format: 'dc+sd-jwt',
+            vct: ADVERTISED_VCT,
+            scope: CONFIGURATION_SCOPE,
+          },
         },
       }),
     );

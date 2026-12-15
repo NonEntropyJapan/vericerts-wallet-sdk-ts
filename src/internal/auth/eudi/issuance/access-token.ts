@@ -8,6 +8,7 @@
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
+import { dpopProofRebuilder } from '../../oid4vci/dpop-nonce/index.js';
 import { requestTokenPreAuthorized } from '../../oid4vci/token/oid4vci-token.js';
 import type { ResolvedDeps } from './deps.js';
 import type { IssuerEndpoints } from './metadata.js';
@@ -39,6 +40,9 @@ export async function requestAccessToken(
         preAuthorizedCode,
         // 値が undefined でも own プロパティとして載せ、下流の DI 解決が汚染値を掴まないようにする。
         fetchImpl: deps.fetchImpl,
+        dpop: deps.createDpopProof?.(tokenEndpoint),
+        // `use_dpop_nonce`（RFC 9449 §8）を受けたら nonce 付き proof で 1 回だけ再送する。
+        rebuildDpop: dpopProofRebuilder(deps.createDpopProof, tokenEndpoint),
       },
       deps.metrics,
     );
@@ -53,7 +57,7 @@ export async function requestAccessToken(
       context: { reason: 'nonce_endpoint_unavailable' },
     });
   }
-  const cNonce = await requestCNonce(nonceEndpoint, deps.fetchImpl);
+  const { cNonce } = await requestCNonce(nonceEndpoint, deps.fetchImpl);
   const attestation = build(tokenEndpoint, cNonce);
   if (typeof attestation !== 'object' || attestation === null) {
     throw new VericertsError(ErrorCodes.TOKEN_REQUEST_FAILED, {
@@ -80,6 +84,9 @@ export async function requestAccessToken(
       fetchImpl: deps.fetchImpl,
       clientAssertion,
       clientAssertionType,
+      dpop: deps.createDpopProof?.(tokenEndpoint),
+      // `use_dpop_nonce`（RFC 9449 §8）を受けたら nonce 付き proof で 1 回だけ再送する。
+      rebuildDpop: dpopProofRebuilder(deps.createDpopProof, tokenEndpoint),
     },
     deps.metrics,
   );

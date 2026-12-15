@@ -10,6 +10,10 @@
  * 2 つの形を**混在させない**。1.0 の Issuer は `proof`（単数）と `proofs` の併存を拒否し、旧 Draft の Issuer
  * は `format` 欠落を拒否する。どちらの形で送るかは呼び出し側が明示する（SDK は Issuer のバージョンを推測しない）。
  *
+ * `attestationProof`（Key Attestation。`attestation` proof type）は **1.0 形でだけ**送れる:
+ * `{ credential_configuration_id, proofs: { attestation: [<jwt>] } }`。`proofs.jwt` とは併用しない。旧 Draft 形（`proof` 単数）で
+ * attestation proof を送る経路は無い（旧 Draft に `attestation` proof type は無い）。
+ *
  * セキュリティ上の注意: 呼び出し側が渡すオブジェクトは `JSON.parse` を通らないため、`credentialConfigurationId`
  * は own 限定で読む（鎖読みだと、指定していない旧 Draft 呼び出しが `Object.prototype` の汚染値で 1.0 形へ化ける）。
  */
@@ -24,23 +28,41 @@ import type { CredentialDefinition, CredentialProof } from '../oid4vci.js';
 export interface CredentialRequestBodyInput {
   readonly format: string;
   readonly credentialDefinition: CredentialDefinition;
-  readonly proofJwt: string;
+  /** `jwt` proof。`attestationProof` を指定しないとき必須。 */
+  readonly proofJwt: string | undefined;
+}
+
+function invalidRequest(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, { context: { reason } });
 }
 
 /**
  * Credential Request の JSON 本文を返す。
  *
- * @param options `RequestCredentialOptions`（`credentialConfigurationId` だけ own 限定で読む）。
+ * @param options `RequestCredentialOptions`（`credentialConfigurationId` / `attestationProof` だけ own 限定で読む）。
  * @param input 旧 Draft 形に必要な値と JWT Proof。
- * @throws `credentialConfigurationId` が指定されたが空文字・非文字列のとき `8020`（本文の組み立て前）。
+ * @throws `credentialConfigurationId` が指定されたが空文字・非文字列のとき、proof が `proofJwt` / `attestationProof` の
+ *         ちょうど 1 つでないとき、`attestationProof` を旧 Draft 形で送ろうとしたとき `8020`（本文の組み立て前）。
  */
 export function buildCredentialRequestBody(
   options: object,
   input: CredentialRequestBodyInput,
 ): string {
   const configurationId = ownProperty<unknown>(options, 'credentialConfigurationId');
+  const attestationProof = ownProperty<unknown>(options, 'attestationProof');
+  if (attestationProof !== undefined) {
+    if (!isNonBlankString(attestationProof) || input.proofJwt !== undefined) {
+      throw invalidRequest('invalid_proof');
+    }
+    if (configurationId === undefined) {
+      throw invalidRequest('attestation_proof_requires_1_0');
+    }
+  } else if (!isNonBlankString(input.proofJwt)) {
+    throw invalidRequest('invalid_proof');
+  }
   if (configurationId === undefined) {
-    const proof: CredentialProof = { proof_type: 'jwt', jwt: input.proofJwt };
+    // 上の検査で、この分岐の `proofJwt` は非空文字列（`attestationProof` は 1.0 形でしか送れない）。
+    const proof: CredentialProof = { proof_type: 'jwt', jwt: input.proofJwt as string };
     // **SD-JWT VC は型を `vct` の 1 値で持つ**（旧 Draft 形。draft-13 Annex A.3）。OID4VCI 1.0 Final の
     // Credential Request は `credential_configuration_id` で伝え `vct` を持たないので、下の 1.0 形には載せない。
     // `credential_definition` は JWT-VC（`jwt_vc_json` 系）の形なので、SD-JWT VC では送らない。
@@ -61,13 +83,14 @@ export function buildCredentialRequestBody(
     });
   }
   if (!isNonBlankString(configurationId)) {
-    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, {
-      context: { reason: 'invalid_credential_configuration_id' },
-    });
+    throw invalidRequest('invalid_credential_configuration_id');
   }
   return JSON.stringify({
     credential_configuration_id: configurationId,
-    proofs: { jwt: [input.proofJwt] },
+    proofs:
+      attestationProof === undefined
+        ? { jwt: [input.proofJwt] }
+        : { attestation: [attestationProof] },
   });
 }
 

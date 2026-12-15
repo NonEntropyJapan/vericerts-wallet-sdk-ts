@@ -10,6 +10,7 @@
  * 署名鍵」と「セッション内の受領済み Credential」を与える薄い層である。
  */
 
+import type { ReceiveCallOptions } from '../../internal/auth/eudi/issuance/index.js';
 import type {
   PresentEAAOptions,
   PresentOptions,
@@ -66,7 +67,10 @@ export interface EudiApi {
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
-  receivePID(offerURI: string, opts?: PIDReceiveOptions): Promise<PIDCredential>;
+  receivePID(
+    offerURI: string,
+    opts?: PIDReceiveOptions & ReceiveCallOptions,
+  ): Promise<PIDCredential>;
   /**
    * OID4VP `direct_post` で PID を選択的開示して提示する。
    *
@@ -145,7 +149,10 @@ export interface EudiApi {
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
-  receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential>;
+  receiveEAA(
+    offerURI: string,
+    opts?: EAAReceiveOptions & ReceiveCallOptions,
+  ): Promise<EAACredential>;
   /**
    * OID4VP `direct_post` で (Q)EAA を提示する。
    *
