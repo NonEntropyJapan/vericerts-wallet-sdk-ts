@@ -159,6 +159,17 @@ describe('対応表: 検証後・送信前の失敗 → error', () => {
     }
   });
 
+  it('RP 認可の拒否（10310 / 10311）は access_denied', () => {
+    expect(
+      presentationErrorForPresentFailure(new VericertsError(ErrorCodes.RP_ACCESS_SCOPE_VIOLATION)),
+    ).toBe('access_denied');
+    expect(
+      presentationErrorForPresentFailure(
+        new VericertsError(ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION),
+      ),
+    ).toBe('access_denied');
+  });
+
   it('同意との不一致 10402・無関係な 8035・DCQL の 8030 は送らない', () => {
     expect(
       presentationErrorForPresentFailure(

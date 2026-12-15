@@ -5,6 +5,7 @@
  * - 解析失敗（8030）: 元の 8030 を投げる前に、未検証の `response_uri` へ平文の `error` + `state` を 1 回送る
  *   （`direct_post.jwt` の要求でも平文）。VP Token は送らない。
  * - 検証済みの要求の `8050`（フォーマット未対応）: `vp_formats_not_supported`。`direct_post.jwt` は暗号化して送る。
+ * - RP 認可の拒否（10310 / 10311）の `access_denied` は `present.rp-authorization.test.ts` で固定する。
  * - エラー応答の送信が失敗しても、呼び出し側が受け取る失敗は元のまま。
  * - 送れない失敗（`response_uri` が http）は何も送らない。
  */

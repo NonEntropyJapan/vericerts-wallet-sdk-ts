@@ -3,7 +3,8 @@
  *
  * 固定するのは次の 5 点。
  * 1. 認可スコープ（RP Access Certificate）を持つ JAR の要求は、スコープ外の claim・purpose 不一致・空スコープを
- *    署名・送信の前に `10310` / `10311` で拒否する（VP Token の POST は 0 回）。
+ *    署名・送信の前に `10310` / `10311` で拒否する（VP Token の POST は 0 回）。拒否は元の失敗を投げる前に、
+ *    Verifier の `response_uri` へ `error=access_denied` + `state` を 1 回返す。送信が失敗しても投げる失敗は元のまま。
  * 2. スコープ内の要求は従来どおり提示できる。
  * 3. 認可スコープが無い要求（直接形式 / ARF 層のみで信頼した JAR）は、どんな claim を要求しても従来どおり提示できる
  *    （RP Access Certificate を必須にしない）。
@@ -34,7 +35,9 @@ import {
   pidCredential,
   presentDeps,
   RESPONSE_URI,
+  submittedErrors,
   submittedVpToken,
+  submittedVpTokenCalls,
   VERIFIER_CLIENT_ID,
 } from './presentation-fixtures.js';
 
@@ -105,13 +108,18 @@ describe('認可スコープを持つ JAR の要求（TSL 層で信頼）', () =
     const error = await failure(run);
     expect(error.code).toBe(ErrorCodes.RP_ACCESS_SCOPE_VIOLATION);
     expect(error.context).toEqual({ claimPaths: [`${PID_VCT}:birth_date`] });
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    // 拒否は Verifier へ access_denied + state（要求の state）で返る。送るのはこの 1 回だけ。
+    expect(stub.calls).toEqual([
+      { url: RESPONSE_URI, body: 'error=access_denied&state=af0ifjsldkj' },
+    ]);
   });
 
   test('スコープが空（attributes ゼロ）の RP は「スコープ無し」ではなく全 claim 未認可で拒否する', async () => {
     const { stub, run } = presentPidWithScope({}, { dcql_query: dcqlFor(PID_VCT, 'family_name') });
     expect((await failure(run)).code).toBe(ErrorCodes.RP_ACCESS_SCOPE_VIOLATION);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['access_denied']);
   });
 
   test('purpose 不一致は 10311 で拒否し、何も送信しない', async () => {
@@ -124,7 +132,10 @@ describe('認可スコープを持つ JAR の要求（TSL 層で信頼）', () =
       { dcql_query: dcqlFor(PID_VCT, 'family_name'), purpose: 'marketing' },
     );
     expect((await failure(run)).code).toBe(ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(stub.calls).toEqual([
+      { url: RESPONSE_URI, body: 'error=access_denied&state=af0ifjsldkj' },
+    ]);
   });
 
   test('証明書が purposes を宣言していて JAR に purpose が無ければ 10311', async () => {
@@ -133,7 +144,42 @@ describe('認可スコープを持つ JAR の要求（TSL 層で信頼）', () =
       { dcql_query: dcqlFor(PID_VCT, 'family_name') },
     );
     expect((await failure(run)).code).toBe(ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['access_denied']);
+  });
+
+  test('エラー応答の送信が失敗しても、投げる失敗は元の 10310 / 10311 のまま（context も同じ）', async () => {
+    for (const [scope, claims, code, claimPaths] of [
+      [
+        { attributes: [PID_FAMILY_NAME] },
+        { dcql_query: dcqlFor(PID_VCT, 'family_name', 'birth_date') },
+        ErrorCodes.RP_ACCESS_SCOPE_VIOLATION,
+        [`${PID_VCT}:birth_date`],
+      ],
+      [
+        { attributes: [PID_FAMILY_NAME], purposes: ['identification'] },
+        { dcql_query: dcqlFor(PID_VCT, 'family_name') },
+        ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION,
+        [PID_FAMILY_NAME],
+      ],
+    ] as const) {
+      const verifier = makePresentationJarSigner(scope);
+      const stub = createJarSubmitStub(signPresentationJar(verifier, claims));
+      const posts: string[] = [];
+      const deps = jarPresentDeps((url, init) => {
+        if (init.method === 'POST') {
+          posts.push(url);
+          return Promise.reject(new Error('connection refused'));
+        }
+        return stub.fetchImpl(url, init);
+      }, verifier.anchors);
+      const error = await failure(() =>
+        presentPIDCredential(buildReferenceRequestURI(), ['family_name'], pidCredential(), deps),
+      );
+      expect(error.code).toBe(code);
+      expect(error.context).toEqual({ claimPaths });
+      expect(posts).toEqual([RESPONSE_URI]);
+    }
   });
 
   test('宣言済みの purpose と一致する要求は提示できる', async () => {
@@ -180,7 +226,8 @@ describe('認可スコープを持つ JAR の要求（TSL 層で信頼）', () =
     );
     expect(error.code).toBe(ErrorCodes.RP_ACCESS_SCOPE_VIOLATION);
     expect(error.context).toEqual({ claimPaths: [`${EAA_VCT}:institution`] });
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['access_denied']);
   });
 });
 

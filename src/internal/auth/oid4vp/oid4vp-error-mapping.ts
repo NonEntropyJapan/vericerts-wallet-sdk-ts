@@ -213,10 +213,14 @@ export function presentationErrorForFailure(failure: unknown): PresentationError
 }
 
 /**
- * 要求の検証後・送信前の失敗（提示の組み立て中）に対応する `error` 種別を返す。
+ * 要求の検証後・送信前の失敗（RP 認可の判定・提示の組み立て中）に対応する `error` 種別を返す。
  *
  * - `8050 FORMAT_NEGOTIATION_FAILED` → `vp_formats_not_supported`
  * - 未対応・不正な `transaction_data`（抽出の `8030`、束縛の `8035`）→ `invalid_transaction_data`
+ * - RP 認可の拒否（`10310 RP_ACCESS_SCOPE_VIOLATION` / `10311 RP_ACCESS_PURPOSE_VIOLATION`）→ `access_denied`。
+ *   要求自体は正しく、RP Access Certificate の認可スコープに照らして Wallet が開示を拒む判断なので、
+ *   「要求の欠陥」の `invalid_request` ではなく拒否の `access_denied` で返す。`access_denied` は利用者の拒否・
+ *   保持なしと区別されないため、Wallet の判定内訳（属性か purpose か）は Verifier へ漏れない。
  *
  * それ以外（利用者の同意との不一致 `10402` を含む）は送らない（`undefined`）。
  */
@@ -228,6 +232,12 @@ export function presentationErrorForPresentFailure(
   }
   if (failure.code === ErrorCodes.FORMAT_NEGOTIATION_FAILED) {
     return 'vp_formats_not_supported';
+  }
+  if (
+    failure.code === ErrorCodes.RP_ACCESS_SCOPE_VIOLATION ||
+    failure.code === ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION
+  ) {
+    return 'access_denied';
   }
   if (failure.code === ErrorCodes.PRESENTATION_SUBMIT_FAILED) {
     const reason = reasonOf(failure);
