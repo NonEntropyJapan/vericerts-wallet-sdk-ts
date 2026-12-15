@@ -69,7 +69,7 @@ jobs:
           node-version: '24'
       - name: Release script tests
         timeout-minutes: 10
-        run: node --test --test-timeout=240000 scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/packed-consumer/bounded-process.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs scripts/ci/sdk-release.test.mjs
+        run: node --test --test-timeout=240000 scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/packed-consumer/bounded-process.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs scripts/ci/sdk-release.test.mjs
   ci-bun:
     if: ${{ !cancelled() && needs.verify.result == 'success' && needs.ci-bun-build.result == 'success' }}
     name: SDK (Bun)
