@@ -175,7 +175,7 @@ describe('Issuer Metadata の authorization_servers 上限', () => {
       Array.from(
         { length: AUTHORIZATION_SERVERS_LIMITS.maxCount },
         (_, i) => `https://as${i}.example/${'a'.repeat(MAX_AUTHORIZATION_SERVER_LENGTH - 40)}`,
-      ).concat(['https://x.example/' + 'a'.repeat(100)]),
+      ).concat([`https://x.example/${'a'.repeat(100)}`]),
     ],
   ])('%s は ISSUER_COMMUNICATION_FAILED', async (_label, servers) => {
     const stub = createStubFetch({ [METADATA_URL]: metadata(servers) });
