@@ -54,6 +54,7 @@ import type {
 import type { WalletUnitAttestation, WuaPopOptions } from '../../internal/eudi/wua/index.js';
 import { buildWuaProofOfPossession } from '../../internal/eudi/wua/index.js';
 import type { FetchLike } from '../../internal/fetch-di.js';
+import type { DashboardLog } from '../../internal/gdpr/index.js';
 import type { PublicKeyJwk } from '../../internal/identity/did.js';
 import type { KeyManager } from '../../internal/keymanager/keymanager.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
@@ -101,9 +102,14 @@ function presentCallOptions(
     'onVerifierRedirect',
   );
   const selection = ownProperty<PresentCallOptions['selection']>(opts ?? {}, 'selection');
+  const consentedTransactionData = ownProperty<PresentCallOptions['consentedTransactionData']>(
+    opts ?? {},
+    'consentedTransactionData',
+  );
   return {
     ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
     ...(selection !== undefined ? { selection } : {}),
+    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
   };
 }
 
@@ -140,6 +146,7 @@ export class EudiFacade {
    * @param wscdPublicKeyJwk WSCD 由来の公開鍵 JWK（設定時のみ WUA `cnf.jwk` のバインドを検証）。
    * @param rpTrustAnchors RP Access Certificate の Trust Anchor（未設定なら参照形式の提示要求は `8030`。`rp-trust.ts`）。
    * @param signing 取り込んだ DID のペルソナで署名するための Resolver・外部秘密鍵の提供元。
+   * @param dashboardLog Transaction Data の同意を記録する Dashboard ログ（未指定なら `transaction_data` を持つ提示は `10403`）。
    */
   constructor(
     private readonly personas: PersonaManager,
@@ -152,8 +159,17 @@ export class EudiFacade {
     private readonly wscdPublicKeyJwk?: PublicKeyJwk,
     rpTrustAnchors?: readonly QtspServiceCertificate[],
     private readonly signing?: ActiveSignerOptions,
+    dashboardLog?: Pick<DashboardLog, 'append'>,
   ) {
-    this.depsContext = { personas, keymanager, metrics, fetchImpl, rpTrustAnchors, signing };
+    this.depsContext = {
+      personas,
+      keymanager,
+      metrics,
+      fetchImpl,
+      rpTrustAnchors,
+      signing,
+      dashboardLog,
+    };
   }
 
   /**

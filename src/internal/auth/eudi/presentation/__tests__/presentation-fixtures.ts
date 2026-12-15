@@ -155,10 +155,13 @@ export function presentDeps(
 ): PresentDeps {
   // `transaction_data` を含む要求は同意済みの値との照合が必須。照合なしで署名すると、
   // Verifier が `request_uri` の 2 回目の GET で取引内容を差し替えられる。
+  // 同意済みの値を渡すときは同意の記録先も必要（無ければ `10403`）。記録の検証は `present.consent-log.test.ts`。
   return {
     signer: holderSigner(),
     fetchImpl,
-    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
+    ...(consentedTransactionData !== undefined
+      ? { consentedTransactionData, recordTransactionDataConsent: async () => {} }
+      : {}),
   };
 }
 
