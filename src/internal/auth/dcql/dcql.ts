@@ -323,7 +323,7 @@ export function evaluateDcql(
         rejectTooManyDcqlMatches(matches.length);
         let claims = matched.get(hit.claimSetIndex);
         if (claims === undefined) {
-          claims = matchedClaimPaths(requirement, hit.claimSetIndex);
+          claims = matchedClaimPaths(requirement, budget, hit.claimSetIndex);
           matched.set(hit.claimSetIndex, claims);
         }
         matches.push({

@@ -9,9 +9,11 @@
  */
 
 import { describe, expect, test } from 'bun:test';
+import { base64url } from '@scure/base';
 import { issueVpJwtAsync } from '../../../credential/presentation/issue-vp-jwt.js';
 import { createPrivateKeySigner } from '../../../credential/vc/signer.js';
 import { ErrorCodes } from '../../../errors.js';
+import { makeCertificate } from '../../../trust/etsi-tsl/__tests__/fixtures.js';
 import { parseSIOPv2Request } from '../parse.js';
 import { processSIOPv2Request } from '../process.js';
 import { buildOperatorVc, OPERATOR_DCQL_QUERY, OPERATOR_VC_TYPE } from './operator-vc.fixtures.js';
@@ -271,40 +273,82 @@ describe('anchor ログイン: dcql_query の解析失敗は拒否する', () =>
     );
   });
 
-  // `trusted_authorities`（aki）の評価には保持 VC の `x5c`（raw）が要るが、SIOP ログイン経路は raw を渡さない。
-  // 黙って「合致なし（3080）」に倒さず、`credential_sets` / `multiple: true` と同じく 8030 で拒否する。
-  const queryWithTrustedAuthorities = () => ({
+  // `trusted_authorities`（aki）は保持 VC の `x5c`（原本の JWS ヘッダ）で評価する。`credential_sets` / `multiple: true` とは違い 8030 にしない。
+  const AKI_MATCHING = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88];
+  const AKI_OTHER = [0x99, 0x98, 0x97];
+  const akiValue = (bytes: readonly number[]): string =>
+    base64url.encode(Uint8Array.from(bytes)).replace(/=+$/, '');
+  const x5cOf = (authorityKeyId: readonly number[]): string[] => [
+    Buffer.from(makeCertificate({ cn: 'Leaf', kind: 'ec', authorityKeyId }).der).toString('base64'),
+  ];
+  /** 署名済み VC の JOSE ヘッダへ `x5c` を足す（選択は署名を検証しないので再署名しない）。 */
+  const withX5c = (compact: string, x5c: readonly string[]): string => {
+    const [headerSeg, ...rest] = compact.split('.');
+    const header = JSON.parse(Buffer.from(headerSeg as string, 'base64url').toString('utf8'));
+    const newHeader = Buffer.from(JSON.stringify({ ...header, x5c }), 'utf8').toString('base64url');
+    return [newHeader, ...rest].join('.');
+  };
+  const queryWithAki = (values: readonly string[]) => ({
     credentials: OPERATOR_DCQL_QUERY.credentials.map((credential) => ({
       ...credential,
-      trusted_authorities: [{ type: 'aki', values: ['c29tZS1ha2k'] }],
+      trusted_authorities: [{ type: 'aki', values }],
     })),
   });
+  const loginWithAki = (values: readonly string[], vc: string | undefined) =>
+    processSIOPv2Request(loginWithDcql({ dcql_query: queryWithAki(values) }), HOLDER_DID, signer, {
+      nowSeconds: NOW,
+      ...(vc !== undefined ? { credential: vc } : {}),
+    });
 
-  test('trusted_authorities（aki）も SIOP 経路では unsupported_dcql_member の 8030', () => {
+  test('trusted_authorities（aki）を含む dcql_query は SIOP 経路でも受理する', () => {
     expect(() =>
-      parseSIOPv2Request(loginWithDcql({ dcql_query: queryWithTrustedAuthorities() })),
-    ).toThrow(
+      parseSIOPv2Request(loginWithDcql({ dcql_query: queryWithAki([akiValue(AKI_MATCHING)]) })),
+    ).not.toThrow();
+  });
+
+  test('aki が一致する x5c を持つ VC は選ばれ、Enveloped VC として載る', async () => {
+    const vc = withX5c(operatorVc, x5cOf(AKI_MATCHING));
+    const response = await loginWithAki([akiValue(AKI_OTHER), akiValue(AKI_MATCHING)], vc);
+    if (response.vpToken === undefined) throw new Error('vp_token が返っていない');
+    const [envelope] = decodeJwt(response.vpToken).payload.verifiableCredential as { id: string }[];
+    expect(envelope?.id).toBe(`data:application/vc+jwt,${vc}`);
+  });
+
+  test('aki が一致しない x5c を持つ VC は 3080 credential_not_matching で、何にも署名しない', async () => {
+    const counting = countingSigner();
+    await expect(
+      processSIOPv2Request(
+        loginWithDcql({ dcql_query: queryWithAki([akiValue(AKI_MATCHING)]) }),
+        HOLDER_DID,
+        counting.signer,
+        { nowSeconds: NOW, credential: withX5c(operatorVc, x5cOf(AKI_OTHER)) },
+      ),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.VC_REQUIREMENT_MISMATCH,
+      context: { reason: 'credential_not_matching' },
+    });
+    expect(counting.calls.sign).toBe(0);
+  });
+
+  test('x5c を持たない VC は aki 条件に一致せず 3080 credential_not_matching', async () => {
+    await expect(loginWithAki([akiValue(AKI_MATCHING)], operatorVc)).rejects.toMatchObject({
+      code: ErrorCodes.VC_REQUIREMENT_MISMATCH,
+      context: { reason: 'credential_not_matching' },
+    });
+  });
+
+  test('aki と credential_sets を併せた dcql_query は credential_sets のため 8030', () => {
+    const [first] = OPERATOR_DCQL_QUERY.credentials;
+    const query = {
+      ...queryWithAki([akiValue(AKI_MATCHING)]),
+      credential_sets: [{ options: [[(first as { id: string }).id]], required: false }],
+    };
+    expect(() => parseSIOPv2Request(loginWithDcql({ dcql_query: query }))).toThrow(
       expect.objectContaining({
         code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
         context: { reason: 'unsupported_dcql_member' },
       }),
     );
-  });
-
-  test('trusted_authorities を含む dcql_query は VC を渡しても 3080 ではなく 8030 で拒否し、署名しない', async () => {
-    const counting = countingSigner();
-    await expect(
-      processSIOPv2Request(
-        loginWithDcql({ dcql_query: queryWithTrustedAuthorities() }),
-        HOLDER_DID,
-        counting.signer,
-        { nowSeconds: NOW, credential: operatorVc },
-      ),
-    ).rejects.toMatchObject({
-      code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED,
-      context: { reason: 'unsupported_dcql_member' },
-    });
-    expect(counting.calls.sign).toBe(0);
   });
 
   test('multiple: false は従来どおり受理する', () => {

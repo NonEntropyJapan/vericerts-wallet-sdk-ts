@@ -73,7 +73,8 @@ export interface PresentationRequest {
   readonly presentationDefinition?: Readonly<Record<string, unknown>>;
   /**
    * Verifier の `client_metadata`（生 JSON）。`response_mode=direct_post.jwt` の応答暗号化で
-   * `authorization_encrypted_response_alg` / `_enc` と `jwks` の `use:"enc"` 鍵を参照する。
+   * `encrypted_response_enc_values_supported`、旧名 `authorization_encrypted_response_alg` / `_enc`、
+   * `jwks` の `use:"enc"` 鍵を参照する。
    */
   readonly clientMetadata?: Readonly<Record<string, unknown>>;
   /**

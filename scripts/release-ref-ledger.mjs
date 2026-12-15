@@ -1,6 +1,6 @@
-import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { boundedExecFileSync } from './packed-consumer/bounded-process.mjs';
 import { packageName, planPublishRecovery } from './release-plan.mjs';
 
 export const ledgerRef = 'refs/heads/sdk-release-ledger';
@@ -179,7 +179,7 @@ export function localGitReleaseRef(directory) {
     Object.entries(process.env).filter(([name]) => !name.startsWith('GIT_')),
   );
   const git = (args, input) =>
-    execFileSync(
+    boundedExecFileSync(
       'git',
       [
         '--no-replace-objects',
