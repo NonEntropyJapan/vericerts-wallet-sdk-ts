@@ -28,6 +28,8 @@
 
 ### Fixed
 
+- `selectMatchingCredentials` now handles `credential_sets` like `matchCredentialsAgainstRequest`: a required set that cannot be satisfied gives no matches, otherwise only the candidates a satisfiable option can use are returned.
+- Picking the claims of a `claim_sets` option (`matchedClaimPaths`) now counts its `claims` lookups against the DCQL work budget, so a very large `claims` list stops at the limit (`8030`, `context.reason: dcql_work_budget_exceeded`).
 - `evaluateDcql` and `findMatchingCredentialIndexes` read the requirement array own-only; a hole in a sparse array is rejected with `8030` instead of evaluating a value from `Array.prototype`.
 
 ### Breaking
@@ -43,6 +45,8 @@
 
 ### Changed
 
+- `8035` with `context.reason` `selection_out_of_range`, `invalid_selection` or `no_matching_credential` (from `planDcqlPresentation` / `resolveDcqlSelection`, and so from `Wallet.presentPID` / `Wallet.presentEAA`) is now `retriable: false`: repeating the same input fails the same way. `redirect_uri_unsafe` stays `retriable: false`; the other `8035` failures (send failures) stay retriable. `schemas/error-codes.json` is updated to match.
+- The `./oid4vp` entry now also exports the types `DcqlClaimPathElement`, `DcqlClaimSet`, `DcqlCredentialSet` and `DcqlTrustedAuthority`.
 - `registerImportedPersona` for `method: 'plc'` now also rejects (`2008`) a persona whose derivation path is already in use, as `createPersona` does; imports of other methods still check only the DID.
 - did:plc resolution in `createDidResolver` / `createWallet` now grants `authentication` and `assertionMethod` to the `vericerts` verification method (and only to it; `#atproto` is on no relationship), so a did:plc carrying a `#vericerts` key can be imported (`importPersonaFromDid`) and used to sign. A did:plc with only an `#atproto` key is still rejected with `2017`. `new MethodPlc()` without options keeps the empty default.
 - `revokedSerials` (`JarTrustOptions` on `verifyJarSignature` / `fetchJAR` / `parsePresentationRequest`, and `VerifyRpAccessOptions` on `verifyRpAccessCertificate`) is now also checked against the serial of every intermediate certificate passed in `x5c` / `intermediatesDer`, not only the leaf. If any one of them is listed, `verifyRpAccessCertificate` returns `valid: false` with `revocation.revoked: true` and `RP_ACCESS_CERT_REVOKED`, and a JAR is rejected with `8030` (`context.reason: rp_cert_untrusted`), for both `x509_hash` and URL-type `client_id`. Serials are compared in the same normalized form as the leaf (lowercase hex without the leading sign byte); an intermediate that cannot be parsed is left to the chain check (`trusted: false`) and adds no new error. The Trust Anchor itself is not checked. Without `revokedSerials` the revocation state stays unchecked (`checked: false`) and intermediates are accepted as before. Only the TSL layer checks intermediates; the OIDF and ARF layers are unchanged and still check the leaf serial only (they use no intermediates). The `rpCertJudgmentCache` key already includes the `revokedSerials` fingerprint, so a cached acceptance is not reused after an intermediate serial is added.

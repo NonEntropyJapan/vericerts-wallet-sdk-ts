@@ -70,9 +70,20 @@ import { assertConsentedTransactionData } from '../../transaction-data-binding/b
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
 
-/** 提示の失敗（8035、再試行不可）。理由は固定識別子のみ。 */
+/** 提示の失敗（8035）。理由は固定識別子のみ。 */
 function presentationFailure(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+}
+
+/**
+ * 選び方・満たせない要求が原因の失敗（8035、`retriable: false`）。同じ入力で再試行しても通らない
+ * （`plan.ts` の `planFailure` と同じ扱い）。
+ */
+function selectionFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
 }
 
 /** 1 クレデンシャル分の提示対象（生 SD-JWT と開示するクレーム名）。 */
@@ -160,7 +171,7 @@ function presentationInputs(
   });
   if (dcqlQuery === undefined) {
     if (selection !== undefined && hasSelectionEntries(selection)) {
-      throw presentationFailure('selection_out_of_range');
+      throw selectionFailure('selection_out_of_range');
     }
     return sources.map((source) => toInput(source));
   }
@@ -225,7 +236,7 @@ function unchosenTopLevelClaims(
 /** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
 function hasSelectionEntries(selection: unknown): boolean {
   if (typeof selection !== 'object' || selection === null) {
-    throw presentationFailure('invalid_selection');
+    throw selectionFailure('invalid_selection');
   }
   return (['sets', 'credentials'] as const).some((key) => {
     const value = ownProperty<unknown>(selection, key);
@@ -376,7 +387,7 @@ export async function presentEAACredential(
     (credential) => ownProperty<unknown>(credential, 'vct') === vctFilter,
   );
   if (matched.length === 0) {
-    throw presentationFailure('no_matching_credential');
+    throw selectionFailure('no_matching_credential');
   }
   const sources = matched.map((credential) => ({
     sdJwt: requireRawCredential(credential),
