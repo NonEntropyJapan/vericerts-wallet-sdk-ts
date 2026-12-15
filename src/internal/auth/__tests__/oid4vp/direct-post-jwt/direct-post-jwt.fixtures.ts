@@ -53,6 +53,24 @@ export function clientMetadata(
   };
 }
 
+/**
+ * 新名（OID4VP 1.0 / HAIP）の `client_metadata` を組み立てる。旧名 `alg` / `enc` は `legacy` で足す。
+ * 既定の鍵は JWK の `alg`（`ECDH-ES`）を持つ（新名ベースの経路は鍵側 `alg` を JWE `alg` に使うため）。
+ */
+export function clientMetadataV1(
+  encValues: unknown,
+  keys: readonly Record<string, unknown>[] = [
+    toEcJwk(RECIPIENT_PUBLIC, { use: 'enc', kid: 'k1', alg: 'ECDH-ES' }),
+  ],
+  legacy: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    encrypted_response_enc_values_supported: encValues,
+    ...legacy,
+    jwks: { keys },
+  };
+}
+
 /** テスト用 `PresentationRequest`（既定は `direct_post.jwt` + ECDH-ES）。 */
 export function sampleRequest(overrides: Partial<PresentationRequest> = {}): PresentationRequest {
   return {

@@ -936,22 +936,28 @@
       "code": "4005",
       "category": "nonce",
       "name": "PRES_REQ_V2_SCHEMA_INVALID",
-      "description": "PresentationRequestV2 スキーマ違反（未実装 / 予約。`processPresentationRequestV2` 実装時に有効化する）",
-      "related_apis": []
+      "description": "PresentationRequestV2 スキーマ違反（必須パラメータ欠落・型不正・`transaction_data` 形状不正・`dcql_query` / `presentation_definition` の構文不正など、要求の構造が仕様どおりでない）",
+      "related_apis": [
+        "processPresentationRequestV2"
+      ]
     },
     {
       "code": "4006",
       "category": "nonce",
       "name": "JAR_SIGNATURE_INVALID",
-      "description": "JAR 署名検証失敗（未実装 / 予約。`processPresentationRequestV2` 実装時に有効化する）",
-      "related_apis": []
+      "description": "JAR 署名検証失敗（署名不正・`x5c` 欠落・RP 証明書が Trust Anchor に到達しない・`iss` / `client_id` / `response_uri` の束縛不一致・Request Object の期限切れなど、取得した JAR を信頼できない）",
+      "related_apis": [
+        "processPresentationRequestV2"
+      ]
     },
     {
       "code": "4007",
       "category": "nonce",
       "name": "PRES_REQ_SPEC_VERSION_UNSUPPORTED",
-      "description": "未対応 spec_version（未実装 / 予約。`processPresentationRequestV2` 実装時に有効化する）",
-      "related_apis": []
+      "description": "未対応 spec_version（要求が `spec_version` を載せ、その値が `PRESENTATION_REQUEST_V2_SPEC_VERSION` と異なる）",
+      "related_apis": [
+        "processPresentationRequestV2"
+      ]
     },
     {
       "code": "4010",
@@ -1563,6 +1569,7 @@
         "planDcqlPresentation",
         "presentPID",
         "presentEAA",
+        "processPresentationRequestV2",
         "selectMatchingCredentials"
       ]
     },
@@ -1579,7 +1586,7 @@
       "code": "8035",
       "category": "protocol",
       "name": "PRESENTATION_SUBMIT_FAILED",
-      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
+      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備で、同じ入力で再試行しても通らないため当該エラーは retriable: false、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
       "related_apis": [
         "submitPresentation",
         "presentPID",
@@ -1632,7 +1639,8 @@
       "name": "FORMAT_NEGOTIATION_FAILED",
       "description": "要求フォーマットが未対応",
       "related_apis": [
-        "createPresentation"
+        "createPresentation",
+        "processPresentationRequestV2"
       ]
     },
     {
@@ -1974,6 +1982,16 @@
         "computeTransactionDataHashesWithAlg"
       ],
       "fail_safe": "FC-10"
+    },
+    {
+      "code": "10403",
+      "category": "eudi",
+      "name": "TRANSACTION_DATA_CONSENT_LOG_FAILED",
+      "description": "Transaction Data 同意ログの記録失敗",
+      "related_apis": [
+        "presentPID",
+        "presentEAA"
+      ]
     },
     {
       "code": "10501",

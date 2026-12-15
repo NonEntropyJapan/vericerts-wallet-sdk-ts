@@ -13,6 +13,7 @@
  *    シームを持たせない設計をテスト側でもそのまま写す。
  */
 
+import type { AuthorizedScopeParts } from '../../../../trust/rp-access/__tests__/fixtures.js';
 import {
   type JarSigner,
   jarClaims,
@@ -44,8 +45,8 @@ export function buildReferenceRequestURIWithClientId(clientId = VERIFIER_CLIENT_
 }
 
 /** 提示フィクスチャの Verifier ドメインで署名できる RP Access Certificate 一式。 */
-export function makePresentationJarSigner(): JarSigner {
-  return makeJarSigner({ origin: VERIFIER_CLIENT_ID });
+export function makePresentationJarSigner(scope?: AuthorizedScopeParts): JarSigner {
+  return makeJarSigner({ origin: VERIFIER_CLIENT_ID, ...(scope !== undefined ? { scope } : {}) });
 }
 
 /** 提示フィクスチャの Verifier が署名した Request Object を作る。 */

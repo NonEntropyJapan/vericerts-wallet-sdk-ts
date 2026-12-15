@@ -34,7 +34,12 @@ import { createBoundedResolver } from '../../internal/identity/bounded-resolver.
 import type { PresentationWorkBudget } from '../../internal/primitives/presentation-work-budget.js';
 import { ownProperty } from '../../internal/prototype-safety/own-property.js';
 import type { TrustedIssuerList } from '../../internal/trusted-issuer/types.js';
-import { resolveIssuerVerifierKey, resolveSdJwtIssuerKey } from '../issuer-key.js';
+import {
+  type IssuerKeyResolveOptions,
+  readVerificationTime,
+  resolveIssuerVerifierKey,
+  resolveSdJwtIssuerKey,
+} from '../issuer-key.js';
 
 /**
  * 内包 VC 1 件の発行者検証鍵を解決する（解決できなければ `undefined`）。
@@ -44,15 +49,16 @@ import { resolveIssuerVerifierKey, resolveSdJwtIssuerKey } from '../issuer-key.j
 async function resolveEmbeddedKey(
   resolver: DidResolverLike,
   entry: string | Readonly<Record<string, unknown>>,
+  options: IssuerKeyResolveOptions | undefined,
 ): Promise<CredentialVerifierKey | undefined> {
   if (typeof entry !== 'string') {
     return undefined;
   }
   try {
     if (entry.includes('~')) {
-      return { publicKeyJwk: await resolveSdJwtIssuerKey(resolver, entry) };
+      return { publicKeyJwk: await resolveSdJwtIssuerKey(resolver, entry, options) };
     }
-    return await resolveIssuerVerifierKey(resolver, entry);
+    return await resolveIssuerVerifierKey(resolver, entry, 'assertionMethod', options);
   } catch {
     // 解決失敗は当該 VC の検証不能（`valid: false`）として扱い、VP 全体の例外にはしない。
     // 1 件の解決失敗で他の VC の結果まで失うと `credentialResults` の意味が無くなるため。
@@ -88,8 +94,8 @@ export interface PresentationBinding {
  *                 発行者鍵を DID 解決で補完して 1 回だけ組み立てるため、上流は未検証の
  *                 `header` / `payload` / `asserted` だけを渡す）。VP は検査済みメンバごと
  *                 （`asserted`）受け取り、`holder` / `verifiableCredential` を読み直さない。
- * @param opts ファサードのオプション（`issuerTrust` / `clockSkewSeconds` / `requireHolderBinding`
- *             を自身のプロパティに限って読む）。
+ * @param opts ファサードのオプション（`issuerTrust` / `clockSkewSeconds` / `requireHolderBinding` /
+ *             `verificationTime` を自身のプロパティに限って読む）。
  * @param nowSeconds 時刻評価の基準（未指定なら現在時刻）。
  * @param binding KB-JWT 検証へ中継する実効 audience / nonce（`PresentationBinding`）。
  * @returns 内包 VC の検証結果を反映した `VerifiedPresentation`。
@@ -106,7 +112,13 @@ export async function attachCredentialResults(
   // ラッパーで重複を除き、並列数と相異なる DID 数を制限する。上限を超えた DID の
   // 解決は `2001` で失敗し、既存の fail-closed 経路を通って当該 VC が `valid: false` になる。
   const bounded = createBoundedResolver(resolver);
-  const keys = await Promise.all(entries.map((entry) => resolveEmbeddedKey(bounded, entry)));
+  // 検証時点は内包 VC の発行者鍵の解決だけに使う（holder は VP 署名の検証時に現在時点で解決済み）。
+  // `resolvePresentationEnvelope` が own 限定で読み、解決の前に検証済み。
+  const verificationTime = readVerificationTime(opts);
+  const keyOptions = verificationTime === undefined ? undefined : { verificationTime };
+  const keys = await Promise.all(
+    entries.map((entry) => resolveEmbeddedKey(bounded, entry, keyOptions)),
+  );
   // `issuerTrust` は継承値を拾うと FC-11 の突合材料が攻撃者制御になるため own 限定で読む。
   // `clockSkewSeconds` も同じ理由で own 限定で読み、**内包 VC の検証へ必ず中継する**
   // （落とすと VP 側の厳格化指定が無視され、失効直後の内包 VC が valid: true で通る）。

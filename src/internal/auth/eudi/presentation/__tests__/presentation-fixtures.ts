@@ -62,9 +62,14 @@ function b64url(text: string): string {
  *
  * @param vct VC Type URI。
  * @param claims 開示可能なクレーム。
+ * @param headerExtras Issuer-signed JWT の JWS ヘッダへ足すメンバ（`x5c` など）。
  * @returns SD-JWT VC のコンパクト表現（`<issuerJwt>~<d1>~...~`）。
  */
-export function buildSdJwtVc(vct: string, claims: Readonly<Record<string, unknown>>): string {
+export function buildSdJwtVc(
+  vct: string,
+  claims: Readonly<Record<string, unknown>>,
+  headerExtras: Readonly<Record<string, unknown>> = {},
+): string {
   const signer = createPrivateKeySigner(ISSUER_PRIVATE_KEY, 'ES256');
   const disclosures = Object.entries(claims).map(([name, value], index) =>
     encodeDisclosure(name, value, `salt-${index}`),
@@ -76,7 +81,7 @@ export function buildSdJwtVc(vct: string, claims: Readonly<Record<string, unknow
     _sd_alg: 'sha-256',
     _sd: disclosures.map((disclosure) => disclosure.digest),
   };
-  const signingInput = `${b64url(JSON.stringify({ alg: 'ES256', typ: 'dc+sd-jwt' }))}.${b64url(
+  const signingInput = `${b64url(JSON.stringify({ alg: 'ES256', typ: 'dc+sd-jwt', ...headerExtras }))}.${b64url(
     JSON.stringify(payload),
   )}`;
   const signature = signer.sign(new TextEncoder().encode(signingInput));
@@ -160,10 +165,13 @@ export function presentDeps(
 ): PresentDeps {
   // `transaction_data` を含む要求は同意済みの値との照合が必須。照合なしで署名すると、
   // Verifier が `request_uri` の 2 回目の GET で取引内容を差し替えられる。
+  // 同意済みの値を渡すときは同意の記録先も必要（無ければ `10403`）。記録の検証は `present.consent-log.test.ts`。
   return {
     signer: holderSigner(),
     fetchImpl,
-    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
+    ...(consentedTransactionData !== undefined
+      ? { consentedTransactionData, recordTransactionDataConsent: async () => {} }
+      : {}),
   };
 }
 

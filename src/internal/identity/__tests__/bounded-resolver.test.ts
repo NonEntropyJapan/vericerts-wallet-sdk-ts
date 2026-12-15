@@ -212,4 +212,163 @@ describe('createBoundedResolver', () => {
   it('既定の DID 長合計上限は 16 KiB', () => {
     expect(DEFAULT_MAX_TOTAL_DID_LENGTH).toBe(16 * 1024);
   });
+
+  describe('resolveAt の転送', () => {
+    /** `resolveAt` を持つ下位 resolver。呼び出し（DID・時点・scope の有無）を記録する。 */
+    function resolveAtResolver(): DidResolverLike & {
+      readonly resolveCalls: string[];
+      readonly atCalls: Array<{ did: string; validAt: string; hasScope: boolean }>;
+    } {
+      const resolveCalls: string[] = [];
+      const atCalls: Array<{ did: string; validAt: string; hasScope: boolean }> = [];
+      return {
+        resolveCalls,
+        atCalls,
+        resolve(did: string): Promise<DIDDocument> {
+          resolveCalls.push(did);
+          return Promise.resolve(stubDocument(did));
+        },
+        resolveAt(did: string, validAt: string, scope?: unknown): Promise<DIDDocument> {
+          atCalls.push({ did, validAt, hasScope: scope !== undefined });
+          return Promise.resolve(stubDocument(did));
+        },
+      };
+    }
+
+    it('resolveAt を持つ resolver を包むとラッパーも resolveAt を持ち、指定時点で解決する', async () => {
+      const inner = resolveAtResolver();
+      const bounded = createBoundedResolver(inner);
+      const validAt = '2026-01-01T00:00:00Z';
+
+      expect(typeof bounded.resolveAt).toBe('function');
+      const document = await bounded.resolveAt?.('did:key:zAt', validAt);
+
+      expect(document?.id).toBe('did:key:zAt');
+      expect(inner.atCalls).toEqual([{ did: 'did:key:zAt', validAt, hasScope: true }]);
+      expect(inner.resolveCalls).toEqual([]);
+    });
+
+    it('resolveAt を持たない resolver を包んでも resolveAt は生えない', () => {
+      expect(createBoundedResolver(recordingResolver()).resolveAt).toBeUndefined();
+    });
+
+    it('Object.prototype に resolveAt が汚染されても対応済みに化けない', () => {
+      Object.defineProperty(Object.prototype, 'resolveAt', {
+        value: () => Promise.resolve(stubDocument('did:key:zPolluted')),
+        configurable: true,
+        enumerable: false,
+        writable: true,
+      });
+      try {
+        const bounded = createBoundedResolver(recordingResolver());
+        // 汚染された Object.prototype 越しの読み出しではなく、ラッパー自身の持ち物で判定する。
+        expect(Object.hasOwn(bounded, 'resolveAt')).toBe(false);
+      } finally {
+        delete (Object.prototype as { resolveAt?: unknown }).resolveAt;
+      }
+    });
+
+    it('クラスの prototype メソッドとしての resolveAt も転送する', async () => {
+      class ClassResolver implements DidResolverLike {
+        readonly times: string[] = [];
+        resolve(did: string): Promise<DIDDocument> {
+          return Promise.resolve(stubDocument(did));
+        }
+        resolveAt(did: string, validAt: string): Promise<DIDDocument> {
+          this.times.push(validAt);
+          return Promise.resolve(stubDocument(did));
+        }
+      }
+      const inner = new ClassResolver();
+      const bounded = createBoundedResolver(inner);
+
+      await bounded.resolveAt?.('did:key:zClass', '2026-02-01T00:00:00Z');
+
+      expect(inner.times).toEqual(['2026-02-01T00:00:00Z']);
+    });
+
+    it('同一 (DID, 時点) は 1 回に集約し、時点が違えば別の解決になる。resolve とも混ざらない', async () => {
+      const inner = resolveAtResolver();
+      const bounded = createBoundedResolver(inner);
+      const did = 'did:key:zDedup';
+
+      await Promise.all([
+        bounded.resolveAt?.(did, '2026-01-01T00:00:00Z'),
+        bounded.resolveAt?.(did, '2026-01-01T00:00:00Z'),
+        bounded.resolveAt?.(did, '2026-06-01T00:00:00Z'),
+        bounded.resolve(did),
+        bounded.resolve(did),
+      ]);
+
+      expect(inner.atCalls.map((call) => call.validAt)).toEqual([
+        '2026-01-01T00:00:00Z',
+        '2026-06-01T00:00:00Z',
+      ]);
+      expect(inner.resolveCalls).toEqual([did]);
+    });
+
+    it('相異なる解決数の上限は resolve と resolveAt で共有され、超過は 2001', async () => {
+      const inner = resolveAtResolver();
+      const bounded = createBoundedResolver(inner, { maxDistinctDids: 2 });
+
+      await bounded.resolve('did:key:z1');
+      await bounded.resolveAt?.('did:key:z2', '2026-01-01T00:00:00Z');
+      const error = await bounded
+        .resolveAt?.('did:key:z3', '2026-01-01T00:00:00Z')
+        .catch((cause: unknown) => cause);
+
+      expect(error).toBeInstanceOf(VericertsError);
+      expect((error as VericertsError).code).toBe(ErrorCodes.INVALID_DID);
+      expect((error as VericertsError).context).toEqual({ reason: 'resolution_fanout_limit' });
+      expect(inner.atCalls.map((call) => call.did)).toEqual(['did:key:z2']);
+    });
+
+    it('DID 長の合計上限も resolveAt に掛かる', async () => {
+      const inner = resolveAtResolver();
+      const bounded = createBoundedResolver(inner, { maxTotalDidLength: 20 });
+
+      await bounded.resolveAt?.('did:key:z1234567', '2026-01-01T00:00:00Z');
+      const error = await bounded
+        .resolveAt?.('did:key:z7654321', '2026-01-01T00:00:00Z')
+        .catch((cause: unknown) => cause);
+
+      expect((error as VericertsError).context).toEqual({ reason: 'resolution_cost_limit' });
+      expect(inner.atCalls).toHaveLength(1);
+    });
+
+    it('並列度の上限は resolve と resolveAt の合計に掛かる', async () => {
+      let active = 0;
+      let peak = 0;
+      const completions: Array<() => void> = [];
+      const enter = (did: string): Promise<DIDDocument> => {
+        active += 1;
+        peak = Math.max(peak, active);
+        return new Promise<DIDDocument>((resolve) => {
+          completions.push(() => {
+            active -= 1;
+            resolve(stubDocument(did));
+          });
+        });
+      };
+      const bounded = createBoundedResolver(
+        { resolve: enter, resolveAt: (did) => enter(did) },
+        { maxConcurrency: 1 },
+      );
+
+      const all = Promise.all([
+        bounded.resolve('did:key:za'),
+        bounded.resolveAt?.('did:key:zb', '2026-01-01T00:00:00Z'),
+        bounded.resolveAt?.('did:key:zc', '2026-01-01T00:00:00Z'),
+      ]);
+      for (let settled = 0; settled < 3; settled += 1) {
+        while (completions.length === 0) {
+          await flushMicrotasks();
+        }
+        completions.shift()?.();
+      }
+      await all;
+
+      expect(peak).toBe(1);
+    });
+  });
 });

@@ -23,7 +23,7 @@
  */
 
 import { ErrorCodes, VericertsError } from '../errors.js';
-import { ownProperty } from '../prototype-safety/own-property.js';
+import { nonObjectPrototypeProperty, ownProperty } from '../prototype-safety/own-property.js';
 import type { DIDDocument } from './did.js';
 import {
   createResolutionWorkBudget,
@@ -47,8 +47,9 @@ export interface DidResolverLike {
   /**
    * 指定時点（ISO 8601、オフセット必須）の DID Document に解決する（時点解決に対応する実装だけが持つ）。
    *
-   * 省略可能な capability で、持たない実装（`createBoundedResolver` の戻り値など）に `verificationTime` を
-   * 渡す検証は {@link DidResolverLike.resolve} に倒れる（現在時点で解決する）。
+   * 省略可能な capability で、持たない実装に `verificationTime` を渡す検証は
+   * {@link DidResolverLike.resolve} に倒れる（現在時点で解決する）。`createBoundedResolver` は包んだ
+   * resolver が持つときに限り、同じ上限を掛けて転送する。
    */
   resolveAt?(did: string, validAt: string, scope?: ResolutionWorkBudget): Promise<DIDDocument>;
 }
@@ -134,6 +135,8 @@ function createSemaphore(limit: number): <T>(task: () => Promise<T>) => Promise<
  *   did:web は署名検証が無く、解決済み文書が `resolutions` にスコープの間残るため、1 件 1 MiB の
  *   `did.json` を相異なる DID 32 件ぶん保持させる増幅を縛る。超過は同じ `2001`（`resolution_work_limit`）。
  * - **並列度の上限**: 下位 `resolve` の同時実行を `maxConcurrency` 件までに抑える。
+ * - **時点解決（`resolveAt`）**: 包んだ resolver が持つときだけラッパーも `resolveAt` を持ち、上記の上限を
+ *   `resolve` と共有して転送する。重複排除は (DID, 時点) の組で行い、時点が違えば別の解決として数える。
  *
  * 上限超過を例外にするのは、呼び出し側（`attachCredentialResults`）が解決失敗を fail-closed
  * （当該 VC を `valid: false`）へ落とす既存経路にそのまま乗せるため。
@@ -161,37 +164,62 @@ export function createBoundedResolver(
     ownProperty<number>(source, 'maxBodyLength') ?? DEFAULT_MAX_SCOPE_BODY_LENGTH,
   );
   const withSlot = createSemaphore(maxConcurrency);
-  /** DID → 解決 Promise。完了後も残し、同一 DID の再解決を防ぐ。 */
+  /**
+   * 解決キー → 解決 Promise。完了後も残し、同一の解決の再実行を防ぐ。
+   * キーは `[時点 | null, DID]`（`resolve` は時点 null）。時点が違えば別の解決として数える。
+   */
   const resolutions = new Map<string, Promise<DIDDocument>>();
-  /** 解決を許可した相異なる DID の文字数合計（重複は計上しない）。 */
+  /** 解決を許可した相異なる解決の DID 文字数合計（重複は計上しない）。 */
   let admittedDidLength = 0;
 
-  return {
+  /** `resolve` / `resolveAt` が共有する、重複排除と上限チェックを通した下位 resolver の呼び出し。 */
+  function bounded(
+    did: string,
+    validAt: string | null,
+    call: (scope: ResolutionWorkBudget) => Promise<DIDDocument>,
+  ): Promise<DIDDocument> {
+    const key = JSON.stringify([validAt, did]);
+    const shared = resolutions.get(key);
+    if (shared !== undefined) {
+      return shared;
+    }
+    if (resolutions.size >= maxDistinctDids) {
+      // DID 文字列は context に含めない（resolver.ts 冒頭のセキュリティ注記）。
+      throw new VericertsError(ErrorCodes.INVALID_DID, {
+        context: { reason: 'resolution_fanout_limit' },
+      });
+    }
+    // 解決コスト（did:peer:4 の base58 デコード等は DID 長の二次時間）の合計を抑える。
+    // 上限を超える DID は下位 resolver を呼ばず、合計にも計上しない。
+    if (admittedDidLength + did.length > maxTotalDidLength) {
+      throw new VericertsError(ErrorCodes.INVALID_DID, {
+        context: { reason: 'resolution_cost_limit' },
+      });
+    }
+    admittedDidLength += did.length;
+    // 下位 resolver を呼ぶ唯一の入口。返した文書の保持量はメソッドの計上有無に関わらずここで計上する。
+    const pending = withSlot(() => resolveWithinScope(workBudget, call));
+    resolutions.set(key, pending);
+    return pending;
+  }
+
+  const wrapper: {
+    resolve(did: string): Promise<DIDDocument>;
+    resolveAt?(did: string, validAt: string): Promise<DIDDocument>;
+  } = {
     async resolve(did: string): Promise<DIDDocument> {
-      const shared = resolutions.get(did);
-      if (shared !== undefined) {
-        return shared;
-      }
-      if (resolutions.size >= maxDistinctDids) {
-        // DID 文字列は context に含めない（resolver.ts 冒頭のセキュリティ注記）。
-        throw new VericertsError(ErrorCodes.INVALID_DID, {
-          context: { reason: 'resolution_fanout_limit' },
-        });
-      }
-      // 解決コスト（did:peer:4 の base58 デコード等は DID 長の二次時間）の合計を抑える。
-      // 上限を超える DID は下位 resolver を呼ばず、合計にも計上しない。
-      if (admittedDidLength + did.length > maxTotalDidLength) {
-        throw new VericertsError(ErrorCodes.INVALID_DID, {
-          context: { reason: 'resolution_cost_limit' },
-        });
-      }
-      admittedDidLength += did.length;
-      // 下位 resolver を呼ぶ唯一の入口。返した文書の保持量はメソッドの計上有無に関わらずここで計上する。
-      const pending = withSlot(() =>
-        resolveWithinScope(workBudget, (scope) => resolver.resolve(did, scope)),
-      );
-      resolutions.set(did, pending);
-      return pending;
+      return bounded(did, null, (scope) => resolver.resolve(did, scope));
     },
   };
+  // `resolveAt` は省略可能な capability。`Object.prototype` 汚染で「対応している」に化けないよう
+  // `nonObjectPrototypeProperty` で判定し、クラス実装の prototype メソッドは拾う。
+  const innerResolveAt = nonObjectPrototypeProperty<NonNullable<DidResolverLike['resolveAt']>>(
+    resolver,
+    'resolveAt',
+  );
+  if (typeof innerResolveAt === 'function') {
+    wrapper.resolveAt = async (did: string, validAt: string): Promise<DIDDocument> =>
+      bounded(did, validAt, (scope) => innerResolveAt.call(resolver, did, validAt, scope));
+  }
+  return wrapper;
 }

@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { makeRpCertificate } from '../../../../trust/rp-access/__tests__/fixtures.js';
-import { verifyJarSignature, verifyJarSignatureIdentifyingVerifier } from '../../jar-signature.js';
+import { verifyJarSignature, verifyJarSignatureOutcome } from '../../jar-signature.js';
 import { CLIENT_ID, makeJarSigner, signJar } from '../jar-fixtures.js';
 import {
   expectReason,
@@ -34,8 +34,8 @@ function jarWithClientId(clientId: string): string {
 
 describe('verifyJarSignature: x509_hash 正常系', () => {
   it('hash 一致・リーフ鍵の署名・Trust Anchor 連鎖が揃えば受理し、Verifier 識別情報を返す', async () => {
-    const result = await verifyJarSignatureIdentifyingVerifier(signX509HashJar(VERIFIER), TRUST);
-    expect(result).toEqual({
+    const result = await verifyJarSignatureOutcome(signX509HashJar(VERIFIER), TRUST);
+    expect(result.verifier).toEqual({
       clientIdPrefix: 'x509_hash',
       x509Hash: x509HashOf(VERIFIER.rp.der),
       identity: {
@@ -55,8 +55,11 @@ describe('verifyJarSignature: x509_hash 正常系', () => {
       issuer: { name: VERIFIER.ca.subjectName, privateKey: VERIFIER.ca.privateKey, kind: 'ec' },
     });
     const signer = { ...VERIFIER, rp: anonymous };
-    const result = await verifyJarSignatureIdentifyingVerifier(signX509HashJar(signer), TRUST);
-    expect(result).toEqual({ clientIdPrefix: 'x509_hash', x509Hash: x509HashOf(anonymous.der) });
+    const result = await verifyJarSignatureOutcome(signX509HashJar(signer), TRUST);
+    expect(result.verifier).toEqual({
+      clientIdPrefix: 'x509_hash',
+      x509Hash: x509HashOf(anonymous.der),
+    });
   });
 
   it('iss が無くても、別の値でも受理する（OID4VP §5: iss は無視）', async () => {
@@ -87,11 +90,11 @@ describe('verifyJarSignature: x509_hash 正常系', () => {
   it('中間 CA を x5c に載せたチェーンも受理する（hash はリーフの DER）', async () => {
     const signer = makeIntermediateSigner();
     const jar = signX509HashJar(signer, { header: x5cOf(signer.rp.der, signer.intermediate.der) });
-    const result = await verifyJarSignatureIdentifyingVerifier(jar, {
+    const result = await verifyJarSignatureOutcome(jar, {
       trustAnchors: signer.anchors,
       now: NOW,
     });
-    expect(result?.x509Hash).toBe(x509HashOf(signer.rp.der));
+    expect(result.verifier?.x509Hash).toBe(x509HashOf(signer.rp.der));
   });
 
   it('RSA 署名者も受理する', async () => {
@@ -100,7 +103,7 @@ describe('verifyJarSignature: x509_hash 正常系', () => {
   });
 
   it('URL 型 client_id の経路は従来どおり（戻り値なし・iss == client_id を要求）', async () => {
-    expect(await verifyJarSignatureIdentifyingVerifier(signJar(VERIFIER), TRUST)).toBeUndefined();
+    expect((await verifyJarSignatureOutcome(signJar(VERIFIER), TRUST)).verifier).toBeUndefined();
     expect(await verifyJarSignature(signX509HashJar(VERIFIER), TRUST)).toBeUndefined();
     const claims = x509HashClaims(VERIFIER.rp.der, { client_id: CLIENT_ID });
     await expectReason(

@@ -122,7 +122,7 @@ SHA-256 and SRI, and receipt hash.
 
 ## Local source and package tests
 
-Use Node 24 and the Bun version from `.bun-version` for the complete suite:
+Use Node 24 or 26 and the Bun version from `.bun-version` for the complete suite:
 
 ```sh
 bun run test
@@ -156,11 +156,90 @@ records `publicRevision: null`. Workflow uploads retain validation artifacts in
 Actions. Package validation and publish dry-run leave the registry unchanged.
 See [packed consumer](../packed-consumer/README.md) for artifact and receipt commands.
 
+## Publishing a release
+
+Publish a version by hand with `.github/workflows/sdk-release.yml` ("SDK
+Release"). The other publishing path is the continuous publish in `ci.yml`
+(merges into `develop` and `main`, and `vN.M.O` tags; see the repository README
+and Continuous SDK evidence). It runs only when its repository variables are set
+(`SDK_CONTINUOUS_PUBLISH_ENABLED` and the others in the README); with them unset,
+merging to main publishes nothing.
+
+Run it from the Actions tab (or `gh workflow run sdk-release.yml --ref main -f
+version=0.2.0 -f dry_run=true`). Inputs: `version` (equal to `package.json`, for
+example `0.2.0`) and `dry_run` (default `true`). It targets the current main HEAD
+and fails from any other ref. Always dispatch a `dry_run: true` first.
+
+`Release checks` runs `scripts/ci/sdk-release.mjs` and fails, publishing
+nothing, when any of these fails:
+
+- the workflow was not dispatched on `main`, or main moved since the dispatch;
+- `package.json` version differs from the input;
+- tag `v<version>` already exists, or npm already has that version;
+- CHANGELOG.md has no non-empty `## <version>` section;
+- the newest `ci.yml` push run for the SHA is not a success, or its artifact fails
+  the SDK Artifact Check verification and the packed-tarball inspection (allowed
+  files, exports, LICENSE, NOTICE, SBOM);
+- the production audit (dependencies, bundled packages and peers) finds High or
+  Critical advisories;
+- `npm publish --dry-run` of that CI tarball fails.
+
+With `dry_run: true` the run ends there: no tag, npm publish or GitHub Release is
+made, and the `publish` job is skipped.
+
+With `dry_run: false` the `publish` job waits for the `sdk-release` environment's
+required reviewers. After approval it re-runs the checks, then: creates the
+annotated tag `v<version>` on the SHA; runs `npm publish` of the CI-tested tarball
+with `--tag latest` (`--tag next` when the version contains `-`) through npm
+Trusted Publishing (the same method as the 0.1.2 release); reads back the version,
+integrity and dist-tag with `npm view`; and creates the GitHub Release from the
+CHANGELOG section (a pre-release for `next`). The job summary lists the tag, SHA
+and npm URL. The npm CLI version and the OIDC context are checked before the tag
+is created. If the upload step errors, the registry read-back decides whether the
+release continues.
+
+The real publish passes `--provenance`, so npm attaches a provenance attestation
+signed through the same OIDC token (no npm token secret). The repository is public,
+which npm requires for the attestation. 0.1.2 was published while the repository
+was private and has no attestation. The `dry_run: true` path does not pass
+`--provenance` (it has no `id-token`).
+
+`dry_run: true` does not exercise npm Trusted Publishing: the checking job has no
+`id-token`, so a wrong npm publisher setting (repository, workflow file name or
+environment name) is first detected by the real run, after the tag exists.
+
+The tag is never moved or deleted by the workflow, and a new dispatch stops while
+the tag or the npm version exists. Recovery is manual, by an administrator:
+
+- tag created but npm did not receive the version: delete the tag
+  (`git push origin :refs/tags/v<version>`), fix the cause, dispatch again;
+- npm has the version but the Release is missing: create it from the CHANGELOG
+  section with `gh release create v<version> --notes-file <file>` (add
+  `--prerelease` for a `next` version).
+
+### Administrator setup (once, before the first real run)
+
+Nothing here is configured by the workflow or by this repository's code.
+
+1. GitHub environment `sdk-release`: add required reviewers; restrict deployment
+   branches to `main`. The workflow needs no secrets or variables.
+2. npm package `@vericerts/vericerts-wallet-sdk` → Settings → Trusted Publisher:
+   add a GitHub Actions publisher for this repository (owner
+   `NonEntropyJapan`, repository `vericerts-wallet-sdk-ts`), workflow filename
+   `sdk-release.yml`, environment name `sdk-release`. The publisher for
+   `ci.yml` (environment `sdk-continuous-publish`) is for the continuous
+   publish; the `sdk-publish.yml` workflow was removed, so its entry is unused.
+3. Keep Actions able to run workflows with `id-token: write` and `contents: write`
+   on the `publish` job (the other job is read-only); the repository's default
+   `GITHUB_TOKEN` permission can stay read-only.
+
+The publish job uses the GitHub-hosted runner's npm; Trusted Publishing needs
+npm CLI 11.5.1 or later and the script stops when it is older.
+
 ## Continuous SDK evidence
 
-The SDK CI path is read-only. An unset
+The planning, artifact and readback jobs are read-only. An unset
 `SDK_CONTINUOUS_RELEASE_CHECKPOINT` skips continuous planning and readback.
-The existing first-release projection takes precedence for its approved SHA.
 The standard verify job can start independently of continuous planning.
 If planning fails or produces no complete plan, the ordinary checks use the
 unprojected source and the continuous receipt, artifact and readback are skipped.
@@ -204,10 +283,20 @@ SHA.
 High or Critical findings hold the candidate. The next-patch ws record is
 available only after SHA, version, attempt, artifact and the exact advisory
 are confirmed. It is a review record with no effect on the gate. A successful
-readback produces `eligible-for-review` metadata. This workflow has no active
-publishing endpoint. Production handoff still needs an authoritative
-pre-send/attempted-send record that survives incomplete or expired history
-and a reviewed activation of the single authorized publisher.
+readback produces `eligible-for-review` metadata. The `continuous-publish` job
+then sends the verified tarball through npm Trusted Publishing
+(`id-token: write`, environment `sdk-continuous-publish`), to `next` for
+`develop` and `latest` for `main` and tags. It is skipped unless
+`SDK_CONTINUOUS_PUBLISH_ENABLED` is `true`, `SDK_CONTINUOUS_RELEASE_CHECKPOINT` is
+set, and, for main and tags, `SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED` or
+`SDK_CONTINUOUS_PUBLISH_TAG_ENABLED` is `true`. The checkpoint pins the 0.1.2
+baseline and the policy digest of `ci.yml` and `scripts/` at the anchor run, and
+runs after it must carry the same digest. A version that npm has but this
+workflow did not publish (for example one released with `sdk-release.yml` after
+the anchor) is not in the ledger: planning stops with `manual-review`
+(`unreconciled-registry-change`), publishes nothing and fails the planning job.
+Without a readable `sdk-continuous-publish` environment policy for the ref, plan
+and readback end as a no-op (`release-environment-denied-or-unavailable`).
 
 ## Versions
 
@@ -224,12 +313,9 @@ raise them to the next minor before or in that commit. Main then holds with
 `manual-release-pending` until the tag, instead of publishing a patch.
 
 The ledger seed stays at `0.1.1` (`baseline` in `scripts/release-plan.mjs` and
-`firstReleaseBaseline` in `first-release-plan.mjs`; both must change together).
+`ledgerSeed` in `release-bootstrap.mjs`; the version, SHA and integrity there must change together).
 It is the verified state before this repository's first release, and `0.1.2`
 is the first record after it. Raising the seed to `0.1.2` would make that
-record fail the history check. The first-release scripts
-(`scripts/sdk-first-release.mjs`, `first-release-*.mjs`) did their job when
-`0.1.2` was published. They stay because `continuous-release.mjs` reads the
-seed from `first-release-plan.mjs`, and `prepare-workspace.mjs` and `ci.yml`
-still use them. `.github/workflows/sdk-publish.yml` also stays, unchanged.
-Do not dispatch `sdk-publish.yml` again.
+record fail the history check. The one-time first-release path (the
+`sdk-publish.yml` workflow and its scripts) was removed; publish with
+`continuous-publish` or `sdk-release.yml` (see Publishing a release).
