@@ -15,6 +15,7 @@ import type {
   PresentEAAOptions,
   PresentOptions,
 } from '../internal/auth/eudi/presentation/index.js';
+import type { PresentationRequestV2 } from '../internal/auth/request-v2.js';
 import type { VerifiablePresentation } from '../internal/credential/index.js';
 import type {
   EAACredential,
@@ -97,6 +98,9 @@ export abstract class WalletFacadeDelegates {
     opts?: PresentEAAOptions,
   ): Promise<VerifiablePresentation> {
     return this.eudi.presentEAA(requestURI, vctFilter, opts);
+  }
+  processPresentationRequestV2(requestURI: string): Promise<PresentationRequestV2> {
+    return this.eudi.processPresentationRequestV2(requestURI);
   }
   obtainWalletAttestation(providerEndpoint: string): Promise<WalletUnitAttestation> {
     return this.eudi.obtainWalletAttestation(providerEndpoint);

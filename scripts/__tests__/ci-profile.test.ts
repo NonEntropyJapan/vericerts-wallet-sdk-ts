@@ -85,9 +85,9 @@ describe('SDK CI profile contracts', () => {
       expect(nodeStep?.['continue-on-error']).toBeUndefined();
       const nodeArgs = nodeStep?.run?.split(/\s+/) ?? [];
       for (const file of [
-        'scripts/ci/first-release-publish.test.mjs',
         'scripts/ci/hosted-release-rehearsal.test.mjs',
         'scripts/ci/continuous-release.test.mjs',
+        'scripts/ci/sdk-release.test.mjs',
       ]) {
         expect(isolated.git('ls-files', '--', file)).toBe(file);
         expect(nodeArgs.filter((arg) => arg === file)).toHaveLength(1);

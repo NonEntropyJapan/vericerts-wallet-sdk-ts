@@ -11,8 +11,10 @@
  * 実装済みの追記経路は `correctionRequest`/ `consentRevoked`/
  * `credentialDeleted`/ `transferWarning`/ `failOpenPolicy`/
  * `transactionDataConsent`（`recordTransactionDataConsent`）/ `presentation`
- * （`logPresentationEvent`）/ `unlock` / `authFailure`（extension 側のバッファ flush 経由）/
- * `logEntryDeleted`（個別 / フィルタ削除の構造的証跡）である。残りの種別は後続 Phase で追記する。
+ * （`logPresentationEvent`）/ `credentialReceived`（`recordCredentialReceived`）/
+ * `pseudonymDerived`（`recordPseudonymDerived`）/ `consentGranted`（`recordConsentGranted`）/
+ * `unlock` / `authFailure`（extension 側のバッファ flush 経由）/
+ * `logEntryDeleted`（個別 / フィルタ削除の構造的証跡）である。
  */
 
 import type { VerifiableCredential } from '../credential/index.js';
@@ -20,12 +22,12 @@ import type { VerifiableCredential } from '../credential/index.js';
 /**
  * Dashboard ログのエントリ種別（`LogEntryType`）。
  *
- * 全種別を型として定義するが、記録の実装は各 Phase で追加する。`correctionRequest`/
- * `consentRevoked`に加え、`credentialDeleted`（Art.17 削除の監査記録）・
+ * `correctionRequest`/ `consentRevoked`に加え、`credentialDeleted`（Art.17 削除の監査記録）・
  * `transferWarning`（EU 域外転送警告、`transfer_warning`）・`failOpenPolicy`
  * （Fail-open 判定の監査レコード）・`transactionDataConsent`
  * （`recordTransactionDataConsent`）・`presentation`（`logPresentationEvent`）・
- * `emergencyRevoked`（`emergencyRevokeValidator`）を扱う。
+ * `credentialReceived`（`recordCredentialReceived`）・`pseudonymDerived`（`recordPseudonymDerived`）・
+ * `consentGranted`（`recordConsentGranted`）・`emergencyRevoked`（`emergencyRevokeValidator`）を扱う。
  */
 export type LogEntryType =
   | 'unlock'
@@ -161,6 +163,56 @@ export interface ConsentRevokedPayload {
 }
 
 /**
+ * `credentialReceived` エントリの payload（VC の受領）。
+ *
+ * 受領した VC 本体・クレーム値は含めない（識別子・種別・Issuer のみ）。Issuer は RP ではないため `rpIdentifier` /
+ * `clientId` には入れず `issuer` に持たせる（{@link LogFilter.rpIdentifier} が Issuer を RP として拾わない）。
+ * 受領日時はエントリの `recordedAt`（受領の直後に記録する）。
+ */
+export interface CredentialReceivedPayload {
+  /** 発行者の識別子（VC の `iss`）。 */
+  readonly issuer: string;
+  /** 受領した VC の識別子（`jti` / `vc.id`。VC が識別子を告知しないときは省く）。 */
+  readonly credentialIds?: readonly string[];
+  /** 受領した SD-JWT VC の `vct`（SD-JWT VC 以外では省く）。 */
+  readonly vct?: string;
+}
+
+/**
+ * `pseudonymDerived` エントリの payload（RP 別 Pseudonym の導出・提示）。
+ *
+ * `pseudonymRef` は RP 別 Pseudonym の識別子（ID Token の `sub` = `urn:pseudonym:<hash(公開鍵)>`）をそのまま残す。
+ * 公開鍵の SHA-256 で既に不可逆であり、秘密鍵・マスター種は含まれない。平文にするのは、RP が既に知る値であること、
+ * `consentRevoked` の `scope.pseudonym` と突き合わせられることによる。導出日時はエントリの `recordedAt`。
+ */
+export interface PseudonymDerivedPayload {
+  /** Pseudonym を提示した RP の識別子（ID Token の `aud` = `client_id`）。 */
+  readonly clientId: string;
+  /** RP 別 Pseudonym の識別子（ID Token の `sub`）。 */
+  readonly pseudonymRef: string;
+}
+
+/**
+ * `consentGranted` エントリの payload（利用者が提示の同意画面で承認した時点）。
+ *
+ * {@link ConsentScope}（`consentRevoked`）と対になる形で、同意の対象を `rpIdentifier` / `purpose` /
+ * `credentialIds` で残す。開示する属性は**名前のみ**で、値は含めない。Transaction Data 本文も含めない
+ * （そちらは `transactionDataConsent` がハッシュで記録する）。付与日時はエントリの `recordedAt`。
+ */
+export interface ConsentGrantedPayload {
+  /** 同意を与えた提示先 RP の識別子（`client_id`）。 */
+  readonly rpIdentifier: string;
+  /** 提示の目的（RP が宣言した `purpose`。指定時のみ）。 */
+  readonly purpose?: string;
+  /** 提示に用いる VC の識別子（指定時のみ）。 */
+  readonly credentialIds?: readonly string[];
+  /** 開示を承認した属性の**名前**（値は含まない。指定時のみ）。 */
+  readonly disclosedClaims?: readonly string[];
+  /** 同意を取得した Wallet のバージョン（Extension はマニフェスト、SDK 単体は `SDK_VERSION`）。 */
+  readonly walletVersion: string;
+}
+
+/**
  * `credentialDeleted` エントリの payload（Art.17 忘れられる権利）。
  *
  * VC 本体は物理削除されるため、削除の事実のみを監査用の別ログパーティションに記録する。VC の内容・
@@ -291,8 +343,8 @@ export interface LogFilter {
   /** 指定した種別のいずれかに一致するエントリのみを対象とする。 */
   readonly types?: readonly LogEntryType[];
   /**
-   * 特定 RP に関連するエントリのみを対象とする（RP 識別子）。payload 直下の `rpIdentifier`・`clientId`
-   * （`presentation`）、または `scope.rpIdentifier`（`consentRevoked`）が正規化後に一致するエントリを対象とする。
+   * 特定 RP に関連するエントリのみを対象とする（RP 識別子）。payload 直下の `rpIdentifier`
+   * （`consentGranted` / `transferWarning`）・`clientId`（`presentation` / `pseudonymDerived`）、または `scope.rpIdentifier`（`consentRevoked`）が正規化後に一致するエントリを対象とする。
    */
   readonly rpIdentifier?: string;
 }

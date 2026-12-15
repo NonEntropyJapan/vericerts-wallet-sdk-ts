@@ -25,10 +25,13 @@
  *    要求に対する提示計画（`planDcqlPresentation`）と呼び出し側の選択（`deps.selection`。無ければ既定）から
  *    提示する保持クレデンシャルを決め、DCQL 形の `vp_token`（Credential Query の `id` をキーとするオブジェクト）
  *    を作る。`presentation_definition` 等はこれまでどおり。
- * 3. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
- * 4. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
+ * 3. 要求が `transaction_data` を持つときは、同意（`deps.consentedTransactionData`）を `deps.recordTransactionDataConsent`
+ *    で Dashboard ログへ記録する。**送信の前**に行い、記録先が無い・記録に失敗したら `10403` で拒否して送らない
+ *    （fail-closed）。KB-JWT を作れない提示（`cnf` 不一致など）には同意エントリを残さないため、`buildVPToken` の後に置く。
+ * 4. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
+ * 5. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
  *    渡す（HAIP §5.1 same-device フロー。SDK はナビゲーションを持たない。未注入でも提示は成功する）。
- * 5. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
+ * 6. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
  *
  * **戻り値の `VerifiablePresentation` は「何を提示したか」の記録であって、ワイヤに乗る形式では
  * ない。** ワイヤ上の提示は手順 3 で送信済みの `vp_token` であり、戻り値の
@@ -50,6 +53,7 @@ import { VC_V2_CONTEXT, VP_TYPE } from '../../../credential/presentation/vp.js';
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { EAACredential, PIDAttributeName, PIDCredential } from '../../../eudi/pid/index.js';
+import { extractTransactionData } from '../../../eudi/transaction-data/extract.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
 import type { DcqlClaim, DcqlQuery } from '../../dcql/dcql.js';
@@ -62,17 +66,99 @@ import {
 import { parsePresentationRequest } from '../../jar/index.js';
 import { FORMAT_SD_JWT_VC_DC, toQueryableFromSdJwt } from '../../matcher.js';
 import { buildVPToken, type SdJwtPresentationInput } from '../../oid4vp/oid4vp.js';
-import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
+import {
+  type PresentationErrorCode,
+  type PresentationErrorTarget,
+  presentationErrorForPresentFailure,
+  type RequestRejection,
+} from '../../oid4vp/oid4vp-error-mapping.js';
+import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
 import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
+import { submitPresentationError } from '../../oid4vp/oid4vp-submit-error.js';
 import { vpTokenPresentations } from '../../oid4vp/vp-token.js';
 import type { PresentationRequest } from '../../request.js';
+import { authorizeRequestedClaims } from '../../rp-authorization/authorize-requested-claims.js';
 import { assertConsentedTransactionData } from '../../transaction-data-binding/binding.js';
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
 
-/** 提示の失敗（8035、再試行不可）。理由は固定識別子のみ。 */
+/** 同意ログの記録失敗（10403、再試行可）。理由は固定識別子のみ（原因の例外・Transaction Data 本文を載せない）。 */
+function consentLogFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.TRANSACTION_DATA_CONSENT_LOG_FAILED, {
+    context: { reason },
+  });
+}
+
+/**
+ * 同意済み `transaction_data` の同意を、送信の前に記録する。`transaction_data` を持たない要求は何もしない。
+ *
+ * 記録する値は `buildVPToken` が KB-JWT に束縛する値と同じ入力（要求の `transaction_data` のデコード結果）。
+ * 記録関数は関数値の DI なので `nonObjectPrototypeProperty` で読む。投げた例外は原因を問わず固定の `reason` へ
+ * 包み直す（storage エラーや署名失敗の本文を `context` / メッセージへ漏らさない）。
+ *
+ * @throws 記録先が無い・記録に失敗した場合（VericertsError、code `10403`）。
+ */
+async function recordConsentBeforeSubmit(
+  request: PresentationRequest,
+  deps: PresentDeps,
+): Promise<void> {
+  const raw = ownProperty<readonly string[]>(request, 'transactionData') ?? [];
+  if (raw.length === 0) {
+    return;
+  }
+  const record = nonObjectPrototypeProperty<PresentDeps['recordTransactionDataConsent']>(
+    deps,
+    'recordTransactionDataConsent',
+  );
+  if (typeof record !== 'function') {
+    throw consentLogFailure('consent_log_not_configured');
+  }
+  const input = {
+    clientId: ownProperty<string>(request, 'clientId') as string,
+    nonce: ownProperty<string>(request, 'nonce') as string,
+    transactionData: extractTransactionData(raw),
+  };
+  try {
+    await record.call(deps, input);
+  } catch {
+    throw consentLogFailure('consent_log_append_failed');
+  }
+}
+
+/** 提示の失敗（8035）。理由は固定識別子のみ。 */
 function presentationFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+  });
+}
+
+/**
+ * 選び方・満たせない要求が原因の失敗（8035、`retriable: false`）。同じ入力で再試行しても通らない
+ * （`plan.ts` の `planFailure` と同じ扱い）。
+ */
+function selectionFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
+}
+
+/**
+ * Verifier へ OID4VP §8.5 のエラー応答をベストエフォートで送る（1 要求につき 1 回）。
+ *
+ * 送信失敗（`8035` を含む）は握りつぶす。呼び出し側は元の失敗をそのまま投げるため、エラー応答の送信が
+ * 呼び出し側への結果を変えない。
+ */
+async function sendErrorBestEffort(
+  target: PresentationErrorTarget,
+  error: PresentationErrorCode,
+  fetchImpl: SubmitFetchLike | undefined,
+): Promise<void> {
+  try {
+    await submitPresentationError(target, error, { fetchImpl });
+  } catch {
+    // 送信できなくても、利用者へ返す失敗は元の失敗のまま。
+  }
 }
 
 /** 1 クレデンシャル分の提示対象（生 SD-JWT と開示するクレーム名）。 */
@@ -160,7 +246,7 @@ function presentationInputs(
   });
   if (dcqlQuery === undefined) {
     if (selection !== undefined && hasSelectionEntries(selection)) {
-      throw presentationFailure('selection_out_of_range');
+      throw selectionFailure('selection_out_of_range');
     }
     return sources.map((source) => toInput(source));
   }
@@ -225,7 +311,7 @@ function unchosenTopLevelClaims(
 /** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
 function hasSelectionEntries(selection: unknown): boolean {
   if (typeof selection !== 'object' || selection === null) {
-    throw presentationFailure('invalid_selection');
+    throw selectionFailure('invalid_selection');
   }
   return (['sets', 'credentials'] as const).some((key) => {
     const value = ownProperty<unknown>(selection, key);
@@ -241,9 +327,11 @@ function hasSelectionEntries(selection: unknown): boolean {
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
- *         含む）、signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
+ *         含む）、認可スコープを持つ要求の claim が認可外（`10310` / `10311`。署名・送信の前）、
+ *         signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
- *         JWE 構築失敗（`8037`）の場合（VericertsError）。
+ *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）の
+ *         場合（VericertsError）。
  */
 async function presentSources(
   requestURI: string,
@@ -259,7 +347,26 @@ async function presentSources(
   const fetchImpl = ownProperty<SubmitFetchLike>(requestOptions, 'fetchImpl');
   // 直接形式 / `request_uri` 参照形式（JAR）の双方を単一入口で解く。
   // 参照形式では JAR の署名検証を経由する（`jarTrust` 未指定なら 8030 で fail-closed）。
-  const request = await parsePresentationRequest(requestURI, requestOptions);
+  // 解析に失敗したときは、元の失敗を投げる前に Verifier へ `error` を返す（送れる失敗だけ。
+  // 検証済みの要求が無いため送信先は未検証の入力から作られ、常に平文で送られる）。
+  const rejected: { rejection?: RequestRejection } = {};
+  let request: PresentationRequest;
+  try {
+    request = await parsePresentationRequest(requestURI, {
+      ...requestOptions,
+      onRequestRejected: (rejection) => {
+        rejected.rejection = rejection;
+      },
+    });
+  } catch (failure) {
+    if (rejected.rejection !== undefined) {
+      await sendErrorBestEffort(rejected.rejection.target, rejected.rejection.error, fetchImpl);
+    }
+    throw failure;
+  }
+  // 認可スコープ（RP Access Certificate）を持つ要求は、要求 claim が認可内であることを署名前に確かめる。
+  // スコープを持たない要求（直接形式 / OIDF・ARF 層のみで信頼した JAR）は判定せず従来どおり進める。
+  authorizeRequestedClaims(request);
   // 同意済みの `transaction_data` と署名対象の要求が同一であることを、署名前に確かめる。
   //
   // 照合指定が無いまま `transaction_data` を含む要求に署名すると、Verifier は `request_uri` の
@@ -274,7 +381,19 @@ async function presentSources(
       context: { reason: 'transaction_data_consent_required' },
     });
   }
-  const vpToken = buildVPToken(request, presentationInputs(request, sources, signer, deps));
+  let vpToken: ReturnType<typeof buildVPToken>;
+  try {
+    vpToken = buildVPToken(request, presentationInputs(request, sources, signer, deps));
+  } catch (failure) {
+    // 要求は検証済み。フォーマット未対応（8050）・未対応/不正な `transaction_data` は Verifier へ返す。
+    const error = presentationErrorForPresentFailure(failure);
+    if (error !== undefined) {
+      await sendErrorBestEffort(request, error, fetchImpl);
+    }
+    throw failure;
+  }
+  // 同意の記録は送信の前（成功するまで送らない）。署名済みで未送信の KB-JWT は `nonce` / `aud` 束縛なので破棄してよい。
+  await recordConsentBeforeSubmit(request, deps);
   // `fetchImpl` は値が undefined でも own プロパティとして載せる（下流の DI 解決が
   // このリテラルのプロトタイプ鎖を辿って汚染値を掴まないようにするため）。
   const submitted = await submitPresentation(request, vpToken, { fetchImpl });
@@ -376,7 +495,7 @@ export async function presentEAACredential(
     (credential) => ownProperty<unknown>(credential, 'vct') === vctFilter,
   );
   if (matched.length === 0) {
-    throw presentationFailure('no_matching_credential');
+    throw selectionFailure('no_matching_credential');
   }
   const sources = matched.map((credential) => ({
     sdJwt: requireRawCredential(credential),

@@ -9,14 +9,7 @@ on:
 permissions:
   contents: read
 
-env:
-  SDK_FIRST_RELEASE_APPROVED_SHA: >-
-    ${{ github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-        github.event.repository.private && github.event_name == 'push' &&
-        github.ref == 'refs/heads/main' &&
-        github.sha == vars.SDK_FIRST_RELEASE_APPROVED_SHA && github.sha || '' }}
-
-# Serialize protected push planning, evidence and submission with the fixed first publisher.
+# Serialize protected push planning, evidence and submission across all pushes.
 concurrency:
   group: ${{ github.event_name == 'push' && 'sdk-publish-vericerts-wallet' || github.ref }}
   cancel-in-progress: false
@@ -28,14 +21,13 @@ jobs:
     if: >-
       github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
       github.event.repository.id == 1481929386 &&
-      github.event.repository.private == true && github.event_name == 'push' &&
+      github.event_name == 'push' &&
       github.ref_protected && github.run_attempt == '1' &&
       vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true' &&
       vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&
       (github.ref == 'refs/heads/develop' ||
        (github.ref == 'refs/heads/main' && vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED == 'true') ||
-       (startsWith(github.ref, 'refs/tags/v') && vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED == 'true')) &&
-      (github.ref != 'refs/heads/main' || github.sha != vars.SDK_FIRST_RELEASE_APPROVED_SHA)
+       (startsWith(github.ref, 'refs/tags/v') && vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED == 'true'))
     permissions:
       actions: read
       contents: read
@@ -75,17 +67,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs scripts/ci/first-release-publish.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        if: ${{ github.ref_protected && env.SDK_FIRST_RELEASE_APPROVED_SHA != '' }}
-        with:
-          bun-version-file: .bun-version
-      - name: Prepare approved first-release plan
-        id: first_release
-        run: node scripts/ci/first-release-plan.mjs
-    outputs:
-      first_release_plan: ${{ steps.first_release.outputs.plan }}
-      first_release_plan_sha256: ${{ steps.first_release.outputs.sha256 }}
+      - name: Release script tests
+        timeout-minutes: 10
+        run: node --test --test-timeout=240000 scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/packed-consumer/bounded-process.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs scripts/ci/sdk-release.test.mjs
   ci-bun:
     if: ${{ !cancelled() && needs.verify.result == 'success' && needs.ci-bun-build.result == 'success' }}
     name: SDK (Bun)
@@ -94,8 +78,6 @@ jobs:
     env:
       SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
       SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -153,8 +135,6 @@ jobs:
         ${{ needs.continuous-plan.result == 'success' &&
             needs.continuous-plan.outputs.plan != '' &&
             needs.continuous-plan.outputs.plan_sha256 || '' }}
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -187,8 +167,6 @@ jobs:
         ${{ needs.continuous-plan.result == 'success' &&
             needs.continuous-plan.outputs.plan != '' &&
             needs.continuous-plan.outputs.plan_sha256 || '' }}
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -254,8 +232,6 @@ jobs:
         ${{ needs.continuous-plan.result == 'success' &&
             needs.continuous-plan.outputs.plan != '' &&
             needs.continuous-plan.outputs.plan_sha256 || '' }}
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -288,8 +264,6 @@ jobs:
         ${{ needs.continuous-plan.result == 'success' &&
             needs.continuous-plan.outputs.plan != '' &&
             needs.continuous-plan.outputs.plan_sha256 || '' }}
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
@@ -320,8 +294,6 @@ jobs:
       - ci-node-20-lts
       - ci-node-22
     env:
-      SDK_FIRST_RELEASE_PLAN: ${{ needs.verify.outputs.first_release_plan }}
-      SDK_FIRST_RELEASE_PLAN_SHA256: ${{ needs.verify.outputs.first_release_plan_sha256 }}
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
       SDK_JOB_RESULTS: ${{ toJSON(needs) }}
@@ -356,15 +328,11 @@ jobs:
         env:
           SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
           SDK_SUITE_RESULTS_DIR: ${{ runner.temp }}/sdk-suite-proof
-        run: |
-          node scripts/ci/candidate.mjs aggregate
-          if [ -n "$SDK_FIRST_RELEASE_APPROVED_SHA$SDK_FIRST_RELEASE_PLAN$SDK_FIRST_RELEASE_PLAN_SHA256" ]; then
-            node scripts/ci/prepare-workspace.mjs verify-first-release
-          fi
+        run: node scripts/ci/candidate.mjs aggregate
       - name: Verify the packed SDK and write its CI receipt
         if: >-
           github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-          github.event.repository.private && github.event_name == 'push' &&
+          github.event_name == 'push' &&
           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
         env:
           SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
@@ -375,7 +343,7 @@ jobs:
       - name: Save verified SDK tarball and receipt
         if: >-
           github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-          github.event.repository.private && github.event_name == 'push' &&
+          github.event_name == 'push' &&
           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -480,7 +448,7 @@ jobs:
     if: >-
       github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
       github.event.repository.id == 1481929386 &&
-      github.event.repository.private == true && github.event_name == 'push' &&
+      github.event_name == 'push' &&
       github.ref_protected && github.run_attempt == '1' &&
       vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true' &&
       vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != '' &&

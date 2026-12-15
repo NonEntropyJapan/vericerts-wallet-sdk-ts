@@ -31,6 +31,12 @@ export interface CreatePresentationApi {
    * `verifyEvidence` を適用し、1 件でも要求 LoA を満たさなければ `LOA_MISMATCH`
    * （code `10030`）で拒否する。`required_loa` の指定がなければ LoA 判定は行わない。
    *
+   * RP 認可判定: 要求の署名者（JAR の x5c leaf）を TSL 層で信頼でき RP Access Certificate の認可スコープが
+   * 得られた要求は、`dcql_query` が要求する claim を認可スコープと突き合わせ、認可外の claim・purpose
+   * 不一致・category 非許可があれば署名の前に拒否する（`RP_ACCESS_SCOPE_VIOLATION` code `10310` /
+   * `RP_ACCESS_PURPOSE_VIOLATION` code `10311`）。認可スコープが得られない要求（直接形式、OIDF / ARF 層のみで
+   * 信頼した JAR）は判定せず従来どおり進む（RP の権限は検査されない）。
+   *
    * 提示 VC のいずれかが `markCredentialDisputed` 済み（Art.16 訂正権フォールバック）の場合、戻り値の
    * `presentationMetadata.disputed` が `true` になる。UI 警告表示は呼び出し側
    * （extension 等）の責務。
@@ -45,7 +51,8 @@ export interface CreatePresentationApi {
    *         `opts.trustAnchors` 未指定を含む）、選択 VC が要求の候補集合に含まれない場合
    *         （`VC_REQUIREMENT_MISMATCH`、code `3080`）、`dcql_query` の要求 format が SDK 未対応の場合
    *         （`FORMAT_NEGOTIATION_FAILED`、code `8050`）、選択 VC のいずれかが要求の `required_loa` を
-   *         満たさない場合（`LOA_MISMATCH`、code `10030`）の場合。
+   *         満たさない場合（`LOA_MISMATCH`、code `10030`）、認可スコープを持つ要求の claim が認可外の場合
+   *         （`RP_ACCESS_SCOPE_VIOLATION`、code `10310` / `RP_ACCESS_PURPOSE_VIOLATION`、code `10311`）の場合。
    *
    * @experimental 挙動・シグネチャが変わり得る。v1.0 で `@stable` に昇格予定。
    */

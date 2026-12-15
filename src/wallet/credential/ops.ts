@@ -18,10 +18,13 @@ import {
   type CreateSdJwtOptions,
   createSdJwt,
   type IssueCredentialOptions,
+  type IssueCredentialV2Options,
   type IssuePresentationOptions,
   issueCredential,
+  issueCredentialV2,
   issuePresentation,
   type VerifiableCredential,
+  type VerifiableCredentialV2,
   type VerifiablePresentation,
   type VerifiedCredential,
   type VerifiedSdJwt,
@@ -51,15 +54,36 @@ import type { VerifyCredentialFacadeOptions, VerifySdJwtFacadeOptions } from './
 import { recordNonceReplayIfDetected } from './observability.js';
 import { assertReplayInputsComplete } from './replay-opt-in.js';
 
-/** VC に keymanager 内の鍵で署名し、JWT-VC を返す（未登録鍵 1004 は rejected Promise に正規化）。 */
+/**
+ * VC に keymanager 内の鍵で署名し、JWT-VC を返す（未登録鍵 1004 は rejected Promise に正規化）。
+ *
+ * `opts.vcdm2` が `true` のときだけ VCDM 2.0 の VC-JWT（`issueCredentialV2`）で発行する。
+ * 指定しない場合の出力は従来の `issueCredential` と同じ。
+ */
 export async function issueCredentialWith(
   keymanager: KeyManager,
   vc: VerifiableCredential,
   keyID: string,
   opts?: IssueCredentialOptions,
+): Promise<string>;
+export async function issueCredentialWith(
+  keymanager: KeyManager,
+  vc: VerifiableCredentialV2,
+  keyID: string,
+  opts: IssueCredentialV2Options,
+): Promise<string>;
+export async function issueCredentialWith(
+  keymanager: KeyManager,
+  vc: VerifiableCredential | VerifiableCredentialV2,
+  keyID: string,
+  opts?: IssueCredentialOptions | IssueCredentialV2Options,
 ): Promise<string> {
   const signer = keymanager.getCredentialSigner(keyID);
-  return issueCredential(vc, signer, opts);
+  // 形の選択は own 読みで決める（継承値で 2.0 の形に切り替わらないように）。
+  if (opts !== undefined && ownProperty<boolean>(opts, 'vcdm2') === true) {
+    return issueCredentialV2(vc as VerifiableCredentialV2, signer, opts);
+  }
+  return issueCredential(vc as VerifiableCredential, signer, opts);
 }
 
 /**

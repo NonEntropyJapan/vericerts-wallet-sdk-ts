@@ -178,8 +178,6 @@ export function githubReleaseReader({ getJson, getBytes, selectRun, now = Date.n
           run.run_attempt === attempt &&
           run.repository?.full_name === repository &&
           run.head_repository?.full_name === repository &&
-          (!(request.requirePrivate || request.productionAudit) ||
-            (run.repository?.private === true && run.head_repository?.private === true)) &&
           run.path === workflow &&
           run.event === 'push' &&
           run.head_sha === sha &&

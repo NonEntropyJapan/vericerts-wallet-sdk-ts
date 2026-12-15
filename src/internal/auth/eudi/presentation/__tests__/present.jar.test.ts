@@ -18,7 +18,7 @@ import { describe, expect, test } from 'bun:test';
 import { presentEAACredential as publicPresentEAA } from '../../../../../exports/experimental/eudi.js';
 import { parseSdJwt } from '../../../../credential/sdjwt/sdjwt.js';
 import { ErrorCodes, type VericertsError } from '../../../../errors.js';
-import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import { presentEAACredential, presentPIDCredential } from '../present.js';
 import type { PresentDeps } from '../types.js';
 import {
@@ -37,7 +37,9 @@ import {
   holderSigner,
   pidCredential,
   RESPONSE_URI,
+  submittedErrors,
   submittedVpToken,
+  submittedVpTokenCalls,
 } from './presentation-fixtures.js';
 
 const VERIFIER = makePresentationJarSigner();
@@ -103,8 +105,9 @@ describe('presentPIDCredential: request_uri 参照形式', () => {
       ),
       'jar_client_id_mismatch',
     );
-    // 提示 UI へ進む前に中断する = VP Token は 1 バイトも出さない。
-    expect(stub.calls).toHaveLength(0);
+    // 提示 UI へ進む前に中断する = VP Token は 1 バイトも出さない。Verifier へは `invalid_request` だけを返す。
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_request']);
   });
 });
 
@@ -205,7 +208,8 @@ describe('参照形式は JAR 署名検証を経由する', () => {
       ),
       'rp_cert_untrusted',
     );
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_request']);
   });
 
   test('署名を保ったままペイロードを差し替えた Request Object を拒否する', async () => {
@@ -234,7 +238,8 @@ describe('参照形式は JAR 署名検証を経由する', () => {
       ),
       'jar_signature_invalid',
     );
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_request']);
   });
 });
 

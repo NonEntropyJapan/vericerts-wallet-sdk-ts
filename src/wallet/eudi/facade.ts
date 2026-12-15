@@ -39,6 +39,8 @@ import {
   presentEAACredential,
   presentPIDCredential,
 } from '../../internal/auth/eudi/presentation/index.js';
+import { processPresentationRequestV2 } from '../../internal/auth/presentation-request-v2/index.js';
+import type { PresentationRequestV2 } from '../../internal/auth/request-v2.js';
 import type { VerifiablePresentation } from '../../internal/credential/index.js';
 import { ErrorCodes, VericertsError } from '../../internal/errors.js';
 import type {
@@ -52,6 +54,7 @@ import type {
 import type { WalletUnitAttestation, WuaPopOptions } from '../../internal/eudi/wua/index.js';
 import { buildWuaProofOfPossession } from '../../internal/eudi/wua/index.js';
 import type { FetchLike } from '../../internal/fetch-di.js';
+import type { DashboardLog } from '../../internal/gdpr/index.js';
 import type { PublicKeyJwk } from '../../internal/identity/did.js';
 import type { KeyManager } from '../../internal/keymanager/keymanager.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
@@ -62,8 +65,14 @@ import {
 } from '../../internal/prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
+import { type RecordCredentialReceived, sdJwtReceivedInput } from '../received-log.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
-import { buildPresentDeps, buildReceiveDeps, type EudiDepsContext } from './deps.js';
+import {
+  buildPresentationRequestOptions,
+  buildPresentDeps,
+  buildReceiveDeps,
+  type EudiDepsContext,
+} from './deps.js';
 import {
   withOid4vpResponseMetrics,
   withPidIssuanceMetrics,
@@ -94,9 +103,14 @@ function presentCallOptions(
     'onVerifierRedirect',
   );
   const selection = ownProperty<PresentCallOptions['selection']>(opts ?? {}, 'selection');
+  const consentedTransactionData = ownProperty<PresentCallOptions['consentedTransactionData']>(
+    opts ?? {},
+    'consentedTransactionData',
+  );
   return {
     ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
     ...(selection !== undefined ? { selection } : {}),
+    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
   };
 }
 
@@ -133,6 +147,8 @@ export class EudiFacade {
    * @param wscdPublicKeyJwk WSCD 由来の公開鍵 JWK（設定時のみ WUA `cnf.jwk` のバインドを検証）。
    * @param rpTrustAnchors RP Access Certificate の Trust Anchor（未設定なら参照形式の提示要求は `8030`。`rp-trust.ts`）。
    * @param signing 取り込んだ DID のペルソナで署名するための Resolver・外部秘密鍵の提供元。
+   * @param dashboardLog Transaction Data の同意を記録する Dashboard ログ（未指定なら `transaction_data` を持つ提示は `10403`）。
+   * @param recordReceived 受領した PID / (Q)EAA を `credentialReceived` として記録する関数（best-effort。未指定なら記録しない）。
    */
   constructor(
     private readonly personas: PersonaManager,
@@ -145,8 +161,18 @@ export class EudiFacade {
     private readonly wscdPublicKeyJwk?: PublicKeyJwk,
     rpTrustAnchors?: readonly QtspServiceCertificate[],
     private readonly signing?: ActiveSignerOptions,
+    dashboardLog?: Pick<DashboardLog, 'append'>,
+    private readonly recordReceived?: RecordCredentialReceived,
   ) {
-    this.depsContext = { personas, keymanager, metrics, fetchImpl, rpTrustAnchors, signing };
+    this.depsContext = {
+      personas,
+      keymanager,
+      metrics,
+      fetchImpl,
+      rpTrustAnchors,
+      signing,
+      dashboardLog,
+    };
   }
 
   /**
@@ -233,6 +259,11 @@ export class EudiFacade {
         this.issuerTrust,
         opts,
       );
+      // 保持の前に記録を始める。待たずにバックグラウンドで走らせ（受領結果をすぐ返す）、記録の失敗は
+      // 受領を失敗させない（`recordReceived` は reject せず、失敗はロガーへ出る）。
+      void this.recordReceived?.(() =>
+        sdJwtReceivedInput(ownProperty<string>(pid, 'raw'), pid.vct),
+      );
       this.storedPid = pid;
       return pid;
     });
@@ -268,6 +299,8 @@ export class EudiFacade {
       this.issuerTrust,
       opts,
     );
+    // 保持の前に、待たずにバックグラウンドで記録する（`receivePID` と同じ）。
+    void this.recordReceived?.(() => sdJwtReceivedInput(ownProperty<string>(eaa, 'raw'), eaa.vct));
     this.storedEaas.push(eaa);
     return eaa;
   }
@@ -281,6 +314,19 @@ export class EudiFacade {
     const call = presentCallOptions(opts);
     return withOid4vpResponseMetrics(this.metrics, async () =>
       presentEAACredential(requestURI, vctFilter, this.storedEaas, await this.presentDeps(call)),
+    );
+  }
+
+  /**
+   * 提示要求 URI を取得・検証し、`PresentationRequestV2` として返す。
+   *
+   * 署名鍵と保持 Credential は使わない（提示ではなく要求の解釈なので、ペルソナ未設定でも呼べる）。
+   * JAR の検証には `createWallet({ rpTrustAnchors })` を使う（`presentPID` と同じ材料）。
+   */
+  processPresentationRequestV2(requestURI: string): Promise<PresentationRequestV2> {
+    return processPresentationRequestV2(
+      requestURI,
+      buildPresentationRequestOptions(this.depsContext),
     );
   }
 
