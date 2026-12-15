@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../packed-consumer/archive.mjs';
-import { packageName } from '../release-plan.mjs';
-import { firstReleaseBaseline } from './first-release-plan.mjs';
+import { packageName, verifiedBaseline } from '../release-plan.mjs';
 import {
   rehearseHostedRelease,
   waitForHostedReleaseObservation,
@@ -95,8 +94,8 @@ test('only a verified initial checkpoint and one active package run can yield a 
     assert.deepEqual(await rehearseHostedRelease(ports), { action: 'manual-review', reason });
   await rejects({ ...f.ports, checkpoint: undefined }, 'history-unavailable-or-incomplete');
   for (const altered of [
-    { integrity: firstReleaseBaseline.integrity },
-    { sha: firstReleaseBaseline.sha },
+    { integrity: verifiedBaseline.integrity },
+    { sha: verifiedBaseline.sha },
     { tarballSha256: '0'.repeat(64) },
     { attempt: 1 },
     { artifactId: bootstrap.artifactId + 1 },

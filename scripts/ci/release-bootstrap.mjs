@@ -1,5 +1,5 @@
 // Approved CI artifact, independent readback 47320909679 and public npm 0.1.2
-// agree on these exact bytes. The 0.1.1 first-release input is a different package.
+// agree on these exact bytes. The 0.1.1 ledger seed is a different package.
 export const hostedReleaseBootstrap = Object.freeze({
   version: '0.1.2',
   channel: 'latest',

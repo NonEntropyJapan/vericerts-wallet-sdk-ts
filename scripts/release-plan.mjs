@@ -1,7 +1,15 @@
 export const packageName = '@vericerts/vericerts-wallet-sdk';
 export const comparisonPackVersion = '0.0.0';
-const baseline = '0.1.1';
-const baselineSha = '96e2e297cce2b3c5f810d73de566eb0e8290a249';
+// The verified npm state before this repository's first release. The ledger
+// is seeded from it; `0.1.2` is the first record after it.
+export const verifiedBaseline = Object.freeze({
+  version: '0.1.1',
+  sha: '96e2e297cce2b3c5f810d73de566eb0e8290a249',
+  integrity:
+    'sha512-DrQLEdbSpfqRtse3/OPjLuwIhjCsFDY7YtZHiNHnK611gyHBYqBVwXiQ4c35YxsLLWNkddNeOrdUXPAM23hT9w==',
+});
+const baseline = verifiedBaseline.version;
+const baselineSha = verifiedBaseline.sha;
 const stablePattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const shaPattern = /^[0-9a-f]{40}$/;
 const fingerprintPattern = /^[0-9a-f]{64}$/;

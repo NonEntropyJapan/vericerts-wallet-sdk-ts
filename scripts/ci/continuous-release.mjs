@@ -1,9 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { git } from '../lib/repo-files.mjs';
 import { digest } from '../packed-consumer/archive.mjs';
-import { packageName, planRelease, releaseComparisonBase } from '../release-plan.mjs';
+import {
+  packageName,
+  planRelease,
+  releaseComparisonBase,
+  verifiedBaseline,
+} from '../release-plan.mjs';
 import { githubReleaseReader, npmReleaseReader } from '../release-readers.mjs';
-import { firstReleaseBaseline } from './first-release-plan.mjs';
 import { validRevision } from './git-projection.mjs';
 import {
   checkpointPublications,
@@ -22,8 +26,9 @@ export const serialGroup = 'sdk-publish-vericerts-wallet';
 export const stableTag = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 export const sha256 = /^[a-f0-9]{64}$/;
 export const positive = (value) => Number.isSafeInteger(value) && value > 0;
-export const canonical = (repo) =>
-  repo?.full_name === repository && repo.id === repositoryId && repo.private === true;
+// Repository visibility is not part of the identity: the run is the same
+// repository whether it is public or private.
+export const canonical = (repo) => repo?.full_name === repository && repo.id === repositoryId;
 const stop = (reason) => ({ action: 'manual-review', reason });
 
 export function classifyRef(ref) {
@@ -92,8 +97,7 @@ export function requireContinuousRun({ env, event, source }) {
     (kind !== 'tag' ? event.after !== sha : ![gitObject, sha].includes(event.after)) ||
     !positive(runId) ||
     !positive(number) ||
-    attempt !== 1 ||
-    env.SDK_FIRST_RELEASE_APPROVED_SHA
+    attempt !== 1
   )
     throw new Error('Expected the exact protected SDK push and its first attempt');
   return { repository, ref, sha, kind, runId, number, attempt };
@@ -222,8 +226,8 @@ export async function createContinuousPlan({
       name: packageName,
       heads: { main, develop: kind === 'develop' ? sha : null },
       verifiedBaseline: {
-        ...firstReleaseBaseline,
-        fingerprint: digest(firstReleaseBaseline.integrity),
+        ...verifiedBaseline,
+        fingerprint: digest(verifiedBaseline.integrity),
       },
       latest: latest.version,
       latestSha: latest.sha,

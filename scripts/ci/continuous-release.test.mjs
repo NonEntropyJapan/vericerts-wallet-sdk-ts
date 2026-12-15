@@ -47,7 +47,7 @@ const checkpoint = {
   registry,
   tags: {},
 };
-const repo = { full_name: repository, id: repositoryId, private: true, default_branch: 'main' };
+const repo = { full_name: repository, id: repositoryId, private: false, default_branch: 'main' };
 
 function planFixture({ kind = 'main', version = '0.1.1', identical = false, target = sha } = {}) {
   const ref = kind === 'tag' ? `refs/tags/v${version}` : `refs/heads/${kind}`;
@@ -372,10 +372,29 @@ test('protected push context and workspace bind source, plan and projection to a
     { GITHUB_RUN_ATTEMPT: '2' },
     { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_REF: 'refs/heads/sdk-release-linux-rehearsal' },
-    { SDK_FIRST_RELEASE_APPROVED_SHA: desired.run.sha },
   ])
     assert.throws(
       () => requireContinuousRun({ env: { ...env, ...changes }, event, source: root }),
+      /Expected the exact protected SDK push/,
+    );
+  // Visibility is not part of the repository identity; the numeric id and name are.
+  for (const visibility of [true, false])
+    assert.deepEqual(
+      requireContinuousRun({
+        env,
+        event: { ...event, repository: { ...event.repository, private: visibility } },
+        source: root,
+      }),
+      desired.run,
+    );
+  for (const other of [{ id: repositoryId + 1 }, { full_name: 'fork/vericerts-wallet-sdk-ts' }])
+    assert.throws(
+      () =>
+        requireContinuousRun({
+          env,
+          event: { ...event, repository: { ...event.repository, ...other } },
+          source: root,
+        }),
       /Expected the exact protected SDK push/,
     );
   const prepared = await createContinuousPlan(desired);
