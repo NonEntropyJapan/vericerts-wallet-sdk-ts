@@ -64,7 +64,7 @@ describe('parseJsonWithoutPrototype: reviver を使わない', () => {
 });
 
 describe('parseJsonWithoutPrototype: ネスト深さの上限', () => {
-  const nested = (depth: number) => '{"a":'.repeat(depth - 1) + '{}' + '}'.repeat(depth - 1);
+  const nested = (depth: number) => `${'{"a":'.repeat(depth - 1)}{}${'}'.repeat(depth - 1)}`;
   const nestedArrays = (depth: number) => '['.repeat(depth) + ']'.repeat(depth);
 
   test.each([

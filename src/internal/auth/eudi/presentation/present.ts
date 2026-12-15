@@ -70,6 +70,7 @@ import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
 import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
 import { vpTokenPresentations } from '../../oid4vp/vp-token.js';
 import type { PresentationRequest } from '../../request.js';
+import { authorizeRequestedClaims } from '../../rp-authorization/authorize-requested-claims.js';
 import { assertConsentedTransactionData } from '../../transaction-data-binding/binding.js';
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
@@ -117,9 +118,22 @@ async function recordConsentBeforeSubmit(
   }
 }
 
-/** 提示の失敗（8035、再試行不可）。理由は固定識別子のみ。 */
+/** 提示の失敗（8035）。理由は固定識別子のみ。 */
 function presentationFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+  });
+}
+
+/**
+ * 選び方・満たせない要求が原因の失敗（8035、`retriable: false`）。同じ入力で再試行しても通らない
+ * （`plan.ts` の `planFailure` と同じ扱い）。
+ */
+function selectionFailure(reason: string): VericertsError {
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
 }
 
 /** 1 クレデンシャル分の提示対象（生 SD-JWT と開示するクレーム名）。 */
@@ -207,7 +221,7 @@ function presentationInputs(
   });
   if (dcqlQuery === undefined) {
     if (selection !== undefined && hasSelectionEntries(selection)) {
-      throw presentationFailure('selection_out_of_range');
+      throw selectionFailure('selection_out_of_range');
     }
     return sources.map((source) => toInput(source));
   }
@@ -272,7 +286,7 @@ function unchosenTopLevelClaims(
 /** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
 function hasSelectionEntries(selection: unknown): boolean {
   if (typeof selection !== 'object' || selection === null) {
-    throw presentationFailure('invalid_selection');
+    throw selectionFailure('invalid_selection');
   }
   return (['sets', 'credentials'] as const).some((key) => {
     const value = ownProperty<unknown>(selection, key);
@@ -288,7 +302,8 @@ function hasSelectionEntries(selection: unknown): boolean {
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
- *         含む）、signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
+ *         含む）、認可スコープを持つ要求の claim が認可外（`10310` / `10311`。署名・送信の前）、
+ *         signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
  *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）の
  *         場合（VericertsError）。
@@ -308,6 +323,9 @@ async function presentSources(
   // 直接形式 / `request_uri` 参照形式（JAR）の双方を単一入口で解く。
   // 参照形式では JAR の署名検証を経由する（`jarTrust` 未指定なら 8030 で fail-closed）。
   const request = await parsePresentationRequest(requestURI, requestOptions);
+  // 認可スコープ（RP Access Certificate）を持つ要求は、要求 claim が認可内であることを署名前に確かめる。
+  // スコープを持たない要求（直接形式 / OIDF・ARF 層のみで信頼した JAR）は判定せず従来どおり進める。
+  authorizeRequestedClaims(request);
   // 同意済みの `transaction_data` と署名対象の要求が同一であることを、署名前に確かめる。
   //
   // 照合指定が無いまま `transaction_data` を含む要求に署名すると、Verifier は `request_uri` の
@@ -426,7 +444,7 @@ export async function presentEAACredential(
     (credential) => ownProperty<unknown>(credential, 'vct') === vctFilter,
   );
   if (matched.length === 0) {
-    throw presentationFailure('no_matching_credential');
+    throw selectionFailure('no_matching_credential');
   }
   const sources = matched.map((credential) => ({
     sdJwt: requireRawCredential(credential),

@@ -20,7 +20,6 @@ import {
   sha256,
   workflow,
 } from './continuous-release.mjs';
-import { describeNextWsException } from './next-ws-exception.mjs';
 import { captureProductionAudit, productionAuditHasBlockers } from './production-audit.mjs';
 import { readPages } from './rehearsal-actions-pages.mjs';
 
@@ -232,20 +231,8 @@ export async function readContinuousArtifact({
     auditCheckedAt: audit.checkedAt,
     lockSha256: expected.lock,
   };
-  if (productionAuditHasBlockers(subject, audit)) {
-    const exception = describeNextWsException({
-      plan,
-      publishedLatest: prepared.input.state.latest,
-      approval: evidence,
-      subject,
-      audit,
-    });
-    return {
-      action: 'hold',
-      reason: 'production-advisory-high-or-critical',
-      ...(exception.action === 'exception-candidate-for-review' && { exception }),
-    };
-  }
+  if (productionAuditHasBlockers(subject, audit))
+    return { action: 'hold', reason: 'production-advisory-high-or-critical' };
   return { action: 'verified', evidence, ...(publishing && { bytes }) };
 }
 

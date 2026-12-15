@@ -115,7 +115,8 @@ const UNREADABLE_SAN: SubjectAltNames = {
  *
  * @param tbsChildren `readChildren(tbs)` の結果。
  * @returns 拡張の一覧。拡張を持たない証明書では空。
- * @throws 同一 OID の拡張が 2 つ以上ある場合（`Error`。呼び出し側は fail-closed に畳む）。
+ * @throws 同一 OID の拡張が 2 つ以上ある場合（`Asn1Error`。`readChildren` / `readNode` / `decodeOid` が投げる DER 不正も `Asn1Error`。
+ *   呼び出し側は `Asn1Error` を fail-closed に畳む）。
  */
 export function certificateExtensions(tbsChildren: readonly Asn1Node[]): CertificateExtensions {
   const byOid = new Map<string, Asn1Node>();
