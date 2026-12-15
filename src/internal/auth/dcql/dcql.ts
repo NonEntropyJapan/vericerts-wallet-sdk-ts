@@ -69,6 +69,14 @@ const SUPPORTED_FORMATS: ReadonlySet<string> = new Set([
 export const SUPPORTED_DCQL_FORMATS: ReadonlySet<string> = toFrozenSetView(SUPPORTED_FORMATS);
 
 /**
+ * `format` を SDK が扱えるか。公開ビューではなく権威集合 `SUPPORTED_FORMATS` を読む
+ * （`gateRequirements` と同じ判定根拠）。内部用で公開 API ではない。
+ */
+export function isSupportedDcqlFormat(format: string): boolean {
+  return SUPPORTED_FORMATS.has(format);
+}
+
+/**
  * DCQL の `trusted_authorities` の 1 要素（OID4VP §6.1.1.1）。
  *
  * SDK が評価できるのは type `aki`（HAIP が要求する唯一の type）だけで、`etsi_tl` /
@@ -323,7 +331,7 @@ export function evaluateDcql(
         rejectTooManyDcqlMatches(matches.length);
         let claims = matched.get(hit.claimSetIndex);
         if (claims === undefined) {
-          claims = matchedClaimPaths(requirement, hit.claimSetIndex);
+          claims = matchedClaimPaths(requirement, budget, hit.claimSetIndex);
           matched.set(hit.claimSetIndex, claims);
         }
         matches.push({

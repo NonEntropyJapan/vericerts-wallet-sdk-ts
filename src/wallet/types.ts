@@ -5,7 +5,12 @@
  * 外部利用者向けの型の集約は `index.ts`（barrel）が担う。
  */
 
-import type { IssueCredentialOptions, VerifiableCredential } from '../internal/credential/index.js';
+import type {
+  IssueCredentialOptions,
+  IssueCredentialV2Options,
+  VerifiableCredential,
+  VerifiableCredentialV2,
+} from '../internal/credential/index.js';
 import type { KeyPair } from '../internal/keymanager/keymanager.js';
 import type { MnemonicLanguage, WordCount } from '../internal/keymanager/mnemonic.js';
 import type {
@@ -153,6 +158,24 @@ export interface Wallet
     vc: VerifiableCredential,
     keyID: string,
     opts?: IssueCredentialOptions,
+  ): Promise<string>;
+  /**
+   * W3C VC を VCDM 2.0 の VC-JWT（`typ: vc+jwt`、`vc` で包まない、日付は `validFrom` / `validUntil`）
+   * として発行する。`opts.vcdm2` に `true` を渡したときだけこの形になる。
+   *
+   * 署名は `keyID` の登録済み鍵で行う（鍵は keymanager 内に保持したまま）。
+   *
+   * @param vc 発行する VC 本体（VCDM 2.0。`credentialStatus` などのメンバもそのまま載る）。
+   * @param keyID 署名に使う鍵の ID。
+   * @param opts `vcdm2: true` と `iat` の基準時刻（`nowSeconds`）。
+   * @returns コンパクト VC-JWT 文字列。
+   * @throws 鍵 ID が未登録の場合（VericertsError、code `1004`）、本体が 2.0 の形でない・日付が解釈不能な
+   *         場合（code `3002`）、Art.9 特別カテゴリ属性を含む場合（code `10607`）、署名失敗の場合（code `1020`）。
+   */
+  issueCredential(
+    vc: VerifiableCredentialV2,
+    keyID: string,
+    opts: IssueCredentialV2Options,
   ): Promise<string>;
   /**
    * 保持中の秘密（マスターシード・全 KeyPair の秘密鍵）をメモリから消去する。

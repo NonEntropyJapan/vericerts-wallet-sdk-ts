@@ -12,7 +12,7 @@ import { ErrorCodes, VericertsError } from '../errors.js';
 import { isPublicHttpsUrl } from '../http/public-https-url.js';
 import { comparableOrigin } from '../https-url.js';
 import { ownProperty } from '../prototype-safety/own-property.js';
-import type { RpIdentity } from '../trust/rp-access/index.js';
+import type { RpAuthorizedScope, RpIdentity } from '../trust/rp-access/index.js';
 import type { DcqlQuery } from './dcql/dcql.js';
 import type { EncodedTransactionData } from './request-v2.js';
 
@@ -73,7 +73,8 @@ export interface PresentationRequest {
   readonly presentationDefinition?: Readonly<Record<string, unknown>>;
   /**
    * Verifier の `client_metadata`（生 JSON）。`response_mode=direct_post.jwt` の応答暗号化で
-   * `authorization_encrypted_response_alg` / `_enc` と `jwks` の `use:"enc"` 鍵を参照する。
+   * `encrypted_response_enc_values_supported`、旧名 `authorization_encrypted_response_alg` / `_enc`、
+   * `jwks` の `use:"enc"` 鍵を参照する。
    */
   readonly clientMetadata?: Readonly<Record<string, unknown>>;
   /**
@@ -99,6 +100,24 @@ export interface PresentationRequest {
    * URL 型 `client_id` の要求には付かない。
    */
   readonly verifier?: VerifierIdentification;
+  /**
+   * Verifier が宣言する提示目的（`purpose`）。OID4VP 標準にはない Vericerts 拡張の JAR クレーム
+   * （`required_loa` と同様）。RP Access Certificate の認可スコープとの突き合わせ（purpose 整合）にだけ使う。
+   * 未宣言なら省略する（突き合わせでは空文字として扱う）。JAR 形式の要求だけが持ち得る。
+   */
+  readonly purpose?: string;
+  /**
+   * JAR の署名者（x5c leaf）を TSL 層で信頼できた要求だけが持つ、RP Access Certificate の認可スコープ
+   * （署名検証済み）。直接形式と、OIDF / ARF 層のみで信頼した JAR には付かない。
+   * **付いた要求だけ**が提示前の認可判定（`authorizeRequestedClaims`）の対象になる。
+   */
+  readonly rpAuthorizedScope?: RpAuthorizedScope;
+  /**
+   * 署名検証を通した JAR 本体（コンパクト JWS）。`request_uri` 参照形式の要求だけが持つ
+   * （直接形式と、署名を検証しない `parseJarRequest` の戻り値には付かない）。
+   * `PresentationRequestV2.request` に載せる値で、検証前の Request Object を載せないための制約。
+   */
+  readonly requestObject?: string;
 }
 
 /**
@@ -181,6 +200,11 @@ export function buildRequest(params: {
   clientMetadata?: Record<string, unknown>;
   transactionData?: readonly EncodedTransactionData[];
   requiredLoA?: unknown;
+  purpose?: unknown;
+  /** 署名検証が返した認可スコープ（署名検証を通った経路 `parseVerifiedJarRequest` だけが渡す）。 */
+  rpAuthorizedScope?: RpAuthorizedScope;
+  /** 署名検証済みの JAR 本体（署名検証を通った経路 `parseVerifiedJarRequest` だけが渡す）。 */
+  requestObject?: string;
   /**
    * 署名検証済みの `x509_hash` 要求の Verifier 識別情報。署名検証を通った経路
    * （`parseVerifiedJarRequest`）だけが渡す。渡されなければ `x509_hash:` の `client_id` は
@@ -236,6 +260,15 @@ export function buildRequest(params: {
     });
   }
   const requiredLoA = requiredLoARaw as LoA | undefined;
+  // 告知されたが文字列でない `purpose` は「未宣言」へ丸めない（purpose 判定が無言で緩むのを避ける）。
+  const purpose = opt<unknown>('purpose');
+  if (purpose !== undefined && typeof purpose !== 'string') {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: { reason: 'invalid_purpose' },
+    });
+  }
+  const rpAuthorizedScope = opt<RpAuthorizedScope>('rpAuthorizedScope');
+  const requestObject = opt<string>('requestObject');
   const request: PresentationRequest = {
     responseType: responseType as string,
     clientId: clientId as string,
@@ -249,6 +282,9 @@ export function buildRequest(params: {
     ...(transactionData !== undefined ? { transactionData } : {}),
     ...(requiredLoA !== undefined ? { requiredLoA } : {}),
     ...(verifier !== undefined ? { verifier } : {}),
+    ...(purpose !== undefined ? { purpose } : {}),
+    ...(rpAuthorizedScope !== undefined ? { rpAuthorizedScope } : {}),
+    ...(requestObject !== undefined ? { requestObject } : {}),
   };
   return request;
 }

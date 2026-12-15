@@ -143,6 +143,18 @@ export interface VerifyPresentationFacadeOptions {
    * 内包 VC の署名検証・issuer 信頼評価がこれを消費する。超過は例外（`3002`）で VP 全体を拒否する。
    */
   readonly workBudget?: PresentationWorkBudget;
+  /**
+   * 検証時点（ISO 8601、`Z` または ±hh:mm のオフセット必須）。VP の**内包 VC**（JWT-VC / SD-JWT VC）のうち
+   * did:ebsi の Issuer 鍵を、この時点の DID Document で解決する（`VerifyCredentialFacadeOptions.verificationTime` と
+   * 同じ意味）。**高レベル `verifyPresentation` でのみ効く**（`verifyPresentationEnvelopeStrict` は内包 VC を
+   * 検証しないため、値の形式検査だけを行う）。
+   * 呼び出し側が明示した値だけを信頼する。署名前の `iat` / `nbf` / `validFrom` は DID 解決の時刻に使わない。
+   * 未指定なら現在時点で解決する。VP の holder（署名者）の DID は、本オプションによらず常に現在時点で解決する。
+   * **時刻クレーム（`exp` 等）の評価時刻は `nowSeconds` であり、本オプションは変えない。**
+   * 他の DID メソッドでは時点が使われない（現在時点で解決する）。形式不正は holder の解決の前に 2001
+   * （`context.reason: "invalid_verification_time"`）で拒否する。
+   */
+  readonly verificationTime?: string;
 }
 
 /** JWT-VC / JWT-VP の検証 API（低レベル primitive と高レベル Verifier API の 2 層）。 */
@@ -229,7 +241,9 @@ export interface VerifyApi {
    *
    * @param jwt 検証対象の JWT-VP。
    * @param opts 期待 audience / nonce・現在時刻・allowUnbound・`NonceStore` とコンテキスト・
-   *             内包 VC へ中継する `issuerTrust` / `requireHolderBinding`。
+   *             内包 VC へ中継する `issuerTrust` / `requireHolderBinding`・内包 VC の発行者鍵を
+   *             指定時点で解決する `verificationTime`（不正なら `{ valid: false, presentationValid: false }` と
+   *             code `2001`。holder の解決は常に現在時点）。
    * @returns `valid: true` なら `data`（envelope）と全件有効な `credentialResults`、
    *          `valid: false` なら `presentationValid` / `credentialResults` / `errors`。
    * @throws 検証の不成立では投げない。`VericertsError` でない想定外の例外だけをそのまま伝播する。

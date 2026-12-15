@@ -15,6 +15,7 @@ import { createSign, type KeyObject } from 'node:crypto';
 import { base64, base64urlnopad } from '@scure/base';
 import type { QtspServiceCertificate } from '../../../trust/etsi-tsl/index.js';
 import {
+  type AuthorizedScopeParts,
   makeRpCertificate,
   type RpCertFixture,
 } from '../../../trust/rp-access/__tests__/fixtures.js';
@@ -50,6 +51,8 @@ export function makeJarSigner(opts?: {
   readonly notBefore?: Date;
   /** Trust Anchor（CA）証明書の notAfter（省略時は 1 日後）。 */
   readonly caNotAfter?: Date;
+  /** RP 証明書の認可スコープ（SubjectDirectoryAttributes。省略時は拡張なし）。 */
+  readonly scope?: AuthorizedScopeParts;
 }): JarSigner {
   const kind = opts?.kind ?? 'ec';
   const ca = makeRpCertificate({
@@ -62,6 +65,7 @@ export function makeJarSigner(opts?: {
     subject: { organizationName: 'Example Verifier', country: 'DE' },
     kind,
     origin: opts?.origin ?? CLIENT_ID,
+    ...(opts?.scope !== undefined ? { scope: opts.scope } : {}),
     serial: 101,
     ...(opts?.notAfter !== undefined ? { notAfter: opts.notAfter } : {}),
     ...(opts?.notBefore !== undefined ? { notBefore: opts.notBefore } : {}),

@@ -19,12 +19,10 @@
  * - 例外メッセージや `context` に URL・JWT を含めない。
  */
 
-import {
-  type FlatVerifiableCredential,
-  issueFlatCredentialAsync,
-} from '../../credential/vc/issue.js';
+import { issueCredentialV2Async } from '../../credential/vc/issue-v2.js';
 import { jwtVcBodyOf } from '../../credential/vc/jwt-vc-body.js';
 import type { AnyCredentialSigner } from '../../credential/vc/signer.js';
+import type { VerifiableCredentialV2 } from '../../credential/vc/vc.js';
 import { type VerifyCredentialOptions, verifyCredential } from '../../credential/vc/verify.js';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { isEpochSeconds } from '../../primitives/option-guard.js';
@@ -108,7 +106,7 @@ export async function signBitstringStatusListCredential(
   ) {
     throw new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);
   }
-  const vc: FlatVerifiableCredential = {
+  const vc: VerifiableCredentialV2 = {
     '@context': [VC_V2_CONTEXT],
     type: ['VerifiableCredential', BITSTRING_STATUS_LIST_CREDENTIAL_TYPE],
     id,
@@ -124,7 +122,7 @@ export async function signBitstringStatusListCredential(
       ...(statusListTtlMs === undefined ? {} : { ttl: statusListTtlMs }),
     },
   };
-  return issueFlatCredentialAsync(vc, signer, { nowSeconds: iat });
+  return issueCredentialV2Async(vc, signer, { nowSeconds: iat });
 }
 
 /**

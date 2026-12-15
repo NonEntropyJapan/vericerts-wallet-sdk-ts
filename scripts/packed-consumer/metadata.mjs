@@ -2,23 +2,38 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { CommandTimeoutError } from './bounded-process.mjs';
 import { run } from './process.mjs';
 
 export const isAllowedPackFile = (name) =>
   /^(package\.json|README\.md|LICENSE|NOTICE|sbom\/sdk\.cdx\.json|dist\/.+)$/.test(name);
 
-export function readPackMetadata(tarball, staging, bytes, integrity) {
+export function readPackMetadata(tarball, staging, bytes, integrity, timeout = 30_000) {
   // Read the existing archive through npm, without running lifecycle scripts or
   // writing another tgz. This sees metadata entries hidden by BSD tar's listing.
   // npm stays alive until background writes to a shared cache/log or an update-check
   // lookup drain, even after printing the JSON. Use a throwaway cache, no log
   // file, no update check and no network.
+  // On the CI runner npm intermittently prints the complete JSON and then never exits
+  // (issue #102). The size and integrity asserts below still bind the output to the
+  // archive bytes, so complete JSON from a killed npm is accepted and the hang reported.
   const cache = mkdtempSync(join(tmpdir(), 'sdk-artifact-npm-cache-'));
   const quiet = ['--offline', '--no-update-notifier', '--logs-max=0', `--cache=${cache}`];
   let result;
   try {
     const args = ['pack', tarball, '--dry-run', '--json', '--ignore-scripts', ...quiet];
-    result = JSON.parse(run('npm', [...args, '--pack-destination', staging], staging));
+    const npmArgs = [...args, '--pack-destination', staging];
+    try {
+      result = JSON.parse(run('npm', npmArgs, staging, {}, { timeout }));
+    } catch (error) {
+      if (!(error instanceof CommandTimeoutError)) throw error;
+      try {
+        result = JSON.parse(error.stdout);
+      } catch {
+        throw error;
+      }
+      console.warn(`npm did not exit after printing its result:\n${error.message}`);
+    }
   } finally {
     rmSync(cache, { recursive: true, force: true });
   }

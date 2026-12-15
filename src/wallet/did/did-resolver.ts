@@ -17,6 +17,7 @@ import { NO_RESOLUTION_CACHE } from '../../internal/identity/network/resolution-
 import { MethodPeer } from '../../internal/identity/peer/method-peer.js';
 import { MethodPkh } from '../../internal/identity/pkh/method-pkh.js';
 import { MethodPlc } from '../../internal/identity/plc/method-plc.js';
+import { DEFAULT_PLC_RELATIONSHIPS } from '../../internal/identity/plc/wallet-key.js';
 import { registerResourceBoundWebMethods } from '../../internal/identity/resolution-resources/resource-bound-methods.js';
 import {
   type DidResolutionResources,
@@ -108,7 +109,8 @@ export function buildDidResolver(
   resolver.register(new MethodJwk());
   resolver.register(new MethodPeer());
   resolver.register(new MethodPkh());
-  resolver.register(new MethodPlc());
+  // `vericerts` 検証メソッド（wallet 認証鍵）だけが authentication / assertionMethod に載る。`atproto` は載せない。
+  resolver.register(new MethodPlc({ relationshipsForKeys: DEFAULT_PLC_RELATIONSHIPS }));
   resolver.register(new MethodEthr({ rpcUrls: readRpcUrls(opts) }));
   resolver.register(new MethodJwt());
   resolver.register(new MethodIpid({ gatewayUrl: ipfsGatewayUrl, apiUrl: ipfsApiUrl }));

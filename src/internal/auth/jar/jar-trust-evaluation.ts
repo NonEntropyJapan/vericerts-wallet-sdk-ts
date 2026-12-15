@@ -60,6 +60,7 @@ import { MAX_INTERMEDIATES, type QtspServiceCertificate } from '../../trust/etsi
 import {
   parseRpAccessCertificate,
   type RpAccessVerificationResult,
+  type RpAuthorizedScope,
   verifyRpAccessCertificate,
 } from '../../trust/rp-access/index.js';
 import { jarFailure } from './jar-failure.js';
@@ -86,6 +87,8 @@ const TRUST_PASS_CODES: ReadonlySet<string> = new Set([
  * 組み合わせる呼び出しは `evaluateTrust` による統合判定が入るため、真偽値だけの既存キャッシュ
  * では判定を再現できない（キャッシュ対象を広げない。キーは証明書 DER 全体のハッシュ）。
  *
+ * @returns TSL 層で leaf を RP Access Certificate として信頼できたときだけ、その認可スコープ。
+ *          OIDF / ARF 層のみで信頼した場合は `undefined`（スコープを取れる証明書ではない）。
  * @throws 起点未確認の場合（`jarFailure('rp_cert_untrusted')`）。
  */
 export async function requireTrustedSigner(
@@ -93,7 +96,7 @@ export async function requireTrustedSigner(
   intermediatesDer: readonly Uint8Array[],
   anchors: readonly QtspServiceCertificate[],
   options: object,
-): Promise<void> {
+): Promise<RpAuthorizedScope | undefined> {
   // 常に拒否される枚数の入力はキャッシュキーの計算・読み書きの**前**に落とす（`extractX5cChain` を
   // 通らず直接呼ばれても、失敗判定としてキャッシュへ載せない）。
   if (intermediatesDer.length > MAX_INTERMEDIATES) {
@@ -125,11 +128,12 @@ export async function requireTrustedSigner(
       if (!cached) {
         throw jarFailure('rp_cert_untrusted');
       }
-      return;
+      return leafScope(leafDer);
     }
   }
 
   const verdicts: LayerVerdict[] = [];
+  let tslTrusted = false;
 
   if (anchors.length > 0) {
     const result = await verifyRpAccessCertificate({
@@ -154,6 +158,7 @@ export async function requireTrustedSigner(
         result.validUntil,
       );
     }
+    tslTrusted = result.valid;
     verdicts.push({ layer: 'tsl', status: tslLayerStatus(result) });
   }
 
@@ -208,6 +213,19 @@ export async function requireTrustedSigner(
     // `rejected`（上位層 REVOKED による fail-closed 拒否）/ `unknown` / `stale` はいずれも
     // JAR 検証ゲートとしては「起点未確認」と同じ扱いにする（3 層の優先順位・競合解消の結果を
     // 尊重し、8030 固定の失敗理由へ正規化する）。
+    throw jarFailure('rp_cert_untrusted');
+  }
+  return tslTrusted ? leafScope(leafDer) : undefined;
+}
+
+/**
+ * TSL 層で信頼できた leaf の認可スコープ。`verifyRpAccessCertificate` を通った証明書は読めるはずだが、
+ * 読めない場合に「スコープ無し（= 判定しない）」へ倒すと fail-open になるため、起点未確認として拒否する。
+ */
+function leafScope(leafDer: Uint8Array): RpAuthorizedScope {
+  try {
+    return parseRpAccessCertificate(leafDer).scope;
+  } catch {
     throw jarFailure('rp_cert_untrusted');
   }
 }

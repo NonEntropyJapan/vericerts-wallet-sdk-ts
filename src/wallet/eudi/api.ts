@@ -14,6 +14,7 @@ import type {
   PresentEAAOptions,
   PresentOptions,
 } from '../../internal/auth/eudi/presentation/index.js';
+import type { PresentationRequestV2 } from '../../internal/auth/request-v2.js';
 import type { VerifiablePresentation } from '../../internal/credential/index.js';
 import type {
   EAACredential,
@@ -91,6 +92,36 @@ export interface EudiApi {
     disclosedClaims: PIDAttributeName[],
     opts?: PresentOptions,
   ): Promise<VerifiablePresentation>;
+  /**
+   * 提示要求 URI を取得・検証し、`PresentationRequestV2`（DIF Presentation Request v2）として返す。
+   *
+   * 直接形式（`response_type=vp_token&…`）も `request_uri` 参照形式（JAR）も受け付け、どちらも同じ形で返す。
+   * 参照形式は `request_uri` から JAR を取得し、`createWallet({ rpTrustAnchors })` の Trust Anchor で
+   * 署名と RP 証明書を検証してから解釈する（`presentPID` / `presentEAA` と同じ検証経路。Trust Anchor が無ければ
+   * 検証を省略せず `8030` で拒否する）。提示や送信はせず、Holder 鍵・保持 Credential も使わない
+   * （アクティブペルソナ未設定でも呼べる）。
+   *
+   * 戻り値:
+   * - `spec_version` は既定値（`PRESENTATION_REQUEST_V2_SPEC_VERSION`）。要求が任意パラメータ `spec_version`
+   *   （直接形式のクエリ、または JAR のクレーム）を載せ、値が既定値と異なれば `4007`。
+   * - `request_uri` は参照形式のとき受け取った参照 URL、`request` は署名検証を通した JAR 本体（直接形式は両方とも無し）。
+   * - `extensions` は SDK が解釈する既知の拡張だけ（現状は `required_loa`）。未知の拡張は無視する。
+   * - `presentation_definition` は構造だけを検証する。`dcql_query` は構文を検証する。いずれも保持 VC との照合はしない。
+   *   `vp_formats` が SDK の扱える VC フォーマットを 1 つも含まなければ `8050`（空の `vp_formats` は制約なし）。
+   *
+   * エラーコードの割り当て（元は `parsePresentationRequest` の `8030`）:
+   * - JAR の署名・信頼検証の失敗（署名不正・`x5c` 欠落・RP 証明書が Trust Anchor に未到達・`iss` / `client_id` /
+   *   `response_uri` の束縛不一致・期限切れ）→ `4006`
+   * - 要求の構造不正（必須欠落・型不正・`transaction_data` / `dcql_query` / `presentation_definition` の形状不正）→ `4005`
+   * - 取得失敗（非 HTTPS・通信失敗・非 2xx・リダイレクト降格・本文の上限超過）・Trust Anchor 未設定 → `8030`
+   *
+   * @param requestURI Wallet が受け取った提示要求 URI（`openid4vp://?…`）。
+   * @returns 解析・検証済みの `PresentationRequestV2`。
+   * @throws 上記のとおり `4005` / `4006` / `4007` / `8030` / `8050`（VericertsError）。
+   *
+   * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
+   */
+  processPresentationRequestV2(requestURI: string): Promise<PresentationRequestV2>;
   /**
    * OID4VCI Pre-Authorized Code Flow で (Q)EAA を受領する。
    *

@@ -15,11 +15,14 @@ import {
   MAX_DCQL_WORK_UNITS,
 } from '../../dcql/budget.js';
 import {
+  type DcqlCredential,
   type DcqlQuery,
   evaluateDcql,
   findMatchingCredentialIndexes,
   type QueryableCredential,
 } from '../../dcql/dcql.js';
+import { MAX_DCQL_CLAIMS_PER_CREDENTIAL } from '../../dcql/limits.js';
+import { matchedClaimPaths } from '../../dcql/requirement.js';
 
 setDefaultTimeout(HEAVY_INPUT_TIMEOUT_MS);
 
@@ -122,5 +125,58 @@ describe('DCQL 評価は総量の予算で 8030 に倒れる', () => {
     const vcs = Array.from({ length: 5000 }, (_, i) => credential(`v${i}`));
     expect(findMatchingCredentialIndexes(query, vcs)).toHaveLength(5000);
     expect(evaluateDcql(query, vcs)).toHaveLength(5000);
+  });
+});
+
+describe('claim_sets の採用 claims の引き当て（matchedClaimPaths）の計上', () => {
+  const claimCount = MAX_DCQL_CLAIMS_PER_CREDENTIAL;
+  const ids = Array.from({ length: claimCount }, (_, i) => `c${i}`);
+  // 上限いっぱいの `claims` と、その全 `id` を並べた 1 つの組。`id` の引き当ては `claims.find` で組の長さ × claims の件数。
+  const bigRequirement: DcqlCredential = {
+    id: 'q',
+    format: 'dc+sd-jwt',
+    claims: ids.map((id) => ({ id, path: [id] })),
+    claim_sets: [ids],
+  };
+
+  it('組の長さ × claims の件数を計上し、1 単位足りなければ 8030（dcql_work_budget_exceeded）', () => {
+    const lookups = claimCount * claimCount;
+    const enough = createDcqlWorkBudget();
+    enough.remaining = lookups;
+    expect(matchedClaimPaths(bigRequirement, enough, 0).joined).toHaveLength(claimCount);
+    expect(enough.remaining).toBe(0);
+    expect(enough.exhausted).toBe(false);
+
+    const short = createDcqlWorkBudget();
+    short.remaining = lookups - 1;
+    expectBudgetError(() => matchedClaimPaths(bigRequirement, short, 0));
+    expect(short.exhausted).toBe(true);
+  });
+
+  it('claim_sets を持たない要件の path 一覧は引き当てがなく計上しない', () => {
+    const budget = createDcqlWorkBudget();
+    budget.remaining = 0;
+    expect(
+      matchedClaimPaths({ ...bigRequirement, claim_sets: undefined }, budget).paths,
+    ).toHaveLength(claimCount);
+    expect(budget.exhausted).toBe(false);
+  });
+
+  it('evaluateDcql は一致の列挙で残量が引き当て分に満たなければ 8030 で止まる', () => {
+    const query: DcqlQuery = { credentials: [bigRequirement] };
+    const claims = Object.fromEntries(ids.map((id) => [id, 1]));
+    const vcs = [credential('v', claims)];
+    // 一致の判定（`findMatchingCredentialIndexes`）が使う量を測り、その直後に引き当て分だけ足りない予算を渡す。
+    const probe = createDcqlWorkBudget();
+    findMatchingCredentialIndexes(query, vcs, probe);
+    const evaluation = MAX_DCQL_WORK_UNITS - probe.remaining;
+
+    const exact = createDcqlWorkBudget();
+    exact.remaining = evaluation + claimCount * claimCount;
+    expect(evaluateDcql(query, vcs, exact)).toHaveLength(1);
+
+    const short = createDcqlWorkBudget();
+    short.remaining = evaluation + claimCount * claimCount - 1;
+    expectBudgetError(() => evaluateDcql(query, vcs, short));
   });
 });
