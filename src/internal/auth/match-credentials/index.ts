@@ -11,39 +11,11 @@ import type { VerifiableCredential } from '../../credential/index.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { DcqlQuery } from '../dcql/dcql.js';
 import { findMatchingCredentialIndexes } from '../dcql/dcql.js';
-import { type DcqlPresentationPlan, planDcqlPresentation } from '../dcql/plan.js';
+import { planDcqlPresentation, usableCandidateIndexes } from '../dcql/plan.js';
 import type { PresentationRequestOptions } from '../jar/index.js';
 import { parsePresentationRequest } from '../jar/index.js';
 import { toQueryableFromVc } from '../matcher.js';
 import type { PresentationRequest } from '../request.js';
-
-/**
- * 提示計画のうち、提示に使い得る保持 VC の添字（昇順・重複なし）。
- *
- * 必須集合を満たせなければ空。満たせるなら、必須・任意の集合の満たせる選択肢に含まれる Credential Query の候補。
- */
-function usableCandidates(plan: DcqlPresentationPlan): number[] {
-  if (!plan.satisfiable) {
-    return [];
-  }
-  const usable = new Set<string>();
-  for (const set of [...plan.requiredSets, ...plan.optionalSets]) {
-    for (const option of set.options) {
-      for (const queryId of option.queryIds) {
-        usable.add(queryId);
-      }
-    }
-  }
-  const indexes = new Set<number>();
-  for (const query of plan.queries) {
-    if (usable.has(query.queryId)) {
-      for (const candidate of query.candidates) {
-        indexes.add(candidate.credentialIndex);
-      }
-    }
-  }
-  return [...indexes].sort((a, b) => a - b);
-}
 
 /**
  * 解析済みの Presentation Request に対して VC 候補を選定する。
@@ -84,7 +56,7 @@ export async function matchCredentialsAgainstRequest(
     // 従い、必須集合を満たせなければ全体として「マッチしない」（空）で、満たせるなら提示に使い得る Credential Query
     // （満たせる選択肢に含まれるもの）の候補だけを返す。どの選択肢を採るかは `planDcqlPresentation` の担当。
     if (ownProperty<unknown>(dcqlQuery, 'credential_sets') !== undefined) {
-      return usableCandidates(planDcqlPresentation(dcqlQuery, queryables)).map(
+      return usableCandidateIndexes(planDcqlPresentation(dcqlQuery, queryables)).map(
         (index) => heldCredentials[index] as VerifiableCredential,
       );
     }

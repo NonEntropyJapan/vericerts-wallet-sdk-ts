@@ -1,7 +1,13 @@
 export {
+  type AddWalletKeyToDidPlcPersonaInput,
+  addWalletKeyToDidPlcPersona,
   buildDidCoreDocument,
   buildDidWebDocument,
+  type CreatePlcPersonaApprovalRequest,
+  type CreatePlcPersonaInput,
+  type CreatePlcPersonaResult,
   createExternalKeySigner,
+  createPlcPersona,
   type DelegatedSigner,
   importPersonaFromDid,
   inlineExternalMethods,
@@ -74,6 +80,17 @@ export {
   MethodPkh,
   resolveDidPkh,
 } from '../internal/identity/pkh/method-pkh.js';
+// did:plc に wallet 認証鍵（`<did>#vericerts`、P-256）を足す。書き込みの署名は呼び出し側（`PlcSigner` または署名済み operation）。
+export type {
+  AddWalletKeyToDidPlcOptions,
+  AddWalletKeyToDidPlcResult,
+  PlcOperationRequest,
+  PlcOperationSource,
+  PlcWalletKeyApprovalRequest,
+} from '../internal/identity/plc/add-wallet-key.js';
+export { addWalletKeyToDidPlc } from '../internal/identity/plc/add-wallet-key.js';
+export type { PlcSigner } from '../internal/identity/plc/lifecycle.js';
+export type { PlcWalletKey } from '../internal/identity/plc/wallet-key.js';
 export type { ResolutionWorkBudget } from '../internal/identity/resolution-budget.js';
 export {
   createDidResolutionResources,
