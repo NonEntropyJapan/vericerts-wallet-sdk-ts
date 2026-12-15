@@ -356,8 +356,9 @@ function hasSelectionEntries(selection: unknown): boolean {
  *         signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
  *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）、
- *         WUA の組み立て関数が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が署名鍵と不一致・PoP を作れない場合
- *         （`10104`。署名・送信の前）の場合（VericertsError）。
+ *         WUA の組み立て関数が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が署名鍵と不一致、または PoP の入力（`cnf.jwk` /
+ *         `aud` / `nonce` / WUA の `sub`）を取れない場合（`10104`。署名・送信の前）の場合（VericertsError）。WUA-PoP の署名演算の
+ *         失敗は `1020`（同じく署名・送信の前）。
  */
 async function presentSources(
   requestURI: string,
@@ -471,8 +472,9 @@ async function presentSources(
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。`request_uri` 参照形式では取得失敗・署名検証失敗・
- *         `deps.jarTrust` 未指定を含む）、`raw` 欠落・signer 欠落・送信失敗（`8035`）の場合
- *         （VericertsError）。
+ *         `deps.jarTrust` 未指定を含む）、`raw` 欠落・signer 欠落・送信失敗（`8035`）、
+ *         `deps.buildWalletAttestation` が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が署名鍵と不一致の場合
+ *         （`10104`。署名・送信の前）の場合（VericertsError）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
@@ -521,7 +523,8 @@ function allClaimNames(credential: EAACredential): readonly string[] {
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。`request_uri` 参照形式では取得失敗・署名検証失敗・
  *         `deps.jarTrust` 未指定を含む）、該当 Credential なし・`raw` 欠落・signer 欠落・
- *         送信失敗（`8035`）の場合（VericertsError）。
+ *         送信失敗（`8035`）、`deps.buildWalletAttestation` が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が
+ *         署名鍵と不一致の場合（`10104`。署名・送信の前）の場合（VericertsError）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */

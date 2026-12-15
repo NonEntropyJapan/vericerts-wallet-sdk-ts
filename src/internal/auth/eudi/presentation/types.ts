@@ -113,7 +113,7 @@ export interface PresentDeps {
    *
    * 提示は常に WUA 必須（fail-closed）。要求を解析して `aud`（= 要求の `client_id`）と `nonce`（= 要求の `nonce`）が
    * 分かった後・Key Binding JWT の署名の前に、この 2 つを渡して呼ぶ。WUA の署名鍵（`cnf.jwk`）と `signer` が
-   * 不一致なら `10104` で、署名も送信もせずに止まる。
+   * 不一致（または PoP の入力を取れない）なら `10104` で、署名も送信もせずに止まる。
    *
    * 型で必須にするだけでなく、実行時にも欠落（own 読みで検出）を `10101`（`reason: "wallet_attestation_unavailable"`）
    * で拒否する。無添付で提示を続けない。拒否は要求の取得（通信）より前に行う。
