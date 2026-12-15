@@ -7,8 +7,9 @@
  */
 
 import { expect } from 'bun:test';
+import type { FetchLike } from '../../../internal/auth/oid4vci/oid4vci.js';
 import { VericertsError } from '../../../internal/errors.js';
-import { toP256Jwk } from '../../../internal/eudi/wua/__tests__/wua-fixtures.js';
+import { makeWuaJwt, toP256Jwk } from '../../../internal/eudi/wua/__tests__/wua-fixtures.js';
 import type { PublicKeyJwk } from '../../../internal/identity/did.js';
 import { createP256CredentialSigner } from '../../../internal/keymanager/credential-signer.js';
 import { deriveSlip10Nist256p1 } from '../../../internal/keymanager/derivation/slip10.js';
@@ -16,6 +17,7 @@ import { mnemonicToSeed } from '../../../internal/keymanager/hd.js';
 import type { Metrics } from '../../../internal/observability/metrics.js';
 import { MemoryStorage } from '../../../storage/storage.js';
 import { createWallet } from '../../factory.js';
+import type { WalletOptions } from '../../options.js';
 import type { Wallet } from '../../types.js';
 import { type createStub, TEST_MNEMONIC } from './eudi-fixtures.js';
 
@@ -77,6 +79,67 @@ export async function codeOf(run: () => Promise<unknown>): Promise<string> {
 }
 
 /**
+ * 提示が WUA 必須になったため、提示を成功させたいテスト向けに「現行 WUA を保持した Wallet」を用意する。
+ *
+ * ニーモニック import・アクティブペルソナ設定・`obtainWalletAttestation` まで済ませる。WUA は Wallet Provider
+ * 役の経路（`/wua/challenge` / `/wua/issue`）が返し、`cnf.jwk` はアクティブペルソナの署名鍵にバインドする
+ * （WUA-PoP の署名鍵と一致する）。2 つの経路はこの関数が差し込む `eudiFetchImpl` が受けるため、呼び出し側の
+ * スタブの呼び出し記録（`stub.calls`）には現れない。
+ *
+ * @param options `createWallet` のオプション（`walletProviderJwk` 以外。`storage` は省略時メモリ）。`eudiFetchImpl` は必須。
+ * @param wua WUA の有効期間（`iat` / `exp`、秒）と `cnf.jwk`。既定は期限内で、アクティブペルソナの鍵にバインドする。
+ *        `cnfJwk` に別の鍵を渡すと、署名鍵と不一致の WUA（提示は `10104`）を再現できる。
+ */
+export async function setupWalletWithWua(
+  options: Omit<WalletOptions, 'storage' | 'walletProviderJwk' | 'eudiFetchImpl'> & {
+    readonly eudiFetchImpl: FetchLike;
+    readonly storage?: WalletOptions['storage'];
+  },
+  wua: Readonly<{ iat: number; exp: number; cnfJwk?: PublicKeyJwk }> = {
+    iat: nowSeconds() - 60,
+    exp: nowSeconds() + 3_600,
+  },
+): Promise<Wallet> {
+  const inner = options.eudiFetchImpl;
+  let holderJwk: PublicKeyJwk | undefined;
+  const fetchImpl: FetchLike = (url, init) => {
+    if (url === CHALLENGE_URL) {
+      return Promise.resolve(jsonResponse(CHALLENGE_BODY));
+    }
+    if (url === ISSUE_URL) {
+      return Promise.resolve(
+        jsonResponse({
+          wallet_attestation: makeWuaJwt(
+            PROVIDER_KEY,
+            { iat: wua.iat, exp: wua.exp },
+            { cnfJwk: wua.cnfJwk ?? holderJwk },
+          ),
+        }),
+      );
+    }
+    return inner(url, init);
+  };
+  const wallet = await createWallet({
+    storage: new MemoryStorage(),
+    ...options,
+    eudiFetchImpl: fetchImpl,
+    walletProviderJwk: PROVIDER_JWK,
+  });
+  await wallet.importMnemonic(TEST_MNEMONIC);
+  const persona = await wallet.createPersona();
+  await wallet.setActivePersona(persona.id);
+  holderJwk = holderJwkOf(persona.derivationPath);
+  await wallet.obtainWalletAttestation(WUA_ENDPOINT);
+  return wallet;
+}
+
+/** アクティブペルソナと同じ導出パスから、署名鍵の公開 JWK を実際に導出する（公開 API は privateKey を返さない）。 */
+function holderJwkOf(derivationPath: string): PublicKeyJwk {
+  const { privateKey } = deriveSlip10Nist256p1(mnemonicToSeed(TEST_MNEMONIC), derivationPath);
+  return createP256CredentialSigner(privateKey).publicKeyJwk as PublicKeyJwk;
+}
+
+/**
  * ニーモニック import とアクティブペルソナ設定まで済ませた Wallet と、その署名鍵の公開 JWK を作る。
  *
  * `holderJwk` はアクティブペルソナと同じ導出パスから実際に導出する（モック鍵は使わない）。WUA-PoP と
@@ -104,11 +167,5 @@ export async function setupWalletWithHolderJwk(
   await wallet.importMnemonic(TEST_MNEMONIC);
   const persona = await wallet.createPersona();
   await wallet.setActivePersona(persona.id);
-  // 公開 API は privateKey を返さないため、同じニーモニック・パスから SLIP-0010（P-256）で導出する。
-  const { privateKey } = deriveSlip10Nist256p1(
-    mnemonicToSeed(TEST_MNEMONIC),
-    persona.derivationPath,
-  );
-  const holderJwk = createP256CredentialSigner(privateKey).publicKeyJwk as PublicKeyJwk;
-  return { wallet, holderJwk };
+  return { wallet, holderJwk: holderJwkOf(persona.derivationPath) };
 }

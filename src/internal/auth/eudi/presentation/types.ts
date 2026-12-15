@@ -14,7 +14,7 @@
  * 片方だけ差し替え忘れるとテストで実ネットワークへ出る）。
  *
  * セキュリティ上の注意:
- * - 本型のフィールドは**分割代入で読まない**。`signer` / `fetchImpl` は class の prototype
+ * - 本型のフィールドは**分割代入で読まない**。`signer` / `fetchImpl` / `buildWalletAttestation` は class の prototype
  *   メソッド・アクセサとして実装され得るため `nonObjectPrototypeProperty` で読む
  *   （`own-property.ts`「どちらのヘルパーを使うか」）。
  */
@@ -22,6 +22,7 @@
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { PIDCredential } from '../../../eudi/pid/index.js';
 import type { TransactionDataConsentInput } from '../../../eudi/transaction-data/index.js';
+import type { ClientAttestation } from '../../../eudi/wua/index.js';
 import type { DcqlSelection } from '../../dcql/plan.js';
 import type { JarTrustOptions } from '../../jar/index.js';
 import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
@@ -107,6 +108,20 @@ export interface PresentDeps {
    * （`did#fragment`）から提示者 DID（VP の `holder`）を導出する。
    */
   readonly signer: CredentialSigner;
+  /**
+   * WUA と WUA-PoP の組み立て関数（`<WUA>~<WUA-PoP>`。`wallet_attestation` として応答へ添付する）。**必須**。
+   *
+   * 提示は常に WUA 必須（fail-closed）。要求を解析して `aud`（= 要求の `client_id`）と `nonce`（= 要求の `nonce`）が
+   * 分かった後・Key Binding JWT の署名の前に、この 2 つを渡して呼ぶ。WUA の署名鍵（`cnf.jwk`）と `signer` が
+   * 不一致なら `10104` で、署名も送信もせずに止まる。
+   *
+   * 型で必須にするだけでなく、実行時にも欠落（own 読みで検出）を `10101`（`reason: "wallet_attestation_unavailable"`）
+   * で拒否する。無添付で提示を続けない。拒否は要求の取得（通信）より前に行う。
+   *
+   * Wallet 層（`createWallet`）は現行 WUA から組み立てて渡す。WUA 未保持・期限切れはその時点（通信前）で
+   * `10101` / `10103` になる。
+   */
+  readonly buildWalletAttestation: (aud: string, nonce: string) => ClientAttestation;
   /** VP Token 送信の差し替えシーム（テスト注入用）。省略時はグローバル `fetch`。 */
   readonly fetchImpl?: SubmitFetchLike;
   /**

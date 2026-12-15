@@ -1791,7 +1791,9 @@
       "related_apis": [
         "obtainWalletAttestation",
         "obtainWalletUnitAttestation",
-        "receivePID"
+        "receivePID",
+        "presentPID",
+        "presentEAA"
       ]
     },
     {
@@ -1820,7 +1822,9 @@
         "obtainWalletAttestation",
         "obtainWalletUnitAttestation",
         "verifyWalletUnitAttestation",
-        "refreshWalletAttestation"
+        "refreshWalletAttestation",
+        "presentPID",
+        "presentEAA"
       ]
     },
     {
@@ -1829,7 +1833,9 @@
       "name": "PASSKEY_ASSERTION_INVALID",
       "description": "Passkey Assertion 不正",
       "related_apis": [
-        "buildWuaProofOfPossession"
+        "buildWuaProofOfPossession",
+        "presentPID",
+        "presentEAA"
       ]
     },
     {

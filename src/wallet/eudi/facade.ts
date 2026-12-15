@@ -126,8 +126,9 @@ export class EudiFacade {
    * 現行 Wallet Unit Attestation（メモリのみ、セッションスコープ）。
    *
    * `obtainWalletAttestation` が検証済みの WUA だけを書き込み、`getWalletAttestation` が読み、
-   * `walletAttestation: true` の受領が `deps.ts` の `buildReceiveDeps` 経由で使う。未取得のうちは `null`
-   * （= `walletAttestation: true` は `10101` に倒れる）。
+   * `walletAttestation: true` の受領が `deps.ts` の `buildReceiveDeps` 経由で、`presentPID` / `presentEAA`
+   * （常に WUA 必須）が `buildPresentDeps` 経由で使う。未取得のうちは `null`
+   * （= `walletAttestation: true` の受領も提示も `10101` に倒れる）。
    */
   private currentWua: WalletUnitAttestation | null = null;
 
@@ -214,7 +215,7 @@ export class EudiFacade {
    * 呼び出し側は `opts`（`aud` / `nonce`）だけを渡す。
    *
    * @throws 現行 WUA 未保持（VericertsError、code `10101`）、期限切れ（`10103`）、
-   *         アクティブペルソナ未設定（`2005`）、signer 鍵が `cnf.jwk` と不一致（`10102`）の場合。
+   *         アクティブペルソナ未設定（`2005`）、signer 鍵が `cnf.jwk` と不一致（`10104`）の場合。
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
   async buildWuaProofOfPossession(opts: WuaPopOptions): Promise<string> {
@@ -272,7 +273,12 @@ export class EudiFacade {
     });
   }
 
-  /** PID を選択的開示して提示する。 */
+  /**
+   * PID を選択的開示して提示する。WUA と WUA-PoP を自動で添付する（呼び出し側の指定は不要で、添付しない手段も無い）。
+   *
+   * @throws 現行 WUA 未保持（Wallet Provider 未設定・未取得を含む。`10101`）・期限切れ（`10103`）は要求の取得（通信）より前に、
+   *         WUA の `cnf.jwk` が署名鍵（アクティブペルソナ）と不一致（`10104`）は Key Binding JWT の署名・送信の前に拒否する。
+   */
   async presentPID(
     requestURI: string,
     disclosedClaims: PIDAttributeName[],
@@ -311,7 +317,10 @@ export class EudiFacade {
     return eaa;
   }
 
-  /** 保持している (Q)EAA を `vct` で選んで提示する。 */
+  /**
+   * 保持している (Q)EAA を `vct` で選んで提示する。WUA と WUA-PoP を自動で添付する（`presentPID` と同じ。
+   * 拒否の条件・コードも同じ）。
+   */
   async presentEAA(
     requestURI: string,
     vctFilter: string,
@@ -378,9 +387,10 @@ export class EudiFacade {
    * 提示フローの依存を組み立てる（組み立て規則は `deps.ts`）。
    *
    * @param call 呼び出しごとの提示オプション（`redirect_uri` の通知・`dcql_query` への選択）。
-   * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
+   * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）、現行 WUA 未保持（`10101`）・
+   *         期限切れ（`10103`）の場合。
    */
   private presentDeps(call: PresentCallOptions): Promise<PresentDeps> {
-    return buildPresentDeps(this.depsContext, call);
+    return buildPresentDeps(this.depsContext, this.currentWua, call);
   }
 }
