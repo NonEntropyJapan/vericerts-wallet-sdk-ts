@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -30,39 +31,54 @@ test('the artifact redirect is downloaded without forwarding GitHub credentials'
   await assert.rejects(transport.getBytes(artifact, 4), /exceeded the size limit/);
 });
 
+const canonicalRepository = {
+  id: 1481929386,
+  full_name: 'NonEntropyJapan/vericerts-wallet-sdk-ts',
+};
+const completedPushEvent = (repo, patch = {}) => ({
+  action: 'completed',
+  repository: repo,
+  workflow_run: {
+    head_repository: repo,
+    event: 'push',
+    path: '.github/workflows/ci.yml',
+    head_branch: 'develop',
+    status: 'completed',
+    conclusion: 'success',
+    head_sha: 'a'.repeat(40),
+    id: 23,
+    workflow_id: 9,
+    run_attempt: 1,
+    ...patch,
+  },
+});
+
+test('a canonical repository run is read for evidence whether it is public or private', async () => {
+  for (const visibility of [false, true]) {
+    const repo = { ...canonicalRepository, private: visibility };
+    await assert.rejects(
+      verifyCompletedCiArtifact(completedPushEvent(repo), {
+        getJson: () => Promise.reject(new Error('evidence read reached')),
+      }),
+      /evidence read reached/,
+    );
+  }
+});
+
 test('fork, PR and cancelled workflow events are rejected before any GitHub read', async () => {
-  const repo = { full_name: 'NonEntropyJapan/vericerts-wallet-sdk-ts', private: true };
-  const event = {
-    action: 'completed',
-    repository: repo,
-    workflow_run: {
-      head_repository: repo,
-      event: 'push',
-      path: '.github/workflows/ci.yml',
-      head_branch: 'develop',
-      status: 'completed',
-      conclusion: 'success',
-      head_sha: 'a'.repeat(40),
-      id: 23,
-      run_attempt: 1,
-    },
-  };
+  const repo = { ...canonicalRepository, private: false };
+  const fork = { id: 1, full_name: 'fork/sdk', private: false };
   const rejectRead = () => assert.fail('Untrusted event attempted an API request');
-  for (const patch of [
-    { head_repository: { full_name: 'fork/sdk', private: true } },
-    { event: 'pull_request' },
-    { conclusion: 'cancelled' },
-    { head_branch: 'v0.2.0' },
+  for (const event of [
+    completedPushEvent(repo, { head_repository: fork }),
+    completedPushEvent(fork),
+    completedPushEvent(repo, { event: 'pull_request' }),
+    completedPushEvent(repo, { conclusion: 'cancelled' }),
+    completedPushEvent(repo, { head_branch: 'v0.2.0' }),
   ]) {
     await assert.rejects(
-      verifyCompletedCiArtifact(
-        { ...event, workflow_run: { ...event.workflow_run, ...patch } },
-        {
-          getJson: rejectRead,
-          getBytes: rejectRead,
-        },
-      ),
-      /Not a completed private SDK branch run/,
+      verifyCompletedCiArtifact(event, { getJson: rejectRead, getBytes: rejectRead }),
+      /Not a completed canonical SDK branch run/,
     );
   }
 });
@@ -83,7 +99,7 @@ test('only independently successful ordinary evidence is readable from a release
   const repo = {
     id: 1481929386,
     full_name: 'NonEntropyJapan/vericerts-wallet-sdk-ts',
-    private: true,
+    private: false,
   };
   const sha = 'a'.repeat(40);
   const runId = 77;
@@ -284,4 +300,40 @@ test('only independently successful ordinary evidence is readable from a release
     /Unverified canonical SDK CI run/,
   );
   assert.equal(transport.downloads, 0);
+});
+
+test('the CI receipt is written for a public canonical push and not for a fork push', (t) => {
+  const sample = packageFixture();
+  t.after(() => rmSync(sample.root, { force: true, recursive: true }));
+  const input = join(sample.root, 'cli-pack');
+  mkdirSync(input);
+  copyFileSync(sample.tarball, join(input, 'sdk.tgz'));
+  const sha = 'b'.repeat(40);
+  const script = new URL('./sdk-ci-artifact.mjs', import.meta.url).pathname;
+  const run = (name, repo, repository = canonicalRepository.full_name) => {
+    const eventPath = join(sample.root, `${name}-event.json`);
+    writeFileSync(
+      eventPath,
+      JSON.stringify({ ref: 'refs/heads/main', after: sha, deleted: false, repository: repo }),
+    );
+    return spawnSync(process.execPath, [script, 'prepare', input, join(sample.root, name)], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_EVENT_PATH: eventPath,
+        GITHUB_EVENT_NAME: 'push',
+        GITHUB_REPOSITORY: repository,
+        GITHUB_REF: 'refs/heads/main',
+        GITHUB_SHA: sha,
+        GITHUB_RUN_ID: '77',
+        GITHUB_RUN_ATTEMPT: '1',
+      },
+    });
+  };
+  const publicRun = run('public', { ...canonicalRepository, private: false });
+  assert.equal(publicRun.status, 0, publicRun.stderr);
+  assert.equal(JSON.parse(publicRun.stdout).sha, sha);
+  const forkRun = run('fork', { id: 1, full_name: 'fork/sdk', private: false });
+  assert.equal(forkRun.status, 1);
+  assert.match(forkRun.stderr, /Unexpected SDK CI artifact command or GitHub context/);
 });
