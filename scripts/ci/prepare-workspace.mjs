@@ -5,32 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { isMainModule } from '../lib/is-main-module.mjs';
 import { git } from '../lib/repo-files.mjs';
 import { planRelease } from '../release-plan.mjs';
-import { prepareFirstReleaseSource, verifyFirstReleaseCandidate } from '../sdk-first-release.mjs';
 import { openContinuousPlan } from './continuous-artifact.mjs';
 import { requireContinuousRun } from './continuous-release.mjs';
-import { readFirstReleasePlan } from './first-release-plan.mjs';
 import { projectSdk, snapshot, validRevision } from './git-projection.mjs';
 import { projectReleaseVersion } from './release-version.mjs';
 
 const sourceDirectory = fileURLToPath(new URL('../../', import.meta.url));
 const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
-
-function firstReleasePlan(source, env, { base, head }) {
-  const input = readFirstReleasePlan({ source, env });
-  if (!input) return null;
-  const approvedSha = input.source.sha;
-  if (base || (head !== undefined && head !== approvedSha)) {
-    throw new Error('First-release projection requires the exact approved source');
-  }
-  const readSource = (file) => git(source, ['show', `${approvedSha}:${file}`]);
-  return prepareFirstReleaseSource({
-    approvedSha,
-    input,
-    manifest: JSON.parse(readSource('package.json')),
-    indexSource: readSource('src/index.ts'),
-    vectors: JSON.parse(readSource('schemas/conformance-vectors.json')),
-  });
-}
 
 export function prepareWorkspace({
   source = sourceDirectory,
@@ -39,9 +20,8 @@ export function prepareWorkspace({
   head,
   env = process.env,
 } = {}) {
-  const firstRelease = firstReleasePlan(source, env, { base, head });
   if (env.SDK_CONTINUOUS_PLAN || env.SDK_CONTINUOUS_PLAN_SHA256) {
-    if (firstRelease || base) throw new Error('Incompatible SDK release projection modes');
+    if (base) throw new Error('Incompatible SDK release projection modes');
     const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
     const run = requireContinuousRun({ env, event, source });
     if (head !== undefined && head !== run.sha) throw new Error('Wrong projected release revision');
@@ -55,14 +35,10 @@ export function prepareWorkspace({
       throw new Error('Continuous release plan did not produce a workspace');
     return projection;
   }
-  const result = projectSdk(
-    source,
-    output ?? mkdtempSync(path.join(tmpdir(), 'sdk-only-validation-')),
-    { base, head },
-  );
-  if (!firstRelease) return result;
-
-  return saveReleaseProjection(result, firstRelease, 'SDK first release version projection');
+  return projectSdk(source, output ?? mkdtempSync(path.join(tmpdir(), 'sdk-only-validation-')), {
+    base,
+    head,
+  });
 }
 
 function saveReleaseProjection(result, versionFiles, message, releasePlan) {
@@ -85,7 +61,6 @@ function saveReleaseProjection(result, versionFiles, message, releasePlan) {
 }
 
 // The continuous entry supplies its independently verified producer and plan.
-// Keep the prepared bytes distinct from the first-release projection.
 export function preparePlannedReleaseWorkspace({
   source = sourceDirectory,
   output,
@@ -158,34 +133,13 @@ export function exportWorkspace(result) {
 }
 
 if (isMainModule(import.meta.url)) {
-  if (process.argv[2] === 'verify-first-release' && process.argv.length === 3) {
-    const result = prepareWorkspace();
-    const evidence = await verifyFirstReleaseCandidate({
-      directory: process.env.SDK_CI_ARTIFACT_DIR,
-      suiteDirectory: process.env.SDK_SUITE_RESULTS_DIR,
-      workspace: result.workspace,
-      sourceWorkspace: sourceDirectory,
-      producer: {
-        repositoryId: Number(process.env.GITHUB_REPOSITORY_ID),
-        workflowPath: process.env.SDK_PRODUCER_WORKFLOW,
-        runId: Number(process.env.GITHUB_RUN_ID),
-        runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
-        headSha: result.producerRevision,
-      },
-      approvedSha: process.env.SDK_FIRST_RELEASE_APPROVED_SHA,
-    });
-    console.log(JSON.stringify(evidence));
-  } else {
-    if (process.argv.length > 2)
-      throw new Error('prepare-workspace takes configuration from SDK_BASE_REVISION');
-    const base = process.env.SDK_BASE_REVISION || undefined;
-    if (process.env.GITHUB_EVENT_NAME === 'pull_request' && !base)
-      throw new Error('PR SDK base revision is required');
-    const result = prepareWorkspace({ base });
-    if (!process.env.GITHUB_ENV) throw new Error('GITHUB_ENV is required for workflow preparation');
-    exportWorkspace(result);
-    console.log(
-      'Prepared an SDK-only Git workspace; private projection mapping retained outside source',
-    );
-  }
+  if (process.argv.length > 2)
+    throw new Error('prepare-workspace takes configuration from SDK_BASE_REVISION');
+  const base = process.env.SDK_BASE_REVISION || undefined;
+  if (process.env.GITHUB_EVENT_NAME === 'pull_request' && !base)
+    throw new Error('PR SDK base revision is required');
+  const result = prepareWorkspace({ base });
+  if (!process.env.GITHUB_ENV) throw new Error('GITHUB_ENV is required for workflow preparation');
+  exportWorkspace(result);
+  console.log('Prepared an SDK-only Git workspace; projection mapping retained outside source');
 }

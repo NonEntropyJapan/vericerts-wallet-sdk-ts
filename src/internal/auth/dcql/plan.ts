@@ -158,9 +158,15 @@ export interface DcqlResolvedSelection {
   readonly presentations: readonly DcqlPresentationChoice[];
 }
 
-/** 提示計画の失敗（8035）。理由は固定識別子のみ。 */
+/**
+ * 提示計画の失敗（8035）。理由は固定識別子のみ。選び方・計画が原因で、同じ入力で再試行しても通らないので
+ * `retriable: false`。
+ */
 function planFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
 }
 
 /** 手組みのクエリの不正（8030）。`parseDcqlQuery` と同じ失敗面。 */
@@ -188,7 +194,7 @@ function collectCandidates(
     counted.total += 1;
     let claims = claimsBySet.get(hit.claimSetIndex);
     if (claims === undefined) {
-      claims = matchedClaimPaths(requirement, hit.claimSetIndex);
+      claims = matchedClaimPaths(requirement, budget, hit.claimSetIndex);
       claimsBySet.set(hit.claimSetIndex, claims);
     }
     candidates.push({
@@ -283,6 +289,45 @@ export function planDcqlPresentation(
     optionalSets,
     satisfiable: requiredSets.every((set) => set.options.length > 0),
   };
+}
+
+/**
+ * 提示に使い得る Credential Query の `id`（必須・任意の集合の、満たせる選択肢に含まれるもの）。
+ *
+ * 必須集合を満たせなければ空。`matchCredentialsAgainstRequest` と `selectMatchingCredentials` が
+ * 同じ基準で候補を絞るための共有点。
+ */
+export function usableQueryIds(plan: DcqlPresentationPlan): ReadonlySet<string> {
+  const usable = new Set<string>();
+  if (!plan.satisfiable) {
+    return usable;
+  }
+  for (const set of [...plan.requiredSets, ...plan.optionalSets]) {
+    for (const option of set.options) {
+      for (const queryId of option.queryIds) {
+        usable.add(queryId);
+      }
+    }
+  }
+  return usable;
+}
+
+/**
+ * 提示計画のうち、提示に使い得る保持クレデンシャルの添字（昇順・重複なし）。
+ *
+ * 必須集合を満たせなければ空。満たせるなら、{@link usableQueryIds} の Credential Query の候補。
+ */
+export function usableCandidateIndexes(plan: DcqlPresentationPlan): number[] {
+  const usable = usableQueryIds(plan);
+  const indexes = new Set<number>();
+  for (const query of plan.queries) {
+    if (usable.has(query.queryId)) {
+      for (const candidate of query.candidates) {
+        indexes.add(candidate.credentialIndex);
+      }
+    }
+  }
+  return [...indexes].sort((a, b) => a - b);
 }
 
 /** 選択の要素が非負の安全な整数か。 */

@@ -5,13 +5,14 @@
  * 解決し、`{ vp_token, presentation_submission?, state }` を JWE Compact へ暗号化して
  * `response` パラメータの値を組み立てる責務を担う。JWE の暗号演算そのものは `jwe.ts` に委譲する。
  *
- * `client_metadata` の参照フィールド（OID4VP §5.1 / JARM）:
+ * `client_metadata` の参照フィールド（OID4VP 1.0 §5.1 / §8.3、HAIP 1.0 §5.2.5、旧 JARM）:
  *
- * | フィールド                             | 用途                                             |
- * | -------------------------------------- | ------------------------------------------------ |
- * | `authorization_encrypted_response_alg`  | JWE `alg`（既定なし。未指定 / 未対応値は 8036）  |
- * | `authorization_encrypted_response_enc`  | JWE `enc`（未指定時は `A256GCM` を既定とする）   |
- * | `jwks.keys[]`                           | `use:"enc"` の EC 公開鍵                              |
+ * | フィールド                                 | 用途                                                                          |
+ * | ------------------------------------------ | ----------------------------------------------------------------------------- |
+ * | `encrypted_response_enc_values_supported`  | JWE `enc` の候補（非空の文字列配列。`A256GCM` を優先。旧 `alg` 無しなら鍵の `alg` を JWE `alg` に使う） |
+ * | `authorization_encrypted_response_alg`     | 旧名: JWE `alg`（新名が無いときは必須。未指定 / 未対応値は 8036）            |
+ * | `authorization_encrypted_response_enc`     | 旧名: JWE `enc`（新名が無く旧 `alg` があるとき、未指定は `A256GCM`。新名と併記なら配列に含まれること） |
+ * | `jwks.keys[]`                              | `use:"enc"` の EC 公開鍵                                                      |
  *
  * セキュリティ上の注意:
  * - VP Token・`state`・`nonce` を例外メッセージ・`context` に含めない。`context.reason` は
@@ -59,6 +60,14 @@ export interface EncryptedResponsePayload {
   readonly state: string;
   /** PEx v2 Presentation Submission（DCQL 提示では省略する）。 */
   readonly presentationSubmission?: Readonly<Record<string, unknown>>;
+}
+
+/** `direct_post.jwt` で暗号化するエラー応答ペイロード（OID4VP §8.5。`error` + `state` のみ）。 */
+export interface EncryptedErrorPayload {
+  /** OID4VP §8.5 の `error` 種別。 */
+  readonly error: string;
+  /** リクエストの `state`（要求に無ければ省略する）。 */
+  readonly state?: string;
 }
 
 /** 未対応 / 解決不能な暗号化パラメータを 8036 に正規化する。 */
@@ -140,16 +149,110 @@ function isP256PublicKey(key: Readonly<Record<string, unknown>>): boolean {
   }
 }
 
+/** `client_metadata` の旧 JARM 名（`alg`）。 */
+const LEGACY_ALG_FIELD = 'authorization_encrypted_response_alg';
+/** `client_metadata` の旧 JARM 名（`enc`）。 */
+const LEGACY_ENC_FIELD = 'authorization_encrypted_response_enc';
+/** `client_metadata` の新名（OID4VP 1.0 §5.1 / HAIP 1.0 §5.2.5。`enc` の配列）。 */
+const ENC_VALUES_FIELD = 'encrypted_response_enc_values_supported';
+
+/**
+ * 旧名 `authorization_encrypted_response_alg` を読む。
+ *
+ * 旧名が無く新名も無い要求は 8036 とする（`alg` を推測しない）。旧名が無く新名がある要求は
+ * `undefined`（JWK の `alg` を使う経路、`selectEncryptionKey`）を返す。
+ */
+function readLegacyAlg(metadata: ClientMetadata, hasEncValues: boolean): JweAlg | undefined {
+  // 継承値を拾うと、Verifier が `alg` を告知していない要求でも `Object.prototype` の汚染値が
+  // 「告知された alg」に化けるため、自身のプロパティに限って読む。
+  const rawAlg = ownProperty<unknown>(metadata, LEGACY_ALG_FIELD);
+  if (rawAlg === undefined && hasEncValues) {
+    return undefined;
+  }
+  if (typeof rawAlg !== 'string' || !SUPPORTED_JWE_ALGS.has(rawAlg)) {
+    throw unsupported('unsupported_response_encryption_alg');
+  }
+  return rawAlg as JweAlg;
+}
+
+/**
+ * `enc` を解決する。
+ *
+ * - 新名あり: 非空の文字列配列を要求し、対応 `enc` のうち `A256GCM` を優先して選ぶ。旧名 `enc` が
+ *   あるときは新名の配列に含まれることを矛盾検査として要求する（選択には使わない）。
+ * - 新名なし: 旧名 `enc`、無ければ JARM 既定の `A256GCM`（旧 `alg` の存在は呼び出し側が保証）。
+ */
+function resolveEnc(metadata: ClientMetadata, encValues: unknown): JweEnc {
+  const legacyEnc = ownProperty<unknown>(metadata, LEGACY_ENC_FIELD);
+  if (encValues === undefined) {
+    const rawEnc = legacyEnc ?? JWE_ENC_A256GCM;
+    if (typeof rawEnc !== 'string' || !SUPPORTED_JWE_ENCS.has(rawEnc)) {
+      throw unsupported('unsupported_response_encryption_enc');
+    }
+    return rawEnc as JweEnc;
+  }
+  if (
+    !Array.isArray(encValues) ||
+    encValues.length === 0 ||
+    !encValues.every((value) => typeof value === 'string')
+  ) {
+    throw unsupported('invalid_encrypted_response_enc_values');
+  }
+  const values = encValues as readonly string[];
+  if (legacyEnc !== undefined) {
+    if (typeof legacyEnc !== 'string') {
+      throw unsupported('unsupported_response_encryption_enc');
+    }
+    if (!values.includes(legacyEnc)) {
+      throw unsupported('response_encryption_enc_conflict');
+    }
+  }
+  if (values.includes(JWE_ENC_A256GCM)) {
+    return JWE_ENC_A256GCM;
+  }
+  const supported = values.find((value) => SUPPORTED_JWE_ENCS.has(value));
+  if (supported === undefined) {
+    throw unsupported('unsupported_response_encryption_enc');
+  }
+  return supported as JweEnc;
+}
+
+/**
+ * 暗号化先の鍵と JWE `alg` を選ぶ。
+ *
+ * 旧名の `alg` があるときは `isUsableEncryptionKey` を満たす最初の鍵（鍵側 `alg` は未指定か一致）。
+ * 無いとき（新名ベース、OID4VP §8.3）は、鍵側に `alg` が own で存在して `SUPPORTED_JWE_ALGS` に
+ * 含まれる最初の利用可能鍵を選び、その `alg` を JWE `alg` とする。鍵側 `alg` が無い鍵は採用しない。
+ */
+function selectEncryptionKey(
+  metadata: ClientMetadata,
+  legacyAlg: JweAlg | undefined,
+): { readonly alg: JweAlg; readonly jwk: Readonly<Record<string, unknown>> } {
+  for (const key of readJwks(metadata)) {
+    const alg = legacyAlg ?? ownProperty<unknown>(key, 'alg');
+    if (typeof alg === 'string' && SUPPORTED_JWE_ALGS.has(alg)) {
+      if (isUsableEncryptionKey(key, alg as JweAlg)) {
+        return { alg: alg as JweAlg, jwk: key };
+      }
+    }
+  }
+  throw unsupported(
+    legacyAlg === undefined ? 'unsupported_response_encryption_alg' : 'encryption_key_not_found',
+  );
+}
+
 /**
  * `client_metadata` から応答暗号化パラメータ（`alg` / `enc` / 公開鍵）を解決する。
  *
- * `authorization_encrypted_response_alg` は必須とする。Verifier が `direct_post.jwt` を要求しつつ
- * `alg` を告知していない場合、Wallet 側が既定値を推測すると Verifier が復号できない応答を
- * 送ってしまうため、推測せず 8036 で失敗させる。`enc` は JARM 既定に倣い `A256GCM` を補う。
+ * 新名 `encrypted_response_enc_values_supported`（OID4VP 1.0 / HAIP）と旧 JARM 名
+ * `authorization_encrypted_response_alg` / `_enc` の両方を読む。旧名 `alg` も新名も無い要求は、
+ * Wallet 側が既定値を推測すると Verifier が復号できない応答を送ってしまうため、推測せず 8036 で
+ * 失敗させる（旧 `enc` だけがある要求も同じ）。旧名 `alg` だけの Verifier は `enc` に `A256GCM` を
+ * 補う。新名がある Verifier は `A256GCM` を優先して選び、JWK の `alg` を JWE `alg` に使う。
  *
  * @param metadata Verifier の `client_metadata`（`request.ts` がパース済みの生 JSON）。
  * @returns 解決済みの暗号化パラメータ。
- * @throws `client_metadata` 欠落 / 未対応 `alg`・`enc` / 利用可能な `enc` 鍵が無い場合
+ * @throws `client_metadata` 欠落 / 未対応・不正・矛盾する `alg`・`enc` / 利用可能な `enc` 鍵が無い場合
  *         （VericertsError、code `8036`）。
  */
 export function resolveResponseEncryption(
@@ -158,27 +261,15 @@ export function resolveResponseEncryption(
   if (metadata === undefined) {
     throw unsupported('client_metadata_missing');
   }
-  // `alg` を推測しない不変条件（下の docstring）は、継承値を拾うと崩れる。Verifier が
-  // `alg` を告知していない要求でも `Object.prototype` の汚染値が「告知された alg」に化けるため、
-  // 自身のプロパティに限って読む。`enc` も同様（汚染値による content encryption の格下げを防ぐ）。
-  const rawAlg = ownProperty<unknown>(metadata, 'authorization_encrypted_response_alg');
-  if (typeof rawAlg !== 'string' || !SUPPORTED_JWE_ALGS.has(rawAlg)) {
-    throw unsupported('unsupported_response_encryption_alg');
-  }
-  const rawEnc =
-    ownProperty<unknown>(metadata, 'authorization_encrypted_response_enc') ?? JWE_ENC_A256GCM;
-  if (typeof rawEnc !== 'string' || !SUPPORTED_JWE_ENCS.has(rawEnc)) {
-    throw unsupported('unsupported_response_encryption_enc');
-  }
-  const alg = rawAlg as JweAlg;
-  const jwk = readJwks(metadata).find((key) => isUsableEncryptionKey(key, alg));
-  if (jwk === undefined) {
-    throw unsupported('encryption_key_not_found');
-  }
+  // 新名・旧名ともに自身のプロパティに限って読む（汚染値による `alg` / `enc` の捏造・格下げを防ぐ）。
+  const encValues = ownProperty<unknown>(metadata, ENC_VALUES_FIELD);
+  const legacyAlg = readLegacyAlg(metadata, encValues !== undefined);
+  const enc = resolveEnc(metadata, encValues);
+  const { alg, jwk } = selectEncryptionKey(metadata, legacyAlg);
   const ownJwkKid = ownProperty<unknown>(jwk, 'kid');
   return {
     alg,
-    enc: rawEnc as JweEnc,
+    enc,
     jwk,
     // `kid` は JWE protected header に載る。継承値を載せると攻撃者が選んだ鍵 ID が
     // Verifier 側の鍵解決を誤導するため、自身のプロパティに限って読む。
@@ -187,14 +278,21 @@ export function resolveResponseEncryption(
 }
 
 /** 応答ペイロードを OID4VP のパラメータ名（snake_case）へ直列化する。 */
-function serializePayload(payload: EncryptedResponsePayload): string {
+function serializePayload(payload: EncryptedResponsePayload | EncryptedErrorPayload): string {
+  // エラー応答（`error` を own に持つ）は `error` + `state?` だけを直列化する。成功データは載せない。
+  const error = ownProperty<unknown>(payload, 'error');
+  if (error !== undefined) {
+    const errorState = ownProperty<unknown>(payload, 'state');
+    return JSON.stringify({ error, ...(errorState !== undefined ? { state: errorState } : {}) });
+  }
+  const success = payload as EncryptedResponsePayload;
   // 任意プロパティは自身のプロパティに限って読む。呼び出し側が「未指定ならプロパティ自体を
   // 生やさない」形で組み立てていても、ここで継承値を拾い直すと汚染値が JWE 平文（= Verifier
   // へ送る応答本文）に混入する。
-  const presentationSubmission = ownProperty<unknown>(payload, 'presentationSubmission');
+  const presentationSubmission = ownProperty<unknown>(success, 'presentationSubmission');
   return JSON.stringify({
-    vp_token: payload.vpToken,
-    state: payload.state,
+    vp_token: success.vpToken,
+    state: success.state,
     ...(presentationSubmission !== undefined
       ? { presentation_submission: presentationSubmission }
       : {}),
@@ -210,7 +308,7 @@ function serializePayload(payload: EncryptedResponsePayload): string {
  * （RFC 7518 §4.6.2 の既定である空 PartyUInfo として Concat KDF に入力される）。
  *
  * @param params `resolveResponseEncryption` が解決した暗号化パラメータ。
- * @param payload 暗号化する応答ペイロード。
+ * @param payload 暗号化する応答ペイロード（成功応答、またはエラー応答 `{ error, state? }`）。
  * @param nonce リクエストの `nonce`（`apv` の導出元）。
  * @param walletNonce Wallet が生成した `wallet_nonce`（`apu` の導出元。任意）。
  * @returns JWE Compact Serialization 文字列。
@@ -218,7 +316,7 @@ function serializePayload(payload: EncryptedResponsePayload): string {
  */
 export function buildEncryptedResponse(
   params: ResponseEncryptionParams,
-  payload: EncryptedResponsePayload,
+  payload: EncryptedResponsePayload | EncryptedErrorPayload,
   nonce: string,
   walletNonce?: string,
 ): Promise<string> {

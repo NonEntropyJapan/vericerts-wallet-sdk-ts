@@ -12,13 +12,15 @@
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import type { JarFailureReason } from '../oid4vp/oid4vp-error-mapping.js';
 
 /**
  * JAR 経路の失敗を 8030 へ正規化する。
  *
- * @param reason 固定の失敗識別子（`non_https_request_uri` / `jar_signature_invalid` 等）。
+ * @param reason 固定の失敗識別子（`non_https_request_uri` / `jar_signature_invalid` 等）。Verifier へ返す
+ *               `error` 種別の対応表（`oid4vp-error-mapping.ts` の `JAR_FAILURE_ERRORS`）のキーに限る。
  * @returns `OID4VP_REQUEST_PARSE_FAILED`（8030）の `VericertsError`。
  */
-export function jarFailure(reason: string): VericertsError {
+export function jarFailure(reason: JarFailureReason): VericertsError {
   return new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, { context: { reason } });
 }

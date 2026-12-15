@@ -19,15 +19,15 @@
 
 import type { StatusReference } from '../../credential/sdjwt/sdjwt.js';
 import type { AnyCredentialSigner } from '../../credential/vc/signer.js';
-import type { VerifiableCredential } from '../../credential/vc/vc.js';
+import type { VerifiableCredential, VerifiableCredentialV2 } from '../../credential/vc/vc.js';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../prototype-safety/own-property.js';
 import type { IssueTokenOptions } from '../status-list-token.js';
 import type { StatusPurpose } from '../status-list-types.js';
 import type { StatusListManager } from '../token-status-list.js';
-import { buildCredential } from './build-vc.js';
+import { buildCredential, buildCredentialV2 } from './build-vc.js';
 import { validateImportedEntries } from './import-entries.js';
-import { type IssueOptions, resolveStatusListType } from './issue-options.js';
+import { type IssueOptions, type IssueOptionsV2, resolveStatusListType } from './issue-options.js';
 import { validateIssueInput } from './validate-issue-input.js';
 
 /** `IssuerModule` が扱う Status List の用途。 */
@@ -35,6 +35,12 @@ export type TokenStatusPurpose = Extract<StatusPurpose, 'revocation' | 'suspensi
 
 /** `status` 参照として VC に載せるリストの優先順（先に見つかったものを採用する）。 */
 const PRIMARY_PURPOSE_ORDER: readonly TokenStatusPurpose[] = ['revocation', 'suspension'];
+
+/** 1.1 の日付名のオプション（`vcdm2` では受け付けない）。 */
+const V1_DATE_OPTIONS = ['issuanceDate', 'expirationDate'] as const;
+
+/** 2.0 の日付名のオプション（`vcdm2` でないときは受け付けない）。 */
+const V2_DATE_OPTIONS = ['validFrom', 'validUntil'] as const;
 
 /** `vcId` → purpose ごとの確保済みインデックス（永続化用のスナップショット）。 */
 export interface IssuedStatusEntry {
@@ -127,6 +133,10 @@ export class IssuerModule {
    * 上書きされる。先に発行した VC のインデックスは `setTokenStatus` から辿れなくなる（＝失効
    * 操作が効かない）ため、`opts.id` は VC ごとに一意な値を渡すこと。
    *
+   * `opts.vcdm2` が `true` のときは VCDM 2.0 の形（日付は `validFrom` / `validUntil`。`IssueOptionsV2`）で
+   * 組み立てて {@link VerifiableCredentialV2} を返す。`issueCredentialV2` で `typ: vc+jwt` の VC-JWT に署名できる。
+   * 指定しない場合の出力は従来どおり（`issuanceDate` / `expirationDate`）。
+   *
    * @param holderDID VC の保持者 DID（`credentialSubject.id`）。
    * @param claims VC のクレーム（`credentialSubject` に展開する）。`id` は `holderDID` で上書きする。
    * @param opts 発行オプション（`types` / `format` / `statusListType` / `expirationDate` 等）。
@@ -134,17 +144,36 @@ export class IssuerModule {
    * @throws Holder DID の形式が不正な場合（VericertsError、code `3006`）、クレームまたは
    *         発行オプション（`evidence` / `termsOfUse` / `refreshService` 等）が Art.9 特別
    *         カテゴリ属性を含む場合（code `10607`）、`format` / `statusListType` が
-   *         受理対象外の場合（code `3002`）、Status List の容量を使い切った場合（code `3007`）。
+   *         受理対象外の場合、日付オプションの名前が形と合わない場合（`vcdm2` のとき
+   *         `issuanceDate` / `expirationDate`、`vcdm2` でないとき `validFrom` / `validUntil`。code `3002`）、
+   *         Status List の容量を使い切った場合（code `3007`）。
    */
   async issueVC(
     holderDID: string,
     claims: Readonly<Record<string, unknown>>,
-    opts: IssueOptions = {},
-  ): Promise<VerifiableCredential> {
+    opts: IssueOptionsV2,
+  ): Promise<VerifiableCredentialV2>;
+  async issueVC(
+    holderDID: string,
+    claims: Readonly<Record<string, unknown>>,
+    opts?: IssueOptions,
+  ): Promise<VerifiableCredential>;
+  async issueVC(
+    holderDID: string,
+    claims: Readonly<Record<string, unknown>>,
+    opts: IssueOptions | IssueOptionsV2 = {},
+  ): Promise<VerifiableCredential | VerifiableCredentialV2> {
     // 戻り値のスナップショットを以降で使う（元の `claims` / `opts` を読み直すと、own アクセサが
     // 2 回評価されて検査した値と VC に載る値がずれる。`validate-issue-input.ts` 参照）。
     const safe = validateIssueInput(holderDID, claims, opts);
     const statusListType = resolveStatusListType(safe.opts);
+    // 形の選択も own 読み（継承値で 2.0 の形に切り替わらない）。日付オプションの名前が形と合わない
+    // 入力は、インデックス確保（巻き戻せない）より前に 3002 で拒否する。
+    const vcdm2 = ownProperty<boolean>(safe.opts, 'vcdm2') === true;
+    const wrongDateNames = vcdm2 ? V1_DATE_OPTIONS : V2_DATE_OPTIONS;
+    if (wrongDateNames.some((name) => ownProperty<unknown>(safe.opts, name) !== undefined)) {
+      throw new VericertsError(ErrorCodes.VC_SCHEMA_INVALID);
+    }
     // `id` / `issuanceDate` は署名済み VC に載る。継承値を拾うと、これらを
     // 指定していない正当な発行でも VC の識別子と発行日が攻撃者の値で署名される。`id` は
     // Status List のインデックス対応にも使われるため、固定値に化けると失効操作が効かなくなる。
@@ -158,14 +187,26 @@ export class IssuerModule {
       ownProperty<boolean>(safe.opts, 'credentialStatus') !== false
         ? this.allocateStatus(id)
         : undefined;
+    const input = {
+      issuer: this.issuer,
+      holderDID,
+      claims: safe.claims,
+      id,
+      ...(status !== undefined ? { status } : {}),
+    };
+    if (vcdm2) {
+      return buildCredentialV2(
+        {
+          ...input,
+          validFrom: ownProperty<string>(safe.opts, 'validFrom') ?? this.now().toISOString(),
+        },
+        safe.opts,
+      );
+    }
     return buildCredential(
       {
-        issuer: this.issuer,
-        holderDID,
-        claims: safe.claims,
-        id,
+        ...input,
         issuanceDate: ownProperty<string>(safe.opts, 'issuanceDate') ?? this.now().toISOString(),
-        ...(status !== undefined ? { status } : {}),
       },
       safe.opts,
     );

@@ -31,7 +31,6 @@ export function fixture() {
   for (const name of ['lib', 'ci'])
     cpSync(path.join(sdk, 'scripts', name), path.join(root, 'scripts', name), { recursive: true });
   for (const name of [
-    'sdk-first-release',
     'sdk-ci-artifact',
     'release-plan',
     'release-readers',

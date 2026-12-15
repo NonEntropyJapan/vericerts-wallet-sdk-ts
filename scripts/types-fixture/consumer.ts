@@ -52,9 +52,17 @@ import {
   PRESENTATION_LOG_TYPE,
 } from '@vericerts/vericerts-wallet-sdk/gdpr';
 import type {
+  DelegatedKeyAgreementInput,
+  DelegatedKeyAgreementMatch,
+  DelegatedKeyInput,
+  DelegatedKeyMatch,
   DelegatedSigner,
+  DelegationControl,
+  DelegationControlBasis,
+  DereferenceBudget,
   DidResolverLike,
   PrivateKeyJwk,
+  SigningRelationship,
 } from '@vericerts/vericerts-wallet-sdk/identity';
 import * as identity from '@vericerts/vericerts-wallet-sdk/identity';
 import type { Storage } from '@vericerts/vericerts-wallet-sdk/keymanager';
@@ -142,7 +150,9 @@ const errorClass: typeof main.VericertsError = common.VericertsError;
 const keyClass: typeof main.KeyManager = keymanager.KeyManager;
 const personaClass: typeof main.PersonaManager = persona.PersonaManager;
 const failure: WellKnownJsonFailure = (reason) =>
-  new common.VericertsError(common.ErrorCodes.ISSUER_COMMUNICATION_FAILED, { context: { reason } });
+  new common.VericertsError(common.ErrorCodes.ISSUER_COMMUNICATION_FAILED, {
+    context: { reason },
+  });
 const parameterFailure: Parameters<typeof common.fetchWellKnownJson>[3] = failure;
 const reverseFailure: WellKnownJsonFailure = parameterFailure;
 void [errorClass, keyClass, personaClass, reverseFailure];
@@ -154,6 +164,43 @@ const signingTypes: [DelegatedSigner, PrivateKeyJwk] = mainSigningTypes;
 const inlineMethods: typeof main.inlineExternalMethods = identity.inlineExternalMethods;
 const requireSigner: typeof main.requireStandardSigner = credential.requireStandardSigner;
 void [signingTypes, inlineMethods, requireSigner];
+
+// 委任の検証関数 3 つと、そのオプション・戻り値の型を ./identity から名前付きで使い、メインバレルの宣言と相互に代入できることを検査する。
+const verifyKey: typeof main.verifyDelegatedKey = identity.verifyDelegatedKey;
+const verifyKeyAgreement: typeof main.verifyDelegatedKeyAgreement =
+  identity.verifyDelegatedKeyAgreement;
+const verifyControl: typeof main.verifyDelegationControl = identity.verifyDelegationControl;
+declare const delegationBasis: DelegationControlBasis;
+declare const signingRelationship: SigningRelationship;
+declare const dereferenceBudget: DereferenceBudget;
+const keyInput: DelegatedKeyInput = {
+  delegatedDid: 'did:web:corp.example',
+  controllerDid: 'did:key:zPersona',
+  relationship: signingRelationship,
+};
+const agreementInput: DelegatedKeyAgreementInput = {
+  delegatedDid: keyInput.delegatedDid,
+  controllerDid: keyInput.controllerDid,
+};
+declare const keyMatch: DelegatedKeyMatch;
+declare const agreementMatch: DelegatedKeyAgreementMatch;
+const controlOfKey: DelegationControl = keyMatch;
+const controlOfAgreement: DelegationControl = agreementMatch;
+const mainKeyMatch: main.DelegatedKeyMatch = keyMatch;
+const mainAgreementMatch: main.DelegatedKeyAgreementMatch = agreementMatch;
+const basisOfControl: DelegationControlBasis = controlOfKey.basis;
+void [
+  verifyKey,
+  verifyKeyAgreement,
+  verifyControl,
+  delegationBasis,
+  dereferenceBudget,
+  agreementInput,
+  controlOfAgreement,
+  mainKeyMatch,
+  mainAgreementMatch,
+  basisOfControl,
+];
 
 // /asset が公開する署名正規化・SIWE・EVM 形式検証の 6 名を名前付き import で代入位置に使う
 // （`import * as asset` だけでは個々の名前の欠落を tsc が検出できない）。

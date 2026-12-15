@@ -8,6 +8,7 @@
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { CertSignatureAlg } from '../../trust/etsi-tsl/index.js';
+import { jarFailure } from './jar-failure.js';
 
 /**
  * JAR JWS の `alg` → 証明書署名アルゴリズム（`trust/etsi-tsl` の `verifySignature` が解する形）。
@@ -56,4 +57,34 @@ export function certSignatureAlgOf(alg: string | undefined): CertSignatureAlg | 
 export function jwsAlgOf(header: object): string | undefined {
   const alg = ownProperty<unknown>(header, 'alg');
   return isNonBlankString(alg) ? alg : undefined;
+}
+
+/**
+ * `alg` が SDK の許可リストと（渡されていれば）Verifier metadata の双方に含まれることを確かめる。
+ *
+ * @returns 証明書署名アルゴリズム（`verifySignature` に渡す形）。
+ * @throws 許可されない `alg` の場合（8030）。
+ */
+export function requireSupportedAlg(header: object, options: object): CertSignatureAlg {
+  const alg = jwsAlgOf(header);
+  const certAlg = certSignatureAlgOf(alg);
+  if (alg === undefined || certAlg === undefined) {
+    // `alg` 欠落 / `none` / MAC / 未対応の署名方式。
+    throw jarFailure('unsupported_jar_alg');
+  }
+  const advertised = ownProperty<unknown>(options, 'requestObjectSigningAlgValuesSupported');
+  if (advertised === undefined) {
+    // 未指定 = SDK の許可リスト（`RS256` / `ES256`）だけで判定する。
+    return certAlg;
+  }
+  // **指定されたが形が不正**な場合は署名アルゴリズムが告知リストに含まれるか確認できない。ここで黙って検査を
+  // 飛ばすと「告知リストを渡したのに照合されていない」状態になり、呼び出し側は照合済みだと
+  // 思い込む（fail-open）。渡された以上は照合できなければ拒否する。
+  if (!Array.isArray(advertised) || !advertised.every((v) => typeof v === 'string')) {
+    throw jarFailure('jar_alg_not_advertised');
+  }
+  if (!advertised.includes(alg)) {
+    throw jarFailure('jar_alg_not_advertised');
+  }
+  return certAlg;
 }

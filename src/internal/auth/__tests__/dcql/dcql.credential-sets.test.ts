@@ -449,6 +449,8 @@ describe('resolveDcqlSelection: 既定と選択の検証', () => {
     const error = await failure(() => resolveDcqlSelection(unsatisfiable));
     expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(error.context).toEqual({ reason: 'no_matching_credential' });
+    // 選び方・計画が原因なので、同じ入力で再試行しても通らない。
+    expect(error.retriable).toBe(false);
   });
 
   it.each<[string, DcqlSelection]>([
@@ -493,6 +495,8 @@ describe('resolveDcqlSelection: 既定と選択の検証', () => {
     const error = await failure(() => resolveDcqlSelection(plan(), selection));
     expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(error.context).toEqual({ reason: 'selection_out_of_range' });
+    // 選び方・計画が原因なので、同じ入力で再試行しても通らない。
+    expect(error.retriable).toBe(false);
   });
 
   it.each<[string, unknown]>([
@@ -515,6 +519,8 @@ describe('resolveDcqlSelection: 既定と選択の検証', () => {
     const error = await failure(() => resolveDcqlSelection(plan(), selection as DcqlSelection));
     expect(error.code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(error.context).toEqual({ reason: 'invalid_selection' });
+    // 選び方・計画が原因なので、同じ入力で再試行しても通らない。
+    expect(error.retriable).toBe(false);
   });
 
   it('選択は own 限定で読む（Object.prototype の汚染で sets / credentials を拾わない）', () => {

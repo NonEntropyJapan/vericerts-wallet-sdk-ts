@@ -12,7 +12,7 @@
 
 import { afterEach, describe, expect, test } from 'bun:test';
 import { VericertsError } from '../../../../errors.js';
-import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import { presentEAACredential, presentPIDCredential } from '../present.js';
 import {
   buildRequestURI,

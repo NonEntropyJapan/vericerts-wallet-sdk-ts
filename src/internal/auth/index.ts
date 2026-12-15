@@ -218,6 +218,12 @@ export {
   type SdJwtPresentationInput,
   type SdJwtTemplateInput,
 } from './oid4vp/oid4vp.js';
+export type {
+  OnRequestRejected,
+  PresentationErrorCode,
+  PresentationErrorTarget,
+  RequestRejection,
+} from './oid4vp/oid4vp-error-mapping.js';
 export {
   RESPONSE_MODE_DIRECT_POST,
   RESPONSE_MODE_DIRECT_POST_JWT,
@@ -225,12 +231,17 @@ export {
   type SubmitPresentationResult,
   submitPresentation,
 } from './oid4vp/oid4vp-submit.js';
+export {
+  type SubmitPresentationErrorOptions,
+  submitPresentationError,
+} from './oid4vp/oid4vp-submit-error.js';
 export type { DcqlVpToken, VpToken } from './oid4vp/vp-token.js';
 export {
   type OID4VPPARRequest,
   type OID4VPPARResponse,
   pushAuthorizationRequestForPresentation,
 } from './oid4vp-par/index.js';
+export { processPresentationRequestV2 } from './presentation-request-v2/index.js';
 export {
   OID4VP_SCHEME,
   type PresentationRequest,
@@ -242,8 +253,10 @@ export {
   type EncodedTransactionData,
   PRESENTATION_REQUEST_V2_SPEC_VERSION,
   type PresentationRequestV2,
+  type PresentationRequestV2Extensions,
   parseTransactionDataClaim,
   parseTransactionDataQueryParam,
+  type ToPresentationRequestV2Options,
   toPresentationRequestV2,
 } from './request-v2.js';
 export {

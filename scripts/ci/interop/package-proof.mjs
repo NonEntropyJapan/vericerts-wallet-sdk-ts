@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { COMMITTED_PROJECTION } from '../../packed-consumer/source-origin.mjs';
+import { FULL_SUITE_NODE_VERSION } from '../environment.mjs';
 import { verifyInteropCases } from './case-contract.mjs';
 import { interopGroups } from './groups.mjs';
 import { inventoryInteropHarness } from './harness.mjs';
@@ -83,7 +84,7 @@ export function verifyPackageProof(
     assert.equal(actual.cwd, consumer);
     assert.equal(actual.exitCode, 0);
     if (group.runtime === 'bun') assert.equal(actual.version, bun);
-    else assert.match(actual.version, /^24\.\d+\.\d+$/);
+    else assert.match(actual.version, FULL_SUITE_NODE_VERSION);
     assert.deepEqual(actual.files, [...group.targets].sort());
     assert.equal(
       actual.leafCases,
