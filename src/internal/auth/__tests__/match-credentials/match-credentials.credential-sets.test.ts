@@ -7,12 +7,14 @@
  * - 任意集合は、満たせる選択肢を持つときだけ候補に加わる。満たせなくても全体を空にしない。任意集合のみでも成立する。
  * - どの集合の選択肢からも参照されない Query の候補は返さない。
  * - 返す候補は保持順（重複なし）で、同じ Query に複数の VC が一致すれば全件返す。
+ * - `selectMatchingCredentials` も同じ要求で同じ VC を選び、`matches` は選んだ Query のものだけを返す。
  */
 
 import { describe, expect, it } from 'bun:test';
 import type { VerifiableCredential } from '../../../credential/index.js';
 import { parseDcqlQuery } from '../../dcql/dcql.js';
 import { matchCredentialsAgainstRequest } from '../../match-credentials/index.js';
+import { selectMatchingCredentials, toQueryableFromVc } from '../../matcher.js';
 import type { PresentationRequest } from '../../request.js';
 
 function makeVc(id: string, name: string): VerifiableCredential {
@@ -144,5 +146,58 @@ describe('matchCredentialsAgainstRequest: credential_sets', () => {
       carol,
     ]);
     expect(ids(result)).toEqual(['urn:vc:alice']);
+  });
+});
+
+describe('selectMatchingCredentials: credential_sets（matchCredentialsAgainstRequest と同じ結果）', () => {
+  const held = [alice, bob, carol, makeVc('urn:vc:alice2', 'Alice')];
+
+  const scenarios: readonly [string, readonly Record<string, unknown>[]][] = [
+    ['必須集合を満たせない', [{ options: [['a', 'z']] }]],
+    ['満たせない選択肢と満たせる選択肢', [{ options: [['a', 'z'], ['b']] }]],
+    ['満たせる選択肢が複数', [{ options: [['c'], ['a']] }]],
+    ['必須集合 + 満たせる任意集合', [{ options: [['a']] }, { options: [['b']], required: false }]],
+    [
+      '必須集合 + 満たせない任意集合',
+      [{ options: [['a']] }, { options: [['z']], required: false }],
+    ],
+    ['任意集合のみで満たせない', [{ options: [['z']], required: false }]],
+    ['参照されない Query は返さない', [{ options: [['a']] }]],
+  ];
+
+  for (const [name, sets] of scenarios) {
+    it(`${name}: 選ぶ VC が一致する`, async () => {
+      const req = request(sets);
+      const expected = await matchCredentialsAgainstRequest(req, held);
+      const selected = selectMatchingCredentials(
+        req.dcqlQuery as NonNullable<PresentationRequest['dcqlQuery']>,
+        held.map((vc) => toQueryableFromVc(vc)),
+      );
+      expect(selected.matchedIndexes.map((index) => held[index]?.id)).toEqual(ids(expected));
+    });
+  }
+
+  it('matches は満たせる選択肢に含まれる Query のものだけで、claim の path も載る', () => {
+    const req = request([{ options: [['a', 'z'], ['b']] }]);
+    const { matches, matchedIndexes } = selectMatchingCredentials(
+      req.dcqlQuery as NonNullable<PresentationRequest['dcqlQuery']>,
+      held.map((vc) => toQueryableFromVc(vc)),
+    );
+    expect(matches.map((match) => [match.queryId, match.credentialId])).toEqual([
+      ['b', 'urn:vc:bob'],
+    ]);
+    expect(matches[0]?.matchedClaims).toEqual(['credentialSubject.name']);
+    expect(matches[0]?.matchedClaimPaths).toEqual([['credentialSubject', 'name']]);
+    expect(matchedIndexes).toEqual([1]);
+  });
+
+  it('必須集合を満たせなければ matches も空（他の Query に一致する VC があっても）', () => {
+    const req = request([{ options: [['a', 'z']] }]);
+    expect(
+      selectMatchingCredentials(
+        req.dcqlQuery as NonNullable<PresentationRequest['dcqlQuery']>,
+        held.map((vc) => toQueryableFromVc(vc)),
+      ),
+    ).toEqual({ matches: [], matchedIndexes: [] });
   });
 });

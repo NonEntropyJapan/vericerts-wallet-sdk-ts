@@ -44,7 +44,7 @@ function invalidOperation(): VericertsError {
  * `data` を own プロパティだけで 1 度読み、検証したスナップショットを返す（署名に載る値と検査する値を一致させる）。
  * サービスの `endpoint` は http / https の URL であること、公開される値が GDPR Art.9 属性を含まないこと。
  */
-function snapshotData(data: unknown): PlcOperationData {
+export function snapshotData(data: unknown): PlcOperationData {
   if (typeof data !== 'object' || data === null) {
     throw invalidOperation();
   }
@@ -99,7 +99,11 @@ async function signOperation(
   return { operation, signed: parsed.signed };
 }
 
-function operationBody(data: PlcOperationData, prev: string | null): Record<string, unknown> {
+/** 署名の対象になる操作（`sig` を除く）の組み立て。署名済み操作の受け入れ（`signed-operation.ts`）が期待値として再利用する。 */
+export function operationBody(
+  data: PlcOperationData,
+  prev: string | null,
+): Record<string, unknown> {
   return {
     type: 'plc_operation',
     rotationKeys: data.rotationKeys,

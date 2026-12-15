@@ -9,9 +9,12 @@
  *
  * did:pkh と did:ethr の controller 鍵は、検証メソッドが公開鍵を持たず `blockchainAccountId`（CAIP-10）だけを持つ。保持鍵が
  * secp256k1 で、そのアドレスが `blockchainAccountId` と一致すれば取り込める（署名は `alg: "ES256K-R"`。IANA の JWS alg
- * 登録外で、標準だけで署名する規則の例外）。取り込めない DID: did:plc（既定の DID Document に
- * `authentication` / `assertionMethod` が無い。atproto 署名鍵を認証用途に使うのは AT Protocol の慣行で DID Core にも
- * did:plc 仕様にも定義が無い）。いずれも `2017` になる。
+ * 登録外で、標準だけで署名する規則の例外）。
+ *
+ * did:plc は、SDK の既定の Resolver（`createDidResolver`）が `vericerts` 検証メソッド（`<did>#vericerts`）だけを
+ * `authentication` / `assertionMethod` に載せるので、wallet 認証鍵（P-256）を `addWalletKeyToDidPlcPersona` で足した DID を
+ * 取り込める。PLC は検証関係を持たず、atproto 署名鍵（`#atproto`）はどの関係にも載せない（認証用途に使うのは AT Protocol の
+ * 慣行で DID Core にも did:plc 仕様にも定義が無い）ので、`#atproto` の鍵だけを持つ DID は `2017` になる。
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
@@ -72,7 +75,7 @@ function methodOf(did: string): PersonaDidMethod {
 }
 
 /** 保持鍵（署名鍵）の公開鍵 JWK・種類・出所を解決する。鍵の指定は own 限定で読む（継承値で別の鍵に差し替わらない）。 */
-async function heldKey(deps: ImportPersonaDeps, input: ImportPersonaFromDidInput) {
+export async function heldKey(deps: ImportPersonaDeps, input: ImportPersonaFromDidInput) {
   // 鍵の指定が無い・オブジェクトでない（`undefined` / `null` / プリミティブ）なら、`ownProperty` の生の TypeError にせず 1003。
   if (typeof input.key !== 'object' || input.key === null) {
     throw new VericertsError(ErrorCodes.INVALID_PRIVATE_KEY);

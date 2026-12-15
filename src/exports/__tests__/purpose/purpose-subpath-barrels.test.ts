@@ -47,7 +47,7 @@ const exportedNames = (source: string): string[] => [
 ];
 
 describe('subpath-only barrels', () => {
-  const expectedCounts = { aa: 5, anchor: 5, common: 30, oid4vci: 32, oid4vp: 25 };
+  const expectedCounts = { aa: 5, anchor: 5, common: 30, oid4vci: 32, oid4vp: 29 };
 
   for (const name of SUBPATH_ONLY_ENTRIES) {
     test(`./${name} exports exactly the expected symbols (values + types = ${expectedCounts[name]})`, () => {

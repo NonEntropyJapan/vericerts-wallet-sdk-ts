@@ -1,6 +1,11 @@
 /** 鍵管理・DID・ストレージを統合する Wallet の実装。鍵の状態は `KeyManager` が保持し、DID Document は `Storage` に永続化する。例外やログに seed、秘密鍵、パスワード、平文を含めない。 */
 
-import type { IssueCredentialOptions, VerifiableCredential } from '../internal/credential/index.js';
+import type {
+  IssueCredentialOptions,
+  IssueCredentialV2Options,
+  VerifiableCredential,
+  VerifiableCredentialV2,
+} from '../internal/credential/index.js';
 import type {
   AbiEncoder,
   Erc1056EventSource,
@@ -187,8 +192,18 @@ export class WalletImpl extends WalletFacadeDelegates implements Wallet {
     vc: VerifiableCredential,
     keyID: string,
     opts?: IssueCredentialOptions,
+  ): Promise<string>;
+  issueCredential(
+    vc: VerifiableCredentialV2,
+    keyID: string,
+    opts: IssueCredentialV2Options,
+  ): Promise<string>;
+  issueCredential(
+    vc: VerifiableCredential | VerifiableCredentialV2,
+    keyID: string,
+    opts?: IssueCredentialOptions | IssueCredentialV2Options,
   ): Promise<string> {
-    return issueCredentialWith(this.keymanager, vc, keyID, opts);
+    return issueCredentialWith(this.keymanager, vc as VerifiableCredential, keyID, opts);
   }
   readonly verifyCredentialStrict: Wallet['verifyCredentialStrict'] = (jwt, opts) =>
     verifyCredentialWith(this.resolver, jwt, this.logger, this.metrics, this.tracer, opts);

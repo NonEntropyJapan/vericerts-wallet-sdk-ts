@@ -76,10 +76,7 @@ function expectedOrdinaryRun(actual, eventRun) {
   requireEvidence(
     same &&
       [actual.repository, actual.head_repository].every(
-        (repo) =>
-          repo?.id === repoId &&
-          repo.full_name === eventRun.head_repository.full_name &&
-          repo.private === true,
+        (repo) => repo?.id === repoId && repo.full_name === eventRun.head_repository.full_name,
       ),
     'Ordinary SDK evidence has a different workflow run or attempt',
   );
@@ -97,7 +94,7 @@ export async function verifyOrdinaryCiEvidence(event, { getJson, getPage, getByt
       positive(run.workflow_id) &&
       positive(run.run_attempt) &&
       ['success', 'failure'].includes(run.conclusion),
-    'Not a verifiable private SDK branch run',
+    'Not a verifiable canonical SDK branch run',
   );
   const api = `https://api.github.com/repos/${event.repository.full_name}/actions`;
   const path = `${api}/runs/${run.id}`;

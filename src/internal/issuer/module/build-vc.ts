@@ -11,7 +11,7 @@
 
 import { VC_TYPE, VC_V2_CONTEXT } from '../../credential/presentation/vp.js';
 import type { StatusReference } from '../../credential/sdjwt/sdjwt.js';
-import type { VerifiableCredential } from '../../credential/vc/vc.js';
+import type { VerifiableCredential, VerifiableCredentialV2 } from '../../credential/vc/vc.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { IssueOptions } from './issue-options.js';
 import type { NormalizedClaims, NormalizedIssueOptions } from './normalized-issue-input.js';
@@ -62,13 +62,82 @@ export function buildCredential(
   input: BuildCredentialInput,
   opts: NormalizedIssueOptions,
 ): VerifiableCredential {
+  const expirationDate = ownProperty<string>(opts, 'expirationDate');
+  return {
+    ...baseMembers(input, opts),
+    issuanceDate: input.issuanceDate,
+    id: input.id,
+    ...(expirationDate !== undefined ? { expirationDate } : {}),
+    ...optionalMembers(input, opts),
+  };
+}
+
+/** `buildCredentialV2` の入力（日付が `validFrom`）。 */
+export interface BuildCredentialV2Input extends Omit<BuildCredentialInput, 'issuanceDate'> {
+  /** 開始日時（ISO 8601）。 */
+  readonly validFrom: string;
+}
+
+/**
+ * `IssueOptions` と確定済み値から VCDM 2.0 の VC 本体を組み立てる（日付は `validFrom` / `validUntil`）。
+ *
+ * メンバの写像は {@link buildCredential} と同じで、日付の名前だけが違う（`issuanceDate` → `validFrom`、
+ * `expirationDate` → `validUntil`）。`validUntil` は `opts.validUntil`。
+ *
+ * @param input issuer / holderDID / claims / id / validFrom / status。
+ * @param opts 正規化済みの発行オプション（`normalizeIssueOptions` の戻り値）。
+ * @returns 組み立てた VCDM 2.0 の VC 本体。
+ */
+export function buildCredentialV2(
+  input: BuildCredentialV2Input,
+  opts: NormalizedIssueOptions,
+): VerifiableCredentialV2 {
+  const validUntil = ownProperty<string>(opts, 'validUntil');
+  return {
+    ...baseMembers(input, opts),
+    validFrom: input.validFrom,
+    id: input.id,
+    ...(validUntil !== undefined ? { validUntil } : {}),
+    ...optionalMembers(input, opts),
+  };
+}
+
+/** 1.1 / 2.0 に共通の先頭メンバ（日付・`id` より前に並べる）。 */
+function baseMembers(
+  input: Pick<BuildCredentialInput, 'issuer' | 'holderDID' | 'claims'>,
+  opts: NormalizedIssueOptions,
+): Pick<VerifiableCredential, '@context' | 'type' | 'issuer' | 'credentialSubject'> {
+  const types = ownProperty<readonly string[]>(opts, 'types');
+  // ブランドは型だけの存在なので実行時のキーには現れない。スプレッド結果の型からも落とすため、
+  // 展開前に素の記録型へ広げる（キャストは使わない）。
+  const claims: Readonly<Record<string, unknown>> = input.claims;
+  return {
+    '@context': [VC_V2_CONTEXT],
+    type: [VC_TYPE, ...(types ?? [])],
+    issuer: input.issuer,
+    credentialSubject: { ...claims, id: input.holderDID },
+  };
+}
+
+/** 1.1 / 2.0 に共通の、指定されたときだけ生やす後続メンバ。 */
+function optionalMembers(
+  input: Pick<BuildCredentialInput, 'status'>,
+  opts: NormalizedIssueOptions,
+): Pick<
+  VerifiableCredential,
+  | 'status'
+  | 'credentialSchema'
+  | 'refreshService'
+  | 'evidence'
+  | 'termsOfUse'
+  | 'derivedFrom'
+  | 'revocationPropagation'
+> {
   // 任意プロパティは自身のプロパティに限って読む。ここで組み立てた VC はそのまま
   // Issuer に署名されるため、継承値を拾うと、その項目を**省略した**正当な発行でも汚染値が
-  // **署名済み VC** に載る（`expirationDate` = 攻撃者の有効期限、`refreshService` = 攻撃者の
+  // **署名済み VC** に載る（`refreshService` = 攻撃者の
   // 更新エンドポイント、`termsOfUse` / `evidence` = 偽の利用条件・発行根拠、
   // `revocationPropagation` = 失効伝搬ポリシーの緩和）。
-  const types = ownProperty<readonly string[]>(opts, 'types');
-  const expirationDate = ownProperty<string>(opts, 'expirationDate');
   const credentialSchema = ownProperty<string>(opts, 'credentialSchema');
   const refreshService = ownProperty<IssueOptions['refreshService']>(opts, 'refreshService');
   const status = ownProperty<StatusReference>(input, 'status');
@@ -79,17 +148,7 @@ export function buildCredential(
     opts,
     'revocationPropagation',
   );
-  // ブランドは型だけの存在なので実行時のキーには現れない。スプレッド結果の型からも落とすため、
-  // 展開前に素の記録型へ広げる（キャストは使わない）。
-  const claims: Readonly<Record<string, unknown>> = input.claims;
   return {
-    '@context': [VC_V2_CONTEXT],
-    type: [VC_TYPE, ...(types ?? [])],
-    issuer: input.issuer,
-    credentialSubject: { ...claims, id: input.holderDID },
-    issuanceDate: input.issuanceDate,
-    id: input.id,
-    ...(expirationDate !== undefined ? { expirationDate } : {}),
     ...(status !== undefined ? { status } : {}),
     ...(credentialSchema !== undefined
       ? { credentialSchema: { id: credentialSchema, type: 'JsonSchema' } }
