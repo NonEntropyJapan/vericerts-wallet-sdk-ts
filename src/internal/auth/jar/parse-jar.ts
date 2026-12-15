@@ -53,7 +53,7 @@ function asObjectClaim(value: unknown): Record<string, unknown> | undefined {
  * @throws 形式不正 / 必須パラメータ欠落 / DCQL 構文エラー時（VericertsError、code `8030`）。
  */
 export function parseJarRequest(jarJwt: string): PresentationRequest {
-  return parseJarClaims(jarJwt, undefined, undefined);
+  return parseJarClaims(jarJwt, undefined, undefined, undefined);
 }
 
 /**
@@ -66,6 +66,7 @@ export function parseJarRequest(jarJwt: string): PresentationRequest {
  *
  * `rpAuthorizedScope` は署名検証で leaf を TSL 層で信頼できたときの RP Access Certificate の認可スコープ
  * で、`PresentationRequest.rpAuthorizedScope` へそのまま載せる。署名未検証の入口はこれを作れない。
+ * 署名検証を通った `jarJwt` 自体も `PresentationRequest.requestObject` へ載せる（`PresentationRequestV2.request` 用）。
  *
  * @param jarJwt 署名検証済みの JAR JWT。
  * @param verifier 署名検証が返した Verifier 識別情報（URL 型 `client_id` の要求では `undefined`）。
@@ -76,13 +77,14 @@ export function parseVerifiedJarRequest(
   verifier: VerifierIdentification | undefined,
   rpAuthorizedScope?: RpAuthorizedScope,
 ): PresentationRequest {
-  return parseJarClaims(jarJwt, verifier, rpAuthorizedScope);
+  return parseJarClaims(jarJwt, verifier, rpAuthorizedScope, jarJwt);
 }
 
 function parseJarClaims(
   jarJwt: string,
   verifier: VerifierIdentification | undefined,
   rpAuthorizedScope: RpAuthorizedScope | undefined,
+  requestObject: string | undefined,
 ): PresentationRequest {
   let payload: Record<string, unknown>;
   try {
@@ -124,5 +126,6 @@ function parseJarClaims(
     purpose: claim('purpose'),
     ...(verifier !== undefined ? { verifier } : {}),
     ...(rpAuthorizedScope !== undefined ? { rpAuthorizedScope } : {}),
+    ...(requestObject !== undefined ? { requestObject } : {}),
   });
 }
