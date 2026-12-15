@@ -1020,6 +1020,30 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   assert.equal(rotated.action, 'checkpoint-candidate');
   assert.equal(rotated.checkpoint.runId, 21);
   assert.deepEqual(rotated.checkpoint.confirmed, [previous.receipt]);
+  // A newer pull request run is only counted: the next anchor stays the reviewed run, and an
+  // excluded run never carries evidence of a send.
+  const excluded = {
+    runId: 22,
+    number: 4,
+    attempt: 2,
+    createdAt: rows[1].createdAt + 1,
+    status: 'in_progress',
+    release: false,
+    send: 'not-started',
+  };
+  const withPull = { ...history, newestNumber: 4, runs: [...rows, excluded] };
+  const pulled = await prepareHostedReleaseCheckpoint({
+    ...checkpointPorts,
+    readHistory: () => withPull,
+  });
+  assert.equal(pulled.action, 'checkpoint-candidate');
+  assert.equal(pulled.checkpoint.runId, 21);
+  assert.equal(pulled.checkpoint.number, 3);
+  const hidden = { ...withPull, runs: [...rows, { ...excluded, send: 'attempted' }] };
+  assert.deepEqual(
+    await prepareHostedReleaseCheckpoint({ ...checkpointPorts, readHistory: () => hidden }),
+    { action: 'manual-review', reason: 'history-unavailable-or-incomplete' },
+  );
   const reviewedTag = 'refs/tags/v0.2.0';
   const proofOfTag = {
     ...previous.receipt,

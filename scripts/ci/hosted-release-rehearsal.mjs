@@ -140,6 +140,7 @@ function checkedHistory(history, checkpoint, current, intent, confirmed) {
         (run.policyDigest !== checkpoint.policyDigest ||
           run.checked !== true ||
           run.attempt !== 1)) ||
+      (!publishing && run.send !== 'not-started') ||
       !positive(run.createdAt) ||
       run.createdAt < history.retainedFrom ||
       !['queued', 'completed', 'in_progress'].includes(run.status) ||
@@ -267,7 +268,11 @@ export async function prepareHostedReleaseCheckpoint({ checkpoint, readHistory, 
   const history = structuredClone(await readHistory());
   const reconciled = await reconcileHostedReleaseHistory({ history, checkpoint, readRegistry });
   if (reconciled.action !== 'reconciled') return reconciled;
-  const anchor = history.runs.find((row) => row.number === history.newestNumber);
+  // The next anchor is the newest run that was reviewed. A newer pull request or
+  // fork run is not reviewed, can stay unfinished, and may later be deleted.
+  const anchor = history.runs
+    .filter((row) => row.release !== false)
+    .reduce((newest, row) => (row.number > newest.number ? row : newest));
   if (anchor.number <= checkpoint.number) return { action: 'noop', reason: 'checkpoint-current' };
   const next = {
     ...checkpoint,
