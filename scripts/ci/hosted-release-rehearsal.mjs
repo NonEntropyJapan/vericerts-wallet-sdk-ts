@@ -129,15 +129,19 @@ function checkedHistory(history, checkpoint, current, intent, confirmed) {
     return null;
   const ids = new Set();
   for (const [index, run] of sorted.entries()) {
+    // A run that cannot reach a publisher (pull request, fork) is only counted:
+    // it has no policy or attempt to review, and it never blocks a release.
+    const publishing = run.release !== false;
     if (
       run.number !== checkpoint.number + index ||
       !positive(run.runId) ||
       ids.has(run.runId) ||
-      run.policyDigest !== checkpoint.policyDigest ||
-      run.checked !== true ||
+      (publishing &&
+        (run.policyDigest !== checkpoint.policyDigest ||
+          run.checked !== true ||
+          run.attempt !== 1)) ||
       !positive(run.createdAt) ||
       run.createdAt < history.retainedFrom ||
-      run.attempt !== 1 ||
       !['queued', 'completed', 'in_progress'].includes(run.status) ||
       !['not-started', 'attempted'].includes(run.send) ||
       (run.send === 'attempted' && run.status !== 'completed')
@@ -145,7 +149,8 @@ function checkedHistory(history, checkpoint, current, intent, confirmed) {
       return null;
     ids.add(run.runId);
   }
-  if (!current) return sorted;
+  const publishing = sorted.filter((run) => run.release !== false);
+  if (!current) return publishing;
   const own = sorted.find((run) => run.runId === current.runId);
   if (
     own?.number !== current.number ||
@@ -155,7 +160,7 @@ function checkedHistory(history, checkpoint, current, intent, confirmed) {
     !isDeepStrictEqual(own.intent, intent)
   )
     return null;
-  return sorted.filter((run) => run !== own);
+  return publishing.filter((run) => run !== own);
 }
 
 export async function reconcileHostedReleaseHistory({

@@ -537,6 +537,58 @@ test('the actual Actions history adapter proves a contiguous interval and identi
   });
   assert.equal(tagged.plan.version, '0.2.0');
   assert.ok(requests.every((url) => !url.endsWith('/47348026043')));
+
+  // Pull request and fork runs sit in the interval, but only protected release pushes carry a
+  // policy digest. Their head SHAs have none (one is not even in the source), they may be a
+  // re-run, and an unfinished one must not hold the release.
+  writeFileSync(join(source, workflow), 'unreviewed workflow\n');
+  const unreviewed = snapshot(source, 'Unreviewed workflow');
+  assert.notEqual(approvedPolicyDigest(source, unreviewed), config.policyDigest);
+  const pullRequest = {
+    ...row,
+    id: 22,
+    run_number: 4,
+    event: 'pull_request',
+    head_branch: 'feature',
+    head_sha: unreviewed,
+    run_attempt: 2,
+    status: 'in_progress',
+    created_at: iso(1),
+  };
+  const fork = {
+    ...row,
+    id: 23,
+    run_number: 5,
+    event: 'pull_request',
+    head_branch: 'main',
+    head_repository: { full_name: 'someone/vericerts-wallet-sdk-ts', id: 7 },
+    head_sha: 'b'.repeat(40),
+    status: 'queued',
+    created_at: iso(2),
+  };
+  const withPulls = adapter([fork, pullRequest, current, anchor]);
+  const pulled = await withPulls.readHistory();
+  assert.equal(pulled.newestNumber, 5);
+  assert.equal(pulled.runs.length, 4);
+  const plannedWithPulls = await createContinuousPlan({
+    ...planFixture({ kind: 'tag', version: '0.2.0', target: head }),
+    ...withPulls,
+    checkpoint: config,
+  });
+  assert.equal(plannedWithPulls.plan.version, '0.2.0');
+  // A hole in the numbers is still an incomplete history.
+  await assert.rejects(adapter([fork, current, anchor]).readHistory(), /Incomplete or stale/);
+  // A push to a protected release ref without the approved digest still fails, for each ref kind.
+  for (const head_branch of ['main', 'develop', 'v0.3.0'])
+    await assert.rejects(
+      adapter([
+        current,
+        anchor,
+        { ...pullRequest, event: 'push', head_branch, run_attempt: 1 },
+      ]).readHistory(),
+      /unreviewed policy or attempt/,
+    );
+
   writeFileSync(join(source, workflow), 'jobs:\n  continuous-publish:\n    if: false\n');
   const reviewedPublisher = snapshot(source, 'Reviewed sender shape');
   const nextConfig = { ...config, policyDigest: approvedPolicyDigest(source, reviewedPublisher) };

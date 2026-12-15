@@ -248,6 +248,15 @@ export async function createContinuousPlan({
   return plan.action === 'plan' ? { plan, input, run } : plan;
 }
 
+// Only a push to a protected release branch or to a stable release tag can reach
+// the publishing jobs. Pull request runs (including forks) and everything else
+// are listed to keep the run numbers contiguous, but carry no policy to review.
+const releasePush = (row) =>
+  row.event === 'push' &&
+  (row.head_branch === 'main' ||
+    row.head_branch === 'develop' ||
+    stableTag.test(`refs/tags/${row.head_branch}`));
+
 export function createActionsHistory({ transport, run, checkpoint, source, readCompletedPublish }) {
   const policySha = run?.sha ?? git(source, ['rev-parse', 'HEAD']).trim();
   const definitionSource = git(source, ['show', `${policySha}:${workflow}`]);
@@ -295,16 +304,30 @@ export function createActionsHistory({ transport, run, checkpoint, source, readC
           Date.parse(row.created_at) === checkpoint.createdAt
         )
           continue;
+        const release = row.id === run?.runId || releasePush(row);
         if (
           row.path !== workflow ||
           row.workflow_id !== definition.id ||
           !canonical(row.repository) ||
           !validRevision(row.head_sha) ||
           !positive(row.run_number) ||
-          row.run_attempt !== 1 ||
-          approvedPolicyDigest(source, row.head_sha) !== checkpoint.policyDigest
+          (release &&
+            (row.run_attempt !== 1 ||
+              approvedPolicyDigest(source, row.head_sha) !== checkpoint.policyDigest))
         )
           throw new Error('SDK run history includes an unreviewed policy or attempt');
+        if (!release) {
+          runs.push({
+            runId: row.id,
+            number: row.run_number,
+            attempt: row.run_attempt,
+            createdAt: Date.parse(row.created_at),
+            status: row.status,
+            release: false,
+            send: 'not-started',
+          });
+          continue;
+        }
         if (
           row.event === 'push' &&
           row.head_branch === 'main' &&

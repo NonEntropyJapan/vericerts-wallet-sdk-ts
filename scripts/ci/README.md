@@ -291,7 +291,9 @@ then sends the verified tarball through npm Trusted Publishing
 set, and, for main and tags, `SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED` or
 `SDK_CONTINUOUS_PUBLISH_TAG_ENABLED` is `true`. The checkpoint pins the 0.1.2
 baseline and the policy digest of `ci.yml` and `scripts/` at the anchor run, and
-runs after it must carry the same digest. A version that npm has but this
+`push` runs after it on `main`, `develop` and stable release tags must carry the
+same digest (pull request and fork runs are counted but not checked, and never
+block a release). A version that npm has but this
 workflow did not publish (for example one released with `sdk-release.yml` after
 the anchor) is not in the ledger: planning stops with `manual-review`
 (`unreconciled-registry-change`), publishes nothing and fails the planning job.
