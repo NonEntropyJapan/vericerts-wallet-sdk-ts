@@ -10,6 +10,10 @@ export const ACCOUNT_PROTOCOL_ERROR_CODES = {
   /** DIDベース SIOPv2 Authorization Request のパース失敗（4001）/ RP 登録情報の検証失敗（4002）。 */
   SIOPV2_REQUEST_PARSE_FAILED: '4001',
   RP_REGISTRATION_INVALID: '4002',
+  /** `processPresentationRequestV2`: PresentationRequestV2 としての構造不正（4005）/ JAR の署名・信頼検証失敗（4006）/ 未対応 `spec_version`（4007）。 */
+  PRES_REQ_V2_SCHEMA_INVALID: '4005',
+  JAR_SIGNATURE_INVALID: '4006',
+  PRES_REQ_SPEC_VERSION_UNSUPPORTED: '4007',
   /** nonce リプレイ検知（4010）/ TTL 超過（4011）/ aud・client_id バインド不一致（4012）/ 形式不正・エントロピー不足（4013）。 */
   REPLAY_DETECTED: '4010',
   NONCE_EXPIRED: '4011',

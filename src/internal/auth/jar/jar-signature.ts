@@ -55,12 +55,9 @@ import { decodeCompactJwsOrThrow } from '../../credential/vc/jws.js';
 import { ErrorCodes } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { ArfTrustAnchorSet } from '../../trust/arf/index.js';
-import {
-  type CertSignatureAlg,
-  parseCertificate,
-  type QtspServiceCertificate,
-} from '../../trust/etsi-tsl/index.js';
+import { parseCertificate, type QtspServiceCertificate } from '../../trust/etsi-tsl/index.js';
 import { verifySignature } from '../../trust/etsi-tsl/verify.js';
+import type { RpAuthorizedScope } from '../../trust/rp-access/index.js';
 import { extractX5cChain } from '../../trust/x509/index.js';
 import type { VerifierIdentification } from '../request-common.js';
 import { jarFailure } from './jar-failure.js';
@@ -68,7 +65,7 @@ import { requireIdentityBinding } from './jar-identity-binding.js';
 import { requireRequestObjectValidity } from './jar-request-validity.js';
 import type { JarFederationTrustAnchorOption } from './jar-trust-evaluation.js';
 import { requireTrustedSigner } from './jar-trust-evaluation.js';
-import { certSignatureAlgOf, jwsAlgOf } from './jar-x5c.js';
+import { requireSupportedAlg } from './jar-x5c.js';
 import {
   isX509HashClientId,
   requireX509HashBinding,
@@ -188,36 +185,6 @@ function hasAnyJarTrustSource(options: object): boolean {
 }
 
 /**
- * `alg` が SDK の許可リストと（渡されていれば）Verifier metadata の双方に含まれることを確かめる。
- *
- * @returns 証明書署名アルゴリズム（`verifySignature` に渡す形）。
- * @throws 許可されない `alg` の場合（8030）。
- */
-function requireSupportedAlg(header: object, options: object): CertSignatureAlg {
-  const alg = jwsAlgOf(header);
-  const certAlg = certSignatureAlgOf(alg);
-  if (alg === undefined || certAlg === undefined) {
-    // `alg` 欠落 / `none` / MAC / 未対応の署名方式。
-    throw jarFailure('unsupported_jar_alg');
-  }
-  const advertised = ownProperty<unknown>(options, 'requestObjectSigningAlgValuesSupported');
-  if (advertised === undefined) {
-    // 未指定 = SDK の許可リスト（`RS256` / `ES256`）だけで判定する。
-    return certAlg;
-  }
-  // **指定されたが形が不正**な場合は署名アルゴリズムが告知リストに含まれるか確認できない。ここで黙って検査を
-  // 飛ばすと「告知リストを渡したのに照合されていない」状態になり、呼び出し側は照合済みだと
-  // 思い込む（fail-open）。渡された以上は照合できなければ拒否する。
-  if (!Array.isArray(advertised) || !advertised.every((v) => typeof v === 'string')) {
-    throw jarFailure('jar_alg_not_advertised');
-  }
-  if (!advertised.includes(alg)) {
-    throw jarFailure('jar_alg_not_advertised');
-  }
-  return certAlg;
-}
-
-/**
  * 取得した JAR Request Object（コンパクト JWS）の署名と発行者同一性を検証する。
  *
  * 検証を通った場合のみ戻る（戻り値は無い）。`PresentationRequest` への正規化は呼び出し側
@@ -240,18 +207,29 @@ function requireSupportedAlg(header: object, options: object): CertSignatureAlg 
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
 export async function verifyJarSignature(jarJwt: string, options: JarTrustOptions): Promise<void> {
-  await verifyJarSignatureIdentifyingVerifier(jarJwt, options);
+  await verifyJarSignatureOutcome(jarJwt, options);
+}
+
+/** 署名検証を通った Request Object から得られる、署名者の検証済み情報。 */
+export interface JarSignatureOutcome {
+  /** `x509_hash` 要求の Verifier 識別情報（URL 型 `client_id` の要求では無い）。 */
+  readonly verifier?: VerifierIdentification;
+  /**
+   * leaf を TSL 層で信頼できた（RP Access Certificate として検証できた）ときの認可スコープ。
+   * OIDF / ARF 層のみで信頼した要求には無い（そこから RP Access Certificate は取れない）。
+   */
+  readonly rpAuthorizedScope?: RpAuthorizedScope;
 }
 
 /**
- * `verifyJarSignature` の実体。`x509_hash` 要求では署名検証済みの Verifier 識別情報を返す
- * （URL 型 `client_id` の要求では `undefined`）。`fetchJAR` が `parseVerifiedJarRequest` へ渡す。
+ * `verifyJarSignature` の実体。署名検証済みの Verifier 識別情報（`x509_hash` 要求のみ）と、TSL 層で
+ * 信頼できた leaf の認可スコープを返す。`fetchJAR` が `parseVerifiedJarRequest` へ渡す。
  * 公開 API ではない。
  */
-export async function verifyJarSignatureIdentifyingVerifier(
+export async function verifyJarSignatureOutcome(
   jarJwt: string,
   options: JarTrustOptions,
-): Promise<VerifierIdentification | undefined> {
+): Promise<JarSignatureOutcome> {
   const anchors = requireJarTrustAnchors(options);
   // 非有限 `now`（NaN / Infinity）は下流の各層（Trust Anchor 評価・RP Cert・Request Object 有効期間）で
   // 扱いが食い違い、素の RangeError が漏れる。入口で 1 度だけ弾き 8030 に揃える。
@@ -270,7 +248,12 @@ export async function verifyJarSignatureIdentifyingVerifier(
   const x509Hash = isX509HashClientId(clientId)
     ? await requireX509HashBinding(clientId, decoded.payload, chain, anchors, options)
     : undefined;
-  await requireTrustedSigner(chain.leafDer, chain.intermediatesDer, anchors, options);
+  const rpAuthorizedScope = await requireTrustedSigner(
+    chain.leafDer,
+    chain.intermediatesDer,
+    anchors,
+    options,
+  );
   let spki: Uint8Array;
   try {
     spki = parseCertificate(chain.leafDer).spki;
@@ -294,7 +277,10 @@ export async function verifyJarSignatureIdentifyingVerifier(
     requireIdentityBinding(decoded.payload, chain.leafDer, options);
   }
   requireRequestObjectValidity(decoded.header, decoded.payload, options);
-  return x509Hash === undefined
-    ? undefined
-    : x509HashVerifierIdentification(x509Hash, chain.leafDer);
+  return {
+    ...(x509Hash !== undefined
+      ? { verifier: x509HashVerifierIdentification(x509Hash, chain.leafDer) }
+      : {}),
+    ...(rpAuthorizedScope !== undefined ? { rpAuthorizedScope } : {}),
+  };
 }

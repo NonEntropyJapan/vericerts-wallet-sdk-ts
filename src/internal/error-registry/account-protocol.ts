@@ -14,6 +14,19 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // 必要なため同様に再試行不可。
   '4001': { category: 'nonce', retriable: false, message: 'SIOPv2 リクエストのパース失敗' },
   '4002': { category: 'nonce', retriable: false, message: 'RP 登録情報の検証失敗' },
+  // `processPresentationRequestV2` が `parsePresentationRequest` の 8030 を `context.reason` で割り当て直す。
+  // いずれも同じ提示要求を取り直しても解決しない（Verifier の要求そのものの不備）ため再試行不可。
+  '4005': {
+    category: 'nonce',
+    retriable: false,
+    message: 'PresentationRequestV2 の構造が不正です',
+  },
+  '4006': { category: 'nonce', retriable: false, message: 'JAR の署名・信頼の検証に失敗しました' },
+  '4007': {
+    category: 'nonce',
+    retriable: false,
+    message: '未対応の spec_version です',
+  },
   // nonce / replay 検知。いずれも同一入力の再送では解決しないため再試行不可。
   // 4011 / 4014 は「新しい nonce の取得」「端末時刻の同期」という別入力での再実行が必要で、
   // retriable=true（同一リクエストの再送で解決し得る）には当たらない。
@@ -184,6 +197,9 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // （非公開ホスト・非 https・userinfo つき）ことを表す。送信は済んでおり（`context.presentation: "submitted"`）、
   // 再送しても nonce 消費済みで同じ応答が返るだけなので、投げる側が `retriable: false`（`VericertsErrorOptions`
   // のインスタンス単位の上書き）を渡す。呼び出し側は再試行せず `redirect_uri` に遷移しない。
+  // もう一つの例外: `context.reason` が `selection_out_of_range` / `invalid_selection` / `no_matching_credential`
+  // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）は、同じ入力で再試行しても通らないので
+  // 同じく `retriable: false` で投げる。
   '8035': {
     category: 'protocol',
     retriable: true,

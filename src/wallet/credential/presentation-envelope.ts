@@ -21,7 +21,7 @@ import { ErrorCodes, VericertsError } from '../../internal/errors.js';
 import type { Resolver } from '../../internal/identity/resolver.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
 import { ownProperty } from '../../internal/prototype-safety/own-property.js';
-import { resolveIssuerVerifierKey } from '../issuer-key.js';
+import { readVerificationTime, resolveIssuerVerifierKey } from '../issuer-key.js';
 import type { PresentationBinding } from '../presentation/index.js';
 import { recordNonceReplayIfDetected } from './observability.js';
 import { assertReplayInputsComplete } from './replay-opt-in.js';
@@ -61,15 +61,19 @@ export async function resolvePresentationEnvelope(
   metrics: Metrics,
   opts?: VerifyPresentationFacadeOptions,
 ): Promise<ResolvedPresentationEnvelope> {
+  // `verificationTime` は呼び出し側が明示した値だけを own 限定で読み、holder の解決より前に検証する（不正は 2001）。
+  // この値は内包 VC の発行者鍵の解決（`attachCredentialResults`）にだけ使い、holder の解決には使わない。
+  const o: object = opts ?? {};
+  readVerificationTime(o);
   // VP の署名は holder の本人認証なので `authentication` で鍵を解決する。`assertionMethod` 専用の
   // 委任鍵（did:ethr `veriKey` 等）で署名した VP を holder として受理しない。内包 VC の発行者鍵は別経路。
+  // holder は常に現在時点で解決する（`verificationTime` は渡さない）。
   const key = await resolveIssuerVerifierKey(resolver, jwt, 'authentication');
   // 任意プロパティは自身のプロパティに限って読む。分割代入・`opts?.x` は
   // プロトタイプ鎖を辿るため、`nonceStore` / `nonceContext` を**渡していない**正当な呼び出しでも
   // 汚染値が揃って replay 検知が攻撃者提供のストアへ委譲される（seen-nonce の記録先が攻撃者側に
   // なるため、再提示が「初回」と判定される）。時刻・スキュー・窓の各オプションも同じ経路で
   // 継承値が有効期限・リプレイ窓の評価を緩めるため、同じ読み方に揃える。
-  const o: object = opts ?? {};
   const nonceStore = ownProperty<NonNullable<VerifyPresentationFacadeOptions['nonceStore']>>(
     o,
     'nonceStore',
