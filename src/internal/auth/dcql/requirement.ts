@@ -337,9 +337,12 @@ export interface MatchedClaims {
  * 一致した要件はそのクレームをすべて満たしているので、一覧は要件と組だけで決まりクレデンシャルに依存しない。
  * 一致のたびに連結文字列を確保しない（保有数 H に比例して増えない）よう、要件・組ごとに 1 度だけ作って
  * その全一致で共有する（変更不能）。
+ *
+ * `claim_sets` の各 `id` を `claims` から `find` で引くため、組の長さ × `claims` の件数（比較の上限）を予算に計上する。
  */
 export function matchedClaimPaths(
   requirement: DcqlCredential,
+  budget: WorkBudget,
   claimSetIndex?: number,
 ): MatchedClaims {
   const claims = ownProperty<readonly DcqlClaim[]>(requirement, 'claims') ?? [];
@@ -348,6 +351,7 @@ export function matchedClaimPaths(
     const set = (ownProperty<readonly (readonly string[])[]>(requirement, 'claim_sets') ?? [])[
       claimSetIndex
     ];
+    chargeDcqlWork(budget, (set ?? []).length * claims.length);
     const seen = new Set<string>();
     adopted = (set ?? []).flatMap((id) => {
       const claim = claims.find((candidate) => ownProperty<string>(candidate, 'id') === id);

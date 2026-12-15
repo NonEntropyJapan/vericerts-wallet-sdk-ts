@@ -10,6 +10,8 @@
  * - `external-methods.ts`: 検証関係が参照する他 DID の検証メソッドの解決。
  * - `did-document-export.ts`: DID Core 文書・did:web `did.json` の書き出し（書き込みなし）。
  * - `import-persona.ts`: 既存 DID をペルソナとして取り込む。
+ * - `plc-wallet-key.ts`: did:plc に wallet 認証鍵（`#vericerts`）を足してペルソナとして保存する。
+ * - `plc-create-persona.ts`: did:plc を wallet 認証鍵つきで新規作成してペルソナとして保存する。
  */
 
 export { requireStandardSigner } from '../vc/signer.js';
@@ -58,6 +60,14 @@ export {
 } from './key-binding.js';
 export type { PersonaSigner, PersonaSignerOptions } from './persona-signer.js';
 export { didKeyKid, personaKid, resolvePersonaSigner } from './persona-signer.js';
+export type {
+  CreatePlcPersonaApprovalRequest,
+  CreatePlcPersonaInput,
+  CreatePlcPersonaResult,
+} from './plc-create-persona.js';
+export { createPlcPersona } from './plc-create-persona.js';
+export type { AddWalletKeyToDidPlcPersonaInput } from './plc-wallet-key.js';
+export { addWalletKeyToDidPlcPersona, importPlcWalletPersona } from './plc-wallet-key.js';
 export { algForPublicKeyJwk, samePublicKeyJwk } from './public-key-jwk.js';
 export type { VerifiedSignedMessage, VerifyMessageOptions } from './sign-message.js';
 export { signMessageJws, verifyMessageJws } from './sign-message.js';
