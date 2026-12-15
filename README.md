@@ -148,6 +148,73 @@ For a VC (`verifyCredentialStrict` / `verifyCredential`) or an SD-JWT VC (`verif
 - **did:ebsi issuers.** Today only did:ebsi resolves at a given time (the DID Document valid at that time). For other DID methods the value is validated but the key is resolved at the current time. A DID method referenced from the issuer's verification relationships is also resolved at the current time. Without `verificationTime`, resolution is unchanged.
 - **A malformed value is `2001`** (`context.reason: "invalid_verification_time"`), rejected before any DID is resolved, for every DID method. `verifyPresentationEnvelopeStrict`, `verifyCredentialStrict` and `verifySdJwt` throw it; `verifyPresentation` and `verifyCredential` return `{ valid: false, errors }` with `code: 2001` (and `presentationValid: false` for a VP).
 
+## Add a wallet key to a did:plc
+
+`addWalletKeyToDidPlc` and `addWalletKeyToDidPlcPersona` (from `@vericerts/vericerts-wallet-sdk/identity` and the main entry) add a P-256 wallet authentication key to an existing did:plc as the verification method `<did>#vericerts` (`verificationMethods.vericerts` in the PLC state). Use that key to sign and verify VCs, VPs and messages as the did:plc.
+
+- The key is referenced from both `authentication` and `assertionMethod`. `createDidResolver` / `createWallet` grant these two relationships to `vericerts` only: the `#atproto` signing key is on no verification relationship, and a did:plc that has only an `#atproto` key is still rejected (`2017`) when imported.
+- The key must not be one of the DID's `rotationKeys` (`2001`, `context.reason: plc_wallet_key_is_rotation_key`). A PLC operation is never signed with the wallet key. The wallet key must be P-256 (`1030` otherwise).
+- Calling again with the same key is idempotent: nothing is written, the result is `status: 'unchanged'`, and the DID is re-resolved to confirm the key. A different key already under `vericerts` is rejected (`2001`, `context.reason: plc_wallet_key_conflict`).
+
+### `addWalletKeyToDidPlc`
+
+```ts
+import { addWalletKeyToDidPlc } from '@vericerts/vericerts-wallet-sdk/identity';
+
+const result = await addWalletKeyToDidPlc({
+  did, // did:plc:...
+  walletPublicKeyJwk, // P-256 public key JWK
+  approve: async (request) => askUser(request), // must return exactly `true`
+  sign: { signer, signerKey }, // or { signOperation }, see below
+  // directoryUrl: 'https://plc.directory' (default; https only), fetchFn
+});
+// result: { did, kid: `${did}#vericerts`, status: 'added' | 'unchanged', operation? }
+```
+
+The write happens last, after every check has passed:
+
+1. The audit log is verified and `prev` and the current state are taken from its tip. The unverified `/data` is never used.
+2. The wallet key is checked against `rotationKeys` and any existing `vericerts` entry (above).
+3. `approve(request)` is called with the before / after state, the key's `did:key` and fingerprint, the relationships, and `recoveryWindowMs` (72 hours: until then a higher-priority rotation key can still undo the update; signatures made with the new key are valid in the meantime). Anything other than `true` fails with `2006` (`context.reason: plc_approval_denied`), and nothing is signed or sent. `approve` is not called when the result is `unchanged`.
+4. The operation is signed (below), submitted to the directory, and the DID is re-resolved. The call succeeds only if `<did>#vericerts` carries the key and is referenced from both `authentication` and `assertionMethod`; otherwise it fails with `2010` (`context.reason: plc_wallet_key_not_published`).
+
+If the re-resolution check throws after submitting, it is not known whether the operation was published. Call again with the same input: if it was published, the call returns `unchanged` after the check.
+
+Rotation keys are never taken or stored by the SDK. The update is signed by a rotation key of the tip, supplied in one of two ways (exactly one of them; anything else is `2001`, `context.reason: plc_operation_invalid`):
+
+- `sign: { signer, signerKey }`: `signer` is a `PlcSigner`, `(unsigned: Uint8Array) => Promise<Uint8Array>`. It receives the DAG-CBOR bytes of the operation without `sig` and returns the 64-byte `r || s` signature; the SDK normalizes it to low-S and verifies it (an invalid signature is `2010`, `context.reason: plc_signature_invalid`). `signerKey` is one of the tip's `rotationKeys` (`did:key`); otherwise the call fails with `2006` (`context.reason: plc_not_rotation_key`) before `approve` is called.
+- `sign: { signOperation }`: `signOperation({ did, prev, data })` returns a signed operation (for example a PDS `signPlcOperation`). The SDK compares it with the expected operation on every field (an operation that adds or removes anything else is `2001`, `context.reason: plc_operation_invalid`) and accepts it only if the signature verifies with one of the tip's `rotationKeys` (`2010`, `context.reason: plc_signature_invalid`).
+
+### `addWalletKeyToDidPlcPersona`
+
+Adds the key and stores the DID as a persona. The persona is stored only after the operation was submitted and the re-resolution check succeeded; if either fails, nothing is stored. Before saving, the DID is resolved once more and the held key must be listed in `authentication`.
+
+```ts
+import { addWalletKeyToDidPlcPersona, createDidResolver } from '@vericerts/vericerts-wallet-sdk/identity';
+
+const { persona, plc } = await addWalletKeyToDidPlcPersona(
+  { personas, keymanager, resolver: createDidResolver() },
+  {
+    did,
+    key: { external: privateKeyJwk }, // or { seed: { keyType: 'P-256', index } }
+    label: 'My did:plc', // optional, local only
+    approve: async (request) => askUser(request),
+    sign: { signer, signerKey },
+  },
+);
+// persona.kid === `${did}#vericerts`; persona.relationships: ['authentication', 'assertionMethod']
+```
+
+`input` is the `addWalletKeyToDidPlc` options without `walletPublicKeyJwk` (it comes from `key`), plus `key`, `label` and `index`. `key.external` is a P-256 private key JWK that the SDK does not store; `key.seed` derives it from the wallet's seed. If a persona for the same DID already exists, the call fails with `2008` before anything is written to the PLC directory. Subsequent signatures with the persona resolve the DID again and check the held key against the verification relationship.
+
+`directoryUrl` and `fetchFn` apply to the PLC write and its re-resolution only. The check before saving goes through `deps.resolver`, and `createDidResolver()` always reads the default directory. With a custom `directoryUrl`, `deps.resolver` must resolve the same did:plc from that directory and grant `authentication` and `assertionMethod` to `vericerts`; otherwise the DID is published but the persona is not saved.
+
+If the write succeeded but saving the persona failed (for example a storage error), call `addWalletKeyToDidPlcPersona` again with the same input: the key is already there (`plc.status` is `'unchanged'`), so only the persona is saved.
+
+### `importPlcWalletPersona`
+
+`importPlcWalletPersona(deps, { did, kid, key, label?, index? })` is the step that stores the persona once `<did>#vericerts` is confirmed on both relationships; `addWalletKeyToDidPlcPersona` calls it, and it checks the held key against the resolved DID Document. It is internal: it is not exported from any entry point, so call `addWalletKeyToDidPlcPersona` instead (see above for retrying after a failed save).
+
 ## Develop
 
 Use Node.js 24 and the Bun version pinned in `.bun-version`.
