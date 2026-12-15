@@ -869,12 +869,7 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   assert.deepEqual(ambiguous, { action: 'manual-review', reason: 'publish-result-unconfirmed' });
   assert.equal(sends, 1);
   const high = await read({ report: ws });
-  assert.equal(high.action, 'hold');
-  assert.equal(high.exception.action, 'exception-candidate-for-review');
-  assert.equal(
-    (await read({ report: { ...ws, other: [{ severity: 'high' }] } })).exception,
-    undefined,
-  );
+  assert.deepEqual(high, { action: 'hold', reason: 'production-advisory-high-or-critical' });
   await assert.rejects(
     read({ changedSubject: { scope: 'all' } }),
     /wrong production dependency audit/,

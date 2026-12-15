@@ -50,10 +50,13 @@ import {
   fetchFollowingPublicRedirects,
 } from '../../http/public-redirect-fetch.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
+import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { RpAuthorizedScope } from '../../trust/rp-access/index.js';
 import type { PresentationRequest } from '../request.js';
+import type { VerifierIdentification } from '../request-common.js';
 import { jarFailure } from './jar-failure.js';
 import type { JarTrustOptions } from './jar-signature.js';
-import { requireJarTrustAnchors, verifyJarSignatureIdentifyingVerifier } from './jar-signature.js';
+import { requireJarTrustAnchors, verifyJarSignatureOutcome } from './jar-signature.js';
 import { parseVerifiedJarRequest } from './parse-jar.js';
 
 /**
@@ -147,7 +150,11 @@ export async function fetchJAR(
       response = await fetchFollowingPublicRedirects(
         bindForPublicRedirects(doFetch, receiver),
         requestURI,
-        { method: 'GET', headers: { Accept: JAR_MEDIA_TYPE }, signal: controller.signal },
+        {
+          method: 'GET',
+          headers: { Accept: JAR_MEDIA_TYPE },
+          signal: controller.signal,
+        },
       );
     } catch {
       // ネットワークエラー / タイムアウト（abort）。URL を漏らさないため cause は握りつぶす。
@@ -182,11 +189,14 @@ export async function fetchJAR(
     const jarJwt = text.trim();
     // 解析より先に署名を検証する。順序が逆だと、署名が不正な Request Object の
     // `dcql_query` を解析した結果が（たとえ最終的に拒否されても）呼び出し側の分岐材料になり得る。
-    const verifier = await verifyJarSignatureIdentifyingVerifier(jarJwt, options);
+    const outcome = await verifyJarSignatureOutcome(jarJwt, options);
+    // 結果の任意メンバは own 限定で読む（鎖読みだと汚染値が「署名検証済みの識別情報 / 認可スコープ」に化ける）。
+    const verifier = ownProperty<VerifierIdentification>(outcome, 'verifier');
+    const rpAuthorizedScope = ownProperty<RpAuthorizedScope>(outcome, 'rpAuthorizedScope');
     // 必須パラメータ検証・`response_uri` の HTTPS / オリジン一致検査は `parseVerifiedJarRequest` が
     // 直接形式と共通の規則で行う。`x509_hash` の要求だけ、署名検証の結果（`verifier`）を渡して
     // `client_id` の origin 一致検査を免除する。
-    return parseVerifiedJarRequest(jarJwt, verifier);
+    return parseVerifiedJarRequest(jarJwt, verifier, rpAuthorizedScope);
   } finally {
     clearTimeout(timer);
     // 本文を読まずに throw した経路が接続を掴んだまま残らないようにする（読了後は no-op）。
