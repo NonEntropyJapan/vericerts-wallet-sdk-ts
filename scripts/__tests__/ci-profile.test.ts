@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { cleanEnvironment, execute } from '../ci/environment.mjs';
 import { CONFORMANCE_SUITES, runProfile } from '../ci/run.mjs';
@@ -101,6 +101,17 @@ describe('SDK CI profile contracts', () => {
     } finally {
       isolated.close();
     }
+  });
+  test('the verify job node --test step lists only files that exist', () => {
+    const root = new URL('../../', import.meta.url);
+    const workflow = readFileSync(new URL('.github/workflows/ci.yml', root), 'utf8');
+    const { jobs } = Bun.YAML.parse(workflow) as {
+      jobs: { verify: { steps: { run?: string }[] } };
+    };
+    const run = jobs.verify.steps.find((step) => step.run?.startsWith('node --test '))?.run ?? '';
+    const files = run.split(/\s+/).filter((arg) => arg.endsWith('.test.mjs'));
+    expect(files.length).toBeGreaterThan(0);
+    expect(files.filter((file) => !existsSync(new URL(file, root)))).toEqual([]);
   });
   test('static and Node profiles keep their independent source contracts', () => {
     for (const profile of ['static', 'node']) {
