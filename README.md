@@ -128,6 +128,26 @@ A body that is not in the 2.0 shape is rejected with `3002` before the signer is
 
 `Wallet.issueCredential(vc, keyID, { vcdm2: true })` and `IssuerModule.issueVC(holderDID, claims, { vcdm2: true, validFrom?, validUntil?, ... })` select the same shape; without `vcdm2` their output does not change. `signBitstringStatusListCredential` signs the list credential through the same function.
 
+## Verify at a given time (`verificationTime`)
+
+`verifyCredentialStrict` / `verifyCredential`, `verifySdJwt`, `verifyPresentation` and `verifyPresentationEnvelopeStrict` accept `verificationTime`: an ISO 8601 time with a `Z` or `±hh:mm` offset. Use it to resolve a did:ebsi issuer key from the DID Document that was valid at that time, for example when the issuer key has been rotated or revoked since.
+
+```ts
+const result = await wallet.verifyPresentation(vpJwt, {
+  expectedAudience: 'https://verifier.example',
+  expectedNonce: nonce,
+  verificationTime: '2026-03-01T00:00:00Z',
+});
+```
+
+For a VC (`verifyCredentialStrict` / `verifyCredential`) or an SD-JWT VC (`verifySdJwt`) it is the time at which the issuer key is resolved. For a VP:
+
+- **Embedded VCs only.** In `verifyPresentation` it is used only to resolve the issuer key of the embedded VCs (JWT-VC and SD-JWT VC). `verifyPresentationEnvelopeStrict` does not verify embedded VCs, so there it only checks the format of the value.
+- **The holder key is always resolved now.** The key that signed the VP is resolved at the current time, whatever `verificationTime` says.
+- **Time claims are not affected.** Time claims (`iat`, `nbf`, `exp`, `validFrom` and so on) are never evaluated at `verificationTime`; `iat` / `nbf` / `exp` use `nowSeconds` (default: the current time). To verify a past presentation on both axes, pass `nowSeconds` as well. The `iat` / `nbf` / `validFrom` read from the unsigned token are never used as the resolution time.
+- **did:ebsi issuers.** Today only did:ebsi resolves at a given time (the DID Document valid at that time). For other DID methods the value is validated but the key is resolved at the current time. A DID method referenced from the issuer's verification relationships is also resolved at the current time. Without `verificationTime`, resolution is unchanged.
+- **A malformed value is `2001`** (`context.reason: "invalid_verification_time"`), rejected before any DID is resolved, for every DID method. `verifyPresentationEnvelopeStrict`, `verifyCredentialStrict` and `verifySdJwt` throw it; `verifyPresentation` and `verifyCredential` return `{ valid: false, errors }` with `code: 2001` (and `presentationValid: false` for a VP).
+
 ## Develop
 
 Use Node.js 24 and the Bun version pinned in `.bun-version`.
