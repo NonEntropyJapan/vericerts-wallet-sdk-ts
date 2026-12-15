@@ -17,7 +17,11 @@ export { createDcqlWorkBudget } from '../internal/auth/dcql/budget.js';
 export {
   type CredentialMatch,
   type DcqlClaim,
+  type DcqlClaimPathElement,
+  type DcqlClaimSet,
+  type DcqlCredentialSet,
   type DcqlMeta,
+  type DcqlTrustedAuthority,
   findMatchingCredentialIndexes,
 } from '../internal/auth/dcql/dcql.js';
 export type {

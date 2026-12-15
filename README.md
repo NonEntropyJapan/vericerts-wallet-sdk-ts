@@ -89,6 +89,45 @@ Common pitfalls:
 - **Unsupported DCQL members.** In a SIOP login `dcql_query`, `credential_sets` and `multiple: true` are rejected with `8030` (`context.reason: unsupported_dcql_member`); they are only evaluated for OID4VP / EUDI presentations. `trusted_authorities` (type `aki`) is supported: the credential passed to `processSIOPv2Request` matches only if an Authority Key Identifier in its `x5c` header equals one of the listed values, otherwise the login fails with `3080` (`reason: credential_not_matching`).
 - **Not your credential.** A credential whose `credentialSubject.id` is not the active persona's DID is rejected (`3012`). Receive it with the persona that the anchor issued it to.
 
+## Issue a VCDM 2.0 VC-JWT
+
+`issueCredential` / `issueCredentialAsync` produce the JWT-VC 1.1 shape: `typ: JWT`, the credential wrapped in a `vc` claim, dates named `issuanceDate` / `expirationDate`. For a W3C VCDM 2.0 VC-JWT (VC-JOSE-COSE) use `issueCredentialV2` / `issueCredentialV2Async` from `@vericerts/vericerts-wallet-sdk/credential`:
+
+- the JWS header is `typ: vc+jwt`;
+- there is no `vc` claim: the payload is the credential itself;
+- dates are `validFrom` (required) and `validUntil` (optional);
+- every other member you pass (`credentialStatus`, `credentialSchema`, `evidence`, `termsOfUse`, `refreshService`, `name`, `description`, ...) stays in the payload;
+- the JWT claims equal the body: `iss` = `issuer`, `sub` = `credentialSubject.id`, `jti` = `id`, `nbf` = floor(`validFrom`), `exp` = floor(`validUntil`); `iat` is the issue time (`opts.nowSeconds`).
+
+```ts
+import { createPrivateKeySigner, issueCredentialV2, verifyCredential } from '@vericerts/vericerts-wallet-sdk/credential';
+
+const signer = createPrivateKeySigner(privateKey, 'ES256');
+const jwt = issueCredentialV2(
+  {
+    '@context': ['https://www.w3.org/ns/credentials/v2'],
+    type: ['VerifiableCredential', 'ExampleCredential'],
+    id: 'urn:uuid:3978344f-8596-4c3a-a978-8fcaba3903c5',
+    issuer: 'did:web:issuer.example',
+    validFrom: '2026-01-01T00:00:00Z',
+    validUntil: '2027-01-01T00:00:00Z',
+    credentialSubject: { id: 'did:key:z6Mk...', name: 'Alice' },
+    credentialStatus: {
+      type: 'BitstringStatusListEntry',
+      statusPurpose: 'revocation',
+      statusListIndex: '94567',
+      statusListCredential: 'https://issuer.example/status/1',
+    },
+  },
+  signer,
+);
+verifyCredential(jwt, { key: { publicKeyJwk } });
+```
+
+A body that is not in the 2.0 shape is rejected with `3002` before the signer is called: the first `@context` entry is not `https://www.w3.org/ns/credentials/v2`, the body has `issuanceDate`, `expirationDate` or `vc`, or it has `iss` / `sub` / `jti` / `nbf` / `exp` / `iat` with a value that differs from the one the SDK derives. The Art. 9 guard (`10607`) applies as it does for `issueCredential`.
+
+`Wallet.issueCredential(vc, keyID, { vcdm2: true })` and `IssuerModule.issueVC(holderDID, claims, { vcdm2: true, validFrom?, validUntil?, ... })` select the same shape; without `vcdm2` their output does not change. `signBitstringStatusListCredential` signs the list credential through the same function.
+
 ## Develop
 
 Use Node.js 24 and the Bun version pinned in `.bun-version`.

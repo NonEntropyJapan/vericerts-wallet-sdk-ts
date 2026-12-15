@@ -36,6 +36,8 @@ export const CREDENTIAL_ENTRY_VALUES = [
   'evaluateFormatCapability',
   'issueCredential',
   'issueCredentialAsync',
+  'issueCredentialV2',
+  'issueCredentialV2Async',
   'issuePresentation',
   'issuePresentationAsync',
   'jwtVcBodyOf',
