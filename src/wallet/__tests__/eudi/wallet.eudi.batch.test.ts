@@ -26,7 +26,12 @@ import { KeyManager } from '../../../internal/keymanager/keymanager.js';
 import { MemoryStorage } from '../../../storage/storage.js';
 import { KeyManagerBatchKeys } from '../../eudi/batch-keys.js';
 import { StorageBatchPool } from '../../eudi/batch-pool-storage.js';
-import type { BatchKey, BatchKeyProvider, BatchPoolEntry } from '../../eudi/batch-ports.js';
+import type {
+  BatchKey,
+  BatchKeyProvider,
+  BatchPoolEntry,
+  BatchPoolStore,
+} from '../../eudi/batch-ports.js';
 import { createWallet } from '../../factory.js';
 import type { Wallet } from '../../types.js';
 import { failureOf } from '../failure.fixtures.js';
@@ -95,10 +100,17 @@ async function harness(stubOptions: BatchStubOptions = {}): Promise<DefaultHarne
   return { wallet, stub, pool: new StorageBatchPool(storage) };
 }
 
-/** 鍵・プールを注入した Wallet。 */
+/** 注入する鍵供給元・プールを包む差し替え（既定は `SpyKeys` / `StorageBatchPool` そのまま）。 */
+interface Overrides {
+  readonly catalogue?: AttestationCatalogueSource;
+  readonly wrapPool?: (inner: StorageBatchPool) => BatchPoolStore;
+  readonly wrapKeys?: (inner: SpyKeys) => BatchKeyProvider;
+}
+
+/** 鍵・プールを注入した Wallet。`harness.pool` / `harness.keys` は包む前の実体（記録・直接操作用）。 */
 async function injected(
   stubOptions: BatchStubOptions = {},
-  catalogue?: AttestationCatalogueSource,
+  overrides: Overrides = {},
 ): Promise<Harness> {
   const storage = new MemoryStorage();
   const stub = createBatchStub(stubOptions);
@@ -111,9 +123,9 @@ async function injected(
   const wallet = await createWallet({
     storage,
     eudiFetchImpl: stub.fetchImpl,
-    batchPool: pool,
-    batchKeys: keys,
-    ...(catalogue === undefined ? {} : { eudiCatalogue: catalogue }),
+    batchPool: overrides.wrapPool === undefined ? pool : overrides.wrapPool(pool),
+    batchKeys: overrides.wrapKeys === undefined ? keys : overrides.wrapKeys(keys),
+    ...(overrides.catalogue === undefined ? {} : { eudiCatalogue: overrides.catalogue }),
   });
   await wallet.importMnemonic(TEST_MNEMONIC);
   const persona = await wallet.createPersona();
@@ -199,6 +211,7 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
     stubOptions: BatchStubOptions,
     expected: { code: string; reason: unknown },
     count = 3,
+    generatedCount = count,
   ): Promise<Harness> {
     const h = await injected(stubOptions);
     expect(await failureOf(() => h.wallet.requestBatchIssuance(offerURI(), { count }))).toEqual(
@@ -207,7 +220,7 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
     // プールには何も入らず、生成した鍵は全て破棄される。
     expect(await h.pool.list()).toEqual([]);
     expect([...h.keys.destroyed].sort()).toEqual(h.keys.generated.map((key) => key.handle).sort());
-    expect(h.keys.generated).toHaveLength(count);
+    expect(h.keys.generated).toHaveLength(generatedCount);
     return h;
   }
 
@@ -275,7 +288,8 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
     // 1 回限りの pre-authorized_code を使っていない・単一発行へ縮退していない。
     expect(h.stub.calls.some((call) => call.url === TOKEN_URL)).toBe(false);
     expect(h.stub.calls.some((call) => call.url === CREDENTIAL_URL)).toBe(false);
-    expect(h.keys.destroyed).toHaveLength(3);
+    // 非対応と分かる前に短命鍵を作らない（連番も進めない）。
+    expect(h.keys.generated).toHaveLength(0);
   });
 
   it('count が Issuer の batch_size を超えれば Token Request の前に 8020(batch_size_exceeded)', async () => {
@@ -285,6 +299,7 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
       reason: 'batch_size_exceeded',
     });
     expect(h.stub.calls.some((call) => call.url === TOKEN_URL)).toBe(false);
+    expect(h.keys.generated).toHaveLength(0);
   });
 
   it('count が 2 未満・非整数なら通信も鍵生成もせず 8020(invalid_batch_size)', async () => {
@@ -339,7 +354,7 @@ describe('consumeBatchCredential / 提示', () => {
   it('(Q)EAA も Catalogue 検査を経て発行され、presentEAA は credential + signer で短命鍵署名する', async () => {
     const { wallet, stub } = await injected(
       { vct: EAA_VCT, claims: EAA_CLAIMS },
-      createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
+      { catalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }) },
     );
     expect(await wallet.requestBatchIssuance(offerURI(EAA_VCT), { count: 2 })).toEqual({
       vct: EAA_VCT,
@@ -514,5 +529,299 @@ describe('purgeExpiredBatchCredentials', () => {
     keys.failDestroyFor = undefined;
     expect(await wallet.purgeExpiredBatchCredentials()).toEqual({ removed: 1 });
     expect(await pool.list()).toEqual([]);
+  });
+});
+
+describe('requestBatchIssuance: 追加の防御', () => {
+  it('count を省略すると min(10, Issuer の batch_size) 枚（batch_size が 4 なら 4 枚）', async () => {
+    const small = await injected({ batchSize: 4 });
+    expect((await small.wallet.requestBatchIssuance(offerURI())).count).toBe(4);
+    const large = await injected({ batchSize: 50 });
+    expect((await large.wallet.requestBatchIssuance(offerURI())).count).toBe(10);
+  });
+
+  it('opts.vct と違う vct の VC が返れば 8020(batch_vct_mismatch)。プールは空で鍵は破棄される', async () => {
+    const h = await injected();
+
+    expect(
+      await failureOf(() =>
+        h.wallet.requestBatchIssuance(offerURI(), { count: 2, vct: 'urn:other:1' }),
+      ),
+    ).toEqual({ code: '8020', reason: 'batch_vct_mismatch' });
+    expect(await h.pool.list()).toEqual([]);
+    expect(h.keys.destroyed).toHaveLength(2);
+  });
+
+  it('鍵供給元が同じ公開鍵を 2 本返したら Token Request の前に 8020(invalid_batch_key)。作った鍵は破棄する', async () => {
+    const h = await injected(
+      {},
+      {
+        wrapKeys: (inner) => {
+          let first: BatchKey | undefined;
+          return {
+            generate: async () => {
+              first ??= await inner.generate();
+              return first.handle === ''
+                ? first
+                : { handle: `${first.handle}`, signer: first.signer };
+            },
+            resolve: (handle) => inner.resolve(handle),
+            destroy: (handle) => inner.destroy(handle),
+          };
+        },
+      },
+    );
+
+    expect(await failureOf(() => h.wallet.requestBatchIssuance(offerURI(), { count: 2 }))).toEqual({
+      code: '8020',
+      reason: 'invalid_batch_key',
+    });
+    expect(h.stub.calls.some((call) => call.url === TOKEN_URL)).toBe(false);
+    expect(h.keys.generated).toHaveLength(1);
+    expect(h.keys.destroyed).toHaveLength(1);
+  });
+
+  it('鍵供給元の戻り値の handle が欠落・非文字列、signer が不正なら 8020(invalid_batch_key)', async () => {
+    for (const bad of [
+      {},
+      { handle: 5 },
+      { handle: 'h' },
+      {
+        handle: 'h',
+        signer: {
+          alg: 'ES256',
+          kid: 'no-fragment',
+          publicKeyJwk: {},
+          sign: () => new Uint8Array(),
+        },
+      },
+      { handle: 'h', signer: { alg: 'ES256', kid: 'did:key:z#z', publicKeyJwk: {} } },
+    ]) {
+      const h = await injected(
+        {},
+        {
+          wrapKeys: (inner) => ({
+            ...inner,
+            generate: async () => bad as unknown as BatchKey,
+            resolve: (x) => inner.resolve(x),
+            destroy: async () => {},
+          }),
+        },
+      );
+      expect(
+        await failureOf(() => h.wallet.requestBatchIssuance(offerURI(), { count: 2 })),
+      ).toEqual({
+        code: '8020',
+        reason: 'invalid_batch_key',
+      });
+      expect(h.stub.calls.some((call) => call.url === TOKEN_URL)).toBe(false);
+    }
+  });
+
+  it('破棄が同期的に throw する鍵供給元でも、元の失敗を隠さず、残りの鍵も破棄する', async () => {
+    const destroyed: string[] = [];
+    const h = await injected(
+      { forgeIndex: 0 },
+      {
+        wrapKeys: (inner) => ({
+          generate: () => inner.generate(),
+          resolve: (handle) => inner.resolve(handle),
+          destroy: (handle) => {
+            destroyed.push(handle);
+            if (destroyed.length === 1) {
+              throw new Error('sync throw');
+            }
+            return inner.destroy(handle);
+          },
+        }),
+      },
+    );
+
+    expect(
+      (await failureOf(() => h.wallet.requestBatchIssuance(offerURI(), { count: 3 }))).code,
+    ).toBe('3010');
+    expect(destroyed).toHaveLength(3);
+  });
+});
+
+describe('consume / status / purge: 注入されたプール・鍵供給元の不備', () => {
+  it('rp / vct が文字列でなければプールを壊さず 8020(invalid_batch_argument)', async () => {
+    const { wallet, pool } = await injected();
+    await wallet.requestBatchIssuance(offerURI(), { count: 2 });
+
+    for (const rp of [5, {}, null, ['x']] as unknown[] as string[]) {
+      expect(await failureOf(() => wallet.consumeBatchCredential(PID_VCT, { rp }))).toEqual({
+        code: '8020',
+        reason: 'invalid_batch_argument',
+      });
+    }
+    for (const vct of [5, '', undefined] as unknown[] as string[]) {
+      expect((await failureOf(() => wallet.consumeBatchCredential(vct))).code).toBe('8020');
+      expect((await failureOf(() => wallet.getBatchPoolStatus(vct))).code).toBe('8020');
+    }
+    expect((await pool.list()).every((entry) => !entry.used)).toBe(true);
+    expect((await wallet.getBatchPoolStatus(PID_VCT)).available).toBe(2);
+  });
+
+  it('壊れたレコードが混ざっても、他の VC の消費・状態・パージは動く', async () => {
+    const storage = new MemoryStorage();
+    const stub = createBatchStub();
+    const wallet = await createWallet({ storage, eudiFetchImpl: stub.fetchImpl });
+    await wallet.importMnemonic(TEST_MNEMONIC);
+    await wallet.setActivePersona((await wallet.createPersona()).id);
+    await wallet.requestBatchIssuance(offerURI(), { count: 2 });
+    await storage.set('eudi/batch/entry/broken', new TextEncoder().encode('{'));
+
+    expect((await wallet.getBatchPoolStatus(PID_VCT)).available).toBe(2);
+    expect((await wallet.consumeBatchCredential(PID_VCT)).credential.vct).toBe(PID_VCT);
+    expect(await wallet.purgeExpiredBatchCredentials()).toEqual({ removed: 0 });
+  });
+
+  it('1 件の signer を解決できなくても、その VC は消費せず次の VC を返す。全て失敗なら最後の失敗', async () => {
+    let failFor: ((handle: string) => boolean) | undefined;
+    const h = await injected(
+      {},
+      {
+        wrapKeys: (inner) => ({
+          generate: () => inner.generate(),
+          destroy: (handle) => inner.destroy(handle),
+          resolve: (handle) =>
+            failFor?.(handle) === true
+              ? Promise.reject(new Error('wscd key gone'))
+              : inner.resolve(handle),
+        }),
+      },
+    );
+    await h.wallet.requestBatchIssuance(offerURI(), { count: 2 });
+    const entries = await h.pool.list(PID_VCT);
+    // 先に期限が来る方（= 先に選ばれる方）を使えなくする。
+    const first = [...entries].sort((a, b) => a.expiresAt - b.expiresAt)[0] as BatchPoolEntry;
+    await h.pool.update({ ...first, expiresAt: first.expiresAt - 1_000 });
+    failFor = (handle) => handle === first.keyHandle;
+
+    const consumed = await h.wallet.consumeBatchCredential(PID_VCT);
+
+    expect(consumed.credential.raw).not.toBe(first.vc);
+    expect((await h.pool.list(PID_VCT)).find((entry) => entry.id === first.id)?.used).toBe(false);
+
+    failFor = () => true;
+    await expect(h.wallet.consumeBatchCredential(PID_VCT)).rejects.toThrow('wscd key gone');
+    expect((await h.pool.list(PID_VCT)).filter((entry) => entry.used)).toHaveLength(1);
+  });
+
+  it('list(vct) が絞り込まないプールでも、他の vct の VC を消費・上書き・集計しない', async () => {
+    const h = await injected(
+      {},
+      {
+        wrapPool: (inner) => ({
+          list: () => inner.list(),
+          add: (entries) => inner.add(entries),
+          update: (entry) => inner.update(entry),
+          remove: (ids) => inner.remove(ids),
+        }),
+      },
+    );
+    await h.wallet.requestBatchIssuance(offerURI(), { count: 2 });
+
+    expect(
+      (await failureOf(() => h.wallet.consumeBatchCredential('urn:eudi:eaa:other:1'))).code,
+    ).toBe('10401');
+    expect(await h.wallet.getBatchPoolStatus('urn:eudi:eaa:other:1')).toMatchObject({
+      total: 0,
+      available: 0,
+    });
+    expect(
+      (await h.pool.list(PID_VCT)).every((entry) => !entry.used && entry.vct === PID_VCT),
+    ).toBe(true);
+  });
+
+  it('list が配列でなければ 8020(invalid_batch_pool)', async () => {
+    const h = await injected(
+      {},
+      {
+        wrapPool: (inner) => ({
+          list: async () => ({}) as never,
+          add: (entries) => inner.add(entries),
+          update: (entry) => inner.update(entry),
+          remove: (ids) => inner.remove(ids),
+        }),
+      },
+    );
+
+    expect((await failureOf(() => h.wallet.getBatchPoolStatus(PID_VCT))).code).toBe('8020');
+  });
+
+  it('minValidityMs: 残りの有効期間が足りない VC は選ばない', async () => {
+    const { wallet, pool } = await injected();
+    await wallet.requestBatchIssuance(offerURI(), { count: 2 });
+    for (const entry of await pool.list(PID_VCT)) {
+      await pool.update({ ...entry, expiresAt: Date.now() + 5_000 });
+    }
+
+    expect(
+      (await failureOf(() => wallet.consumeBatchCredential(PID_VCT, { minValidityMs: 60_000 })))
+        .code,
+    ).toBe('10401');
+    expect(
+      (await wallet.consumeBatchCredential(PID_VCT, { minValidityMs: 1_000 })).credential.vct,
+    ).toBe(PID_VCT);
+    expect(
+      (await failureOf(() => wallet.consumeBatchCredential(PID_VCT, { minValidityMs: -1 }))).code,
+    ).toBe('8020');
+  });
+
+  it('パージ: 期限内の VC と鍵ハンドルを共有する期限切れ VC は、鍵を破棄せずに削除する。keyHandle を欠く期限切れも削除する', async () => {
+    const removed: string[] = [];
+    const noHandle = {
+      id: 'no-handle',
+      vct: PID_VCT,
+      vc: 'vc',
+      used: false,
+      expiresAt: Date.now() - 1,
+    } as unknown as BatchPoolEntry;
+    const h = await injected(
+      {},
+      {
+        wrapPool: (inner) => ({
+          list: async (vct) => [...(await inner.list(vct)), noHandle],
+          add: (entries) => inner.add(entries),
+          update: (entry) => inner.update(entry),
+          remove: async (ids) => {
+            removed.push(...ids);
+            await inner.remove(ids);
+          },
+        }),
+      },
+    );
+    await h.wallet.requestBatchIssuance(offerURI(), { count: 2 });
+    const [live, other] = (await h.pool.list(PID_VCT)) as [BatchPoolEntry, BatchPoolEntry];
+    // other を期限切れにし、live と同じ鍵ハンドルにする。
+    await h.pool.update({ ...other, keyHandle: live.keyHandle, expiresAt: Date.now() - 1 });
+
+    expect(await h.wallet.purgeExpiredBatchCredentials()).toEqual({ removed: 2 });
+
+    expect(h.keys.destroyed).toEqual([]);
+    expect(removed.sort()).toEqual([other.id, 'no-handle'].sort());
+    expect((await h.pool.list()).map((entry) => entry.id)).toEqual([live.id]);
+  });
+});
+
+describe('presentPID: signer は credential の cnf 鍵でなければならない', () => {
+  it('別の VC の signer を渡すと 8035(signer_credential_mismatch)。署名・送信しない', async () => {
+    const { wallet, stub } = await injected();
+    await wallet.requestBatchIssuance(offerURI(), { count: 2 });
+    const a = await wallet.consumeBatchCredential(PID_VCT);
+    const b = await wallet.consumeBatchCredential(PID_VCT);
+    const before = stub.calls.length;
+
+    expect(
+      await failureOf(() =>
+        wallet.presentPID(requestURI(), ['family_name'], {
+          credential: a.credential as PIDCredential,
+          signer: b.signer,
+        }),
+      ),
+    ).toEqual({ code: '8035', reason: 'signer_credential_mismatch' });
+    expect(stub.calls).toHaveLength(before);
   });
 });

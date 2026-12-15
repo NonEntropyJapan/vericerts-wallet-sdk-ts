@@ -29,6 +29,7 @@
  */
 
 import type { ReceiveCallOptions, ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
+import { readReceivedBinding } from '../../internal/auth/eudi/issuance/received-credential.js';
 import type {
   PresentCallOptions,
   PresentDeps,
@@ -53,6 +54,7 @@ import type {
 } from '../../internal/eudi/pid/index.js';
 import type { WalletUnitAttestation, WuaPopOptions } from '../../internal/eudi/wua/index.js';
 import { buildWuaProofOfPossession } from '../../internal/eudi/wua/index.js';
+import { publicKeyJwkMatches } from '../../internal/eudi/wua/jwk-match.js';
 import type { FetchLike } from '../../internal/fetch-di.js';
 import type { DashboardLog } from '../../internal/gdpr/index.js';
 import type { PublicKeyJwk } from '../../internal/identity/did.js';
@@ -130,14 +132,35 @@ function presentCallOptions(
 }
 
 /**
- * `signer`（KB-JWT 署名鍵の上書き）は、対応する `credential` と一緒でなければ拒否する。保持中の PID / (Q)EAA は
- * アクティブペルソナ鍵に束縛されており、別の鍵で署名すると検証側で原因不明の `cnf` 不一致になるため（署名・送信の前）。
+ * `signer`（KB-JWT 署名鍵の上書き）は、`cnf` がその鍵の `credential` と一緒でなければ拒否する（署名・送信の前）。
+ *
+ * 保持中の PID / (Q)EAA はアクティブペルソナ鍵に束縛されており、別の鍵で署名すると検証側で原因不明の `cnf` 不一致に
+ * なる。`credential` なしの `signer`（`signer_requires_credential`）と、`cnf.jwk` が `signer` の公開鍵と一致しない組
+ * （`signer_credential_mismatch`）を `8035` にする。
  */
-function assertSignerWithCredential(call: PresentCallOptions, hasCredential: boolean): void {
-  if (call.signer !== undefined && !hasCredential) {
-    throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
-      context: { reason: 'signer_requires_credential' },
-    });
+function assertSignerBindsCredential(
+  call: PresentCallOptions,
+  credential: PIDCredential | EAACredential | undefined,
+): void {
+  const signer = call.signer;
+  if (signer === undefined) {
+    return;
+  }
+  const reject = (reason: string): VericertsError =>
+    new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  if (credential === undefined) {
+    throw reject('signer_requires_credential');
+  }
+  const raw = ownProperty<string>(credential, 'raw');
+  if (raw === undefined) {
+    throw reject('missing_raw_credential');
+  }
+  const { cnfJwk } = readReceivedBinding(raw);
+  if (
+    cnfJwk === undefined ||
+    !publicKeyJwkMatches(cnfJwk, { ...nonObjectPrototypeProperty<object>(signer, 'publicKeyJwk') })
+  ) {
+    throw reject('signer_credential_mismatch');
   }
 }
 
@@ -341,7 +364,7 @@ export class EudiFacade {
     // 上書きし、**攻撃者が用意した SD-JWT が Verifier へ提示される**（`present.ts` と同じ根拠）。
     const explicit = ownProperty<PIDCredential>(opts ?? {}, 'credential');
     const call = presentCallOptions(opts);
-    assertSignerWithCredential(call, explicit !== undefined);
+    assertSignerBindsCredential(call, explicit);
     const credential = explicit ?? this.storedPid;
     if (credential === null) {
       // 提示対象が特定できない状態で推測しない。理由は固定識別子のみ。
@@ -381,7 +404,7 @@ export class EudiFacade {
     const call = presentCallOptions(opts);
     // `credential` を鎖で読まない理由は `presentPID` と同じ。指定されたら保持中の (Q)EAA ではなくその 1 枚だけが候補。
     const explicit = ownProperty<EAACredential>(opts ?? {}, 'credential');
-    assertSignerWithCredential(call, explicit !== undefined);
+    assertSignerBindsCredential(call, explicit);
     const candidates = explicit === undefined ? this.storedEaas : [explicit];
     return withOid4vpResponseMetrics(this.metrics, async () =>
       presentEAACredential(requestURI, vctFilter, candidates, await this.presentDeps(call)),

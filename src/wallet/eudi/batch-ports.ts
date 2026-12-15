@@ -35,14 +35,16 @@ export interface BatchPoolEntry extends BatchPoolItem {
  * `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials` がここを読む。
  *
  * 実装は単一ライタを仮定してよい（SDK は同一 `Wallet` 内の消費・パージを直列化する）。
- * 破損レコードは握りつぶさず例外にすること（残量・補充判定の根拠を黙って欠落させない）。
+ * `list` は読めないレコードで全体を失敗させず、読める分を返すこと（壊れた 1 件が消費・パージを止め続けないように。
+ * SDK は戻り値を検証し、`vct` が違う要素は無視する）。
  */
 export interface BatchPoolStore {
   /** `vct` を指定すればその VC Type だけ、省略すれば全件（期限切れ・消費済みを含む）を返す。 */
   list(vct?: string): Promise<readonly BatchPoolEntry[]>;
   /**
    * 複数件を追加する。**全件が保存されるか、1 件も保存されないか**のどちらかにすること
-   * （一部だけ書いて失敗する実装は、SDK の全か無か（D4）を壊す。失敗時は書いた分を戻してから投げる）。
+   * （一部だけ書いて失敗する実装は、SDK の全か無か（D4）を壊す。失敗時は書いた分を戻してから投げる。
+   * 戻せなかった分は孤児の VC として残り得るので、その場合も呼び出し側は例外を投げること）。
    */
   add(entries: readonly BatchPoolEntry[]): Promise<void>;
   /** 既存の 1 件（`id` 一致）を置き換える（消費の記録）。 */
@@ -67,7 +69,10 @@ export interface BatchKeyProvider {
   generate(): Promise<BatchKey>;
   /** 保存済みの `handle` から署名器を得る（提示時）。解決できなければ投げる。 */
   resolve(handle: string): Promise<CredentialSigner>;
-  /** 鍵を破棄する（パージ・バッチ失敗時）。破棄済みの `handle` は無視してよい（冪等）。 */
+  /**
+   * 鍵を破棄する（パージ・バッチ失敗時）。破棄済みの `handle` は無視してよい（冪等）。
+   * 既定実装は**メモリ上の消去だけ**で、seed を持つ者は同じパスから再導出できる（連番は戻さないので別の VC に束縛されない）。
+   */
   destroy(handle: string): Promise<void>;
 }
 
@@ -101,8 +106,12 @@ export interface BatchIssuanceResult {
 
 /** `consumeBatchCredential` の呼び出しオプション。 */
 export interface ConsumeBatchOptions {
-  /** 消費先 RP の識別子（監査用に `consumedRp` へ記録する）。省略時は空文字。 */
+  /** 消費先 RP の識別子（監査用に `consumedRp` へ記録する文字列）。省略時は空文字。文字列でなければ拒否する。 */
   readonly rp?: string;
+  /**
+   * 残りの有効期間がこのミリ秒未満の VC は選ばない（既定 0）。提示の途中で `exp` を過ぎる VC を消費して失うのを避ける。
+   */
+  readonly minValidityMs?: number;
 }
 
 /**

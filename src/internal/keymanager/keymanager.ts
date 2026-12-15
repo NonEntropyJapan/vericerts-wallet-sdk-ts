@@ -24,7 +24,7 @@ import { canonicalizeKdfParams } from './kdf-policy.js';
 import {
   deriveAndRegister,
   deriveAndRegisterP256,
-  discardRegisteredKey,
+  discardRegisteredKeyAtPath,
   zeroizeRegistry,
 } from './key-registry.js';
 import { credentialSignerFor, signDigestFor, signerFor } from './live-signers.js';
@@ -243,15 +243,16 @@ export class KeyManager {
   }
 
   /**
-   * 登録済みの鍵 1 本の秘密鍵をメモリから消去し、レジストリから外す（短命鍵の破棄用。冪等）。
+   * 導出パスが `path` の登録済みの鍵の秘密鍵をメモリから消去し、レジストリから外す（短命鍵の破棄用。冪等。seed 不要）。
    *
-   * 以降、その鍵 ID の署名器は `1004` で失効する。同じパスを `deriveKey` / `deriveP256Key` すれば再導出できるので、
-   * 再導出させたくない鍵は、呼び出し側がパスを再利用しない（`wallet/eudi/batch-keys.ts` は連番を進める）。
+   * 以降、その鍵の署名器は `1004` で失効する。**メモリ上の消去だけ**で、seed を持つ者は同じパスから再導出できる
+   * （同じパスを `deriveKey` / `deriveP256Key` すれば鍵が戻る）。再導出されたくない鍵は、呼び出し側がパスを再利用しない
+   * （`wallet/eudi/batch-keys.ts` は連番を進め、戻さない）。
    *
-   * @param keyId 破棄する鍵の ID（`deriveKey` / `deriveP256Key` が返した鍵ペアの `id`）。
+   * @param path 破棄する鍵の導出パス（`deriveKey` / `deriveP256Key` が返した鍵ペアの `derivationPath`）。
    */
-  discardKey(keyId: string): void {
-    discardRegisteredKey(this.keys, keyId);
+  discardKeyAtPath(path: string): void {
+    discardRegisteredKeyAtPath(this.keys, path);
   }
 
   /**

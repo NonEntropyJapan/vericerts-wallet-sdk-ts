@@ -264,14 +264,16 @@ export interface EudiApi {
    * いずれかの VC の Issuer 署名 / PID Rulebook / Catalogue / `cnf.jwk`（送った proof の鍵との対応）の検査失敗なら、
    * プールへ何も入れず、生成した短命鍵を破棄して失敗にする。**単一発行へは縮退しない**。
    * 各 VC は `receivePID` / `receiveEAA` と同じ検査を受ける（受領した VC の `vct` が PID なら PID、それ以外は (Q)EAA として）。
-   * 受領した VC は `exp` を持たなければならない（短命 VC。プールの期限管理に使う）。
+   * 受領した VC は `exp` を持たなければならない（短命 VC。プールの期限管理に使う）。短命鍵は Issuer が Batch を送れると分かってから
+   * （Token Request の前に）作るので、非対応・上限超過のときは鍵を作らない。
    *
    * @param offerURI `openid-credential-offer://` 形式の Credential Offer URI。
-   * @param opts 発行個数 `count`（既定 10）・`verifyReceived` など（`BatchIssuanceOptions`）。
+   * @param opts 発行個数 `count`（2 以上。既定は `min(10, Issuer の batch_size)`）・`credentialRequestVersion`・`verifyReceived` など
+   *        （`BatchIssuanceOptions`）。
    * @returns 追加した VC の `vct` と個数。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、
    *         Issuer 署名不一致（`3010`）、Token Request 失敗（`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・
-   *         `cnf.jwk` 不一致・`exp` 欠落・遅延発行（`8020`）、PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
+   *         `cnf.jwk` 不一致・`exp` 欠落・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
@@ -279,13 +281,14 @@ export interface EudiApi {
   /**
    * Batch プールから `vct` の VC を 1 枚消費し、**VC とその `cnf` 鍵の signer をセットで**返す。
    *
-   * 最も早く期限が来る未使用の VC を選び、消費済みとして記録する。`presentPID` / `presentEAA` には
+   * 最も早く期限が来る未使用の VC を選び、消費済みとして記録する（復元・signer 解決に失敗した VC は消費せず次の候補へ進む）。`presentPID` / `presentEAA` には
    * `{ credential, signer }` をそのまま渡す。**消費済みの VC は提示に失敗しても戻らない**（同一 VC を複数 RP へ見せない）。
    *
    * @param vct 消費する VC Type（PID は `urn:eudi:pid:1`）。
-   * @param opts 消費先 RP の識別子 `rp`（監査用。省略可）。
+   * @param opts 消費先 RP の識別子 `rp`（監査用。省略可）・`minValidityMs`（残り有効期間がこれ未満の VC を選ばない）。
    * @throws 有効な（未使用かつ未期限切れの）VC が無い場合（VericertsError、code `10401`。補充は新しい Offer で `requestBatchIssuance`。
-   *         `10020` は予約のまま使わない）、短命鍵を解決できない場合。
+   *         `10020` は予約のまま使わない）、全候補で短命鍵を解決できない・VC を復元できない場合（最後の失敗）、`vct` / `rp` が
+   *         文字列でない場合（`8020`、`invalid_batch_argument`）。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */

@@ -24,8 +24,11 @@ import type { BatchKey, BatchKeyProvider } from './batch-ports.js';
 /** 連番カウンタの storage キー。値は次に使う連番（10 進文字列の UTF-8）。 */
 const COUNTER_KEY = 'eudi/batch/key-counter';
 
-/** 短命鍵のパス。 */
-const HANDLE_PATTERN = /^m\/9256'\/1'\/\d+'\/0'$/;
+/** 短命鍵のパス。連番は先頭ゼロなしの 10 進（`007` と `7` は同じ鍵に導出されるので、別名を許さない）。 */
+const HANDLE_PATTERN = /^m\/9256'\/1'\/(0|[1-9]\d*)'\/0'$/;
+
+/** 連番カウンタの保存形式（先頭ゼロなしの 10 進。空・`0x10`・`1e3` などは壊れた値として拒否する）。 */
+const COUNTER_PATTERN = /^(0|[1-9]\d*)$/;
 
 /** 連番の上限（hardened の添字は 2^31 未満）。 */
 const MAX_COUNTER = 2 ** 31;
@@ -41,22 +44,35 @@ export class KeyManagerBatchKeys implements BatchKeyProvider {
 
   async generate(): Promise<BatchKey> {
     const handle = await this.lock.run(COUNTER_KEY, () => this.nextHandle());
-    return { handle, signer: await this.signerOf(handle) };
+    try {
+      return { handle, signer: await this.signerOf(handle) };
+    } catch (error) {
+      // 導出済みで署名器を作れなかった鍵がレジストリに残らないようにする（連番は戻さない）。
+      this.keymanager.discardKeyAtPath(handle);
+      throw error;
+    }
   }
 
   resolve(handle: string): Promise<CredentialSigner> {
     return this.signerOf(handle);
   }
 
-  async destroy(handle: string): Promise<void> {
-    this.keymanager.discardKey((await this.keymanager.deriveP256Key(this.assertHandle(handle))).id);
+  /**
+   * メモリ上の鍵を消去する（seed は要らず、冪等）。**消去だけで、seed を持つ者は同じパスから再導出できる**。
+   * 連番は戻さないので、このパスに別の VC が束縛されることはない。
+   */
+  destroy(handle: string): Promise<void> {
+    this.keymanager.discardKeyAtPath(this.assertHandle(handle));
+    return Promise.resolve();
   }
 
   /** 連番を 1 つ進めて保存し、そのパスを返す。 */
   private async nextHandle(): Promise<string> {
     const stored = await this.storage.get(COUNTER_KEY);
-    const next = stored === null ? 0 : Number(new TextDecoder().decode(stored));
-    if (!Number.isSafeInteger(next) || next < 0 || next >= MAX_COUNTER) {
+    const text = stored === null ? '0' : new TextDecoder().decode(stored);
+    // `Number('')` は 0、`Number('0x10')` は 16 になり、連番が戻る / 飛ぶ。形を先に確かめる（連番の再利用は鍵の再利用）。
+    const next = COUNTER_PATTERN.test(text) ? Number(text) : Number.NaN;
+    if (!Number.isSafeInteger(next) || next >= MAX_COUNTER) {
       throw new VericertsError(ErrorCodes.STORAGE_RECORD_CORRUPTED);
     }
     await this.storage.set(COUNTER_KEY, new TextEncoder().encode(String(next + 1)));
@@ -64,7 +80,8 @@ export class KeyManagerBatchKeys implements BatchKeyProvider {
   }
 
   private assertHandle(handle: string): string {
-    if (!HANDLE_PATTERN.test(handle)) {
+    const index = HANDLE_PATTERN.exec(handle)?.[1];
+    if (index === undefined || Number(index) >= MAX_COUNTER) {
       throw new VericertsError(ErrorCodes.DERIVATION_PATH_INVALID);
     }
     return handle;

@@ -58,12 +58,27 @@ describe('StorageBatchPool', () => {
     expect(await pool.list()).toEqual([]);
   });
 
-  it('破損レコードは握りつぶさず 6005', async () => {
+  it('破損レコードは読み飛ばし、他のレコードは読める（壊れた 1 件が全体を止めない）', async () => {
     const storage = new MemoryStorage();
-    await storage.set('eudi/batch/entry/bad', new TextEncoder().encode('{"id":1}'));
     const pool = new StorageBatchPool(storage);
+    await pool.add([ENTRY]);
+    await storage.set('eudi/batch/entry/bad', new TextEncoder().encode('{"id":1}'));
+    await storage.set('eudi/batch/entry/bad2', new TextEncoder().encode('not json'));
 
-    expect((await failureOf(() => pool.list())).code).toBe(ErrorCodes.STORAGE_RECORD_CORRUPTED);
+    expect((await pool.list()).map((entry) => entry.id)).toEqual(['e1']);
+  });
+
+  it('storage の読み出し自体の失敗は握りつぶさない', async () => {
+    const storage = new MemoryStorage();
+    await storage.set('eudi/batch/entry/e1', new TextEncoder().encode(JSON.stringify(ENTRY)));
+    const failing = {
+      get: () => Promise.reject(new Error('io error')),
+      set: (key: string, value: Uint8Array) => storage.set(key, value),
+      delete: (key: string) => storage.delete(key),
+      list: (prefix: string) => storage.list(prefix),
+    };
+
+    await expect(new StorageBatchPool(failing).list()).rejects.toThrow('io error');
   });
 });
 
@@ -97,6 +112,29 @@ describe('KeyManagerBatchKeys', () => {
     expect(third.signer.publicKeyJwk).not.toEqual(second.signer.publicKeyJwk);
   });
 
+  it('連番カウンタが壊れていれば（空・0x10・1e3・負）鍵を作らず 6005。連番を戻さない', async () => {
+    for (const broken of ['', '0x10', '1e3', '-1', '007', 'abc']) {
+      const storage = new MemoryStorage();
+      await storage.set('eudi/batch/key-counter', new TextEncoder().encode(broken));
+      const keys = await setup(storage);
+
+      expect((await failureOf(() => keys.generate())).code).toBe(
+        ErrorCodes.STORAGE_RECORD_CORRUPTED,
+      );
+    }
+  });
+
+  it('破棄は seed が無くても・何度でも動く（冪等）', async () => {
+    const keymanager = new KeyManager();
+    await keymanager.importMnemonic(TEST_MNEMONIC);
+    const keys = new KeyManagerBatchKeys(keymanager, new MemoryStorage());
+    const key = await keys.generate();
+    keymanager.zeroize();
+
+    await keys.destroy(key.handle);
+    await keys.destroy(key.handle);
+  });
+
   it('破棄した鍵の signer は署名できなくなる（1004）', async () => {
     const keys = await setup();
     const key = await keys.generate();
@@ -109,10 +147,17 @@ describe('KeyManagerBatchKeys', () => {
     );
   });
 
-  it('短命鍵のパス以外（ペルソナ鍵のパスなど）の handle は resolve / destroy しない', async () => {
+  it('短命鍵のパス以外（ペルソナ鍵のパス・先頭ゼロの別名・範囲外など）の handle は resolve / destroy しない', async () => {
     const keys = await setup();
 
-    for (const handle of ["m/9256'/0'/0'/0'", "m/9256'/1'/0'/0'/1", "m/9256'/1'/x'/0'", '']) {
+    for (const handle of [
+      "m/9256'/0'/0'/0'",
+      "m/9256'/1'/0'/0'/1",
+      "m/9256'/1'/x'/0'",
+      "m/9256'/1'/007'/0'",
+      "m/9256'/1'/2147483648'/0'",
+      '',
+    ]) {
       expect((await failureOf(() => keys.resolve(handle))).code).toBe(
         ErrorCodes.DERIVATION_PATH_INVALID,
       );

@@ -2,8 +2,12 @@
  * `Storage` ベースの Batch プール既定実装（D1。`createWallet({ batchPool })` を省略したときに使う）。
  *
  * 1 件 = 1 レコード（`eudi/batch/entry/<id>`、UTF-8 JSON）。`add` は途中で失敗したら書いた分を消してから投げる
- * （全か無か。{@link BatchPoolStore.add}）。復号できないレコードは `6005`（`STORAGE_RECORD_CORRUPTED`）で伝播する
- * （残量・補充判定の根拠を黙って欠落させない。内部 `BatchCredentialPoolStore` と同じ方針）。
+ * （全か無か。{@link BatchPoolStore.add}。**消す操作まで失敗した場合は、書けた分が孤児として残り得る**。その VC の鍵は
+ * 呼び出し側が破棄済みなので既定の HD 導出では再導出できてしまうが、連番は戻らず別の VC に束縛されることはない）。
+ *
+ * 復号できないレコードは `list` が**読み飛ばす**。壊れた 1 件が `consume` / `status` / `purge` の全てを止め続けない
+ * ようにするため（読めない VC は提示にも使えない。残量には数えないので、枯渇として補充へ進める）。そのレコードの
+ * 短命鍵のハンドルは分からないので、鍵は破棄されない（メモリ上の鍵はプロセス終了で消える）。
  *
  * VC は `Storage` にそのまま書く。保存時の暗号化・端末保護は `Storage` 実装の責務で、他の SDK の永続データと同じ扱い。
  */
@@ -65,8 +69,18 @@ export class StorageBatchPool implements BatchPoolStore {
     const entries: BatchPoolEntry[] = [];
     for (const key of await this.storage.list(ENTRY_KEY_PREFIX)) {
       const stored = await this.storage.get(key);
-      if (stored !== null) {
+      if (stored === null) {
+        continue;
+      }
+      try {
         entries.push(decodeEntry(stored));
+      } catch (error) {
+        if (
+          !(error instanceof VericertsError) ||
+          error.code !== ErrorCodes.STORAGE_RECORD_CORRUPTED
+        ) {
+          throw error;
+        }
       }
     }
     return vct === undefined

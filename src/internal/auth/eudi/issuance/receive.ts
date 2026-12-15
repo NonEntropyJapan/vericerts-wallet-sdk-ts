@@ -123,6 +123,8 @@ export interface IssuanceSession {
   readonly proofPlan: CredentialProofPlan;
   /** 要求する vct。 */
   readonly vct: string;
+  /** Issuer Metadata が告知した `vct`（`credential_configurations_supported[id].vct`）。告知が無ければ `undefined`（`vct` は Offer 由来の既定）。 */
+  readonly announcedVct: string | undefined;
   /** JWT Proof の `nonce`（Issuer が要求しなければ `undefined`）。 */
   readonly nonce: string | undefined;
   /** Nonce Endpoint の `DPoP-Nonce`（Credential Endpoint への最初の DPoP proof 用）。 */
@@ -132,7 +134,8 @@ export interface IssuanceSession {
 /**
  * Offer URI から Credential Request を送る直前まで（手順 1〜5）を進める。単一受領と Batch 受領が共有する。
  *
- * 1 回限りの pre-authorized_code を使う（Token Request）前に拒否したい検査は `beforeToken` に渡す。
+ * 1 回限りの pre-authorized_code を使う（Token Request）前に拒否したい検査・準備は `beforeToken` に渡す
+ * （非同期可。投げれば pre-authorized_code を使わずに終わる）。
  *
  * @param offerURI Credential Offer URI。
  * @param deps 検証済みの依存。
@@ -176,17 +179,18 @@ export async function openIssuanceSession(
     deps.keyAttestationProvider,
     deps.finalCredentialRequest,
   );
-  beforeToken?.(offer, endpoints, proofPlan);
+  await beforeToken?.(offer, endpoints, proofPlan);
   const token = await requestAccessToken(endpoints, tokenEndpoint, preAuthorizedCode, deps);
   // **EUDI 経路は常に `vct` を送る**（ARF / HAIP が SD-JWT VC を必須にするため従来形へ倒さない。
   // ファサードとの非対称の理由は `resolveCredentialVct` の JSDoc）。
-  const vct = resolveCredentialVct(offer, endpoints) ?? selectVct(offer);
+  const announcedVct = resolveCredentialVct(offer, endpoints);
+  const vct = announcedVct ?? selectVct(offer);
   const { nonce, dpopNonce } = await resolveProofNonceAndDpopNonce(
     token.cNonce,
     endpoints.nonceEndpoint,
     deps.fetchImpl,
   );
-  return { offer, endpoints, token, proofPlan, vct, nonce, dpopNonce };
+  return { offer, endpoints, token, proofPlan, vct, announcedVct, nonce, dpopNonce };
 }
 
 /**
