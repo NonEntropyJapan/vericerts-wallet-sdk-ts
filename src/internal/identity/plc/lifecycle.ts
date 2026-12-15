@@ -44,7 +44,7 @@ function invalidOperation(): VericertsError {
  * `data` を own プロパティだけで 1 度読み、検証したスナップショットを返す（署名に載る値と検査する値を一致させる）。
  * サービスの `endpoint` は http / https の URL であること、公開される値が GDPR Art.9 属性を含まないこと。
  */
-function snapshotData(data: unknown): PlcOperationData {
+export function snapshotData(data: unknown): PlcOperationData {
   if (typeof data !== 'object' || data === null) {
     throw invalidOperation();
   }
