@@ -224,7 +224,7 @@ test('lock contention, the wrong CI attempt, a damaged zip and a registry error 
 
 test('the completed-run reader recalls the exact inner and outer hashes without a planned version', async (t) => {
   const f = fixture(t, 'main');
-  const repo = { id: 1481929386, full_name: repository, private: true };
+  const repo = { id: 1481929386, full_name: repository, private: false };
   const iso = (offset) => new Date(Date.now() + offset * 1000).toISOString();
   const runPath = `${api}/actions/runs/23`;
   const event = {
@@ -313,7 +313,7 @@ test('the completed-run reader recalls the exact inner and outer hashes without 
   event.workflow_run.event = 'pull_request';
   await assert.rejects(
     verifyCompletedCiArtifact(event, transport),
-    /Not a completed private SDK branch run/,
+    /Not a completed canonical SDK branch run/,
   );
   assert.equal(f.controls.downloads, 1);
   event.workflow_run.event = 'push';
