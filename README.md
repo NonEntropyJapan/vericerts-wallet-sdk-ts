@@ -101,11 +101,60 @@ bun run build
 bun test src test/regression
 ```
 
-## Release publisher
+## Releases
 
-VeriCerts株式会社 publishes the VeriCerts Wallet SDK.
-Git release tags in this repository use the package version with a `v` prefix.
-For example, the tag for package version `0.1.0` is `v0.1.0`.
+VeriCerts株式会社 publishes the VeriCerts Wallet SDK to npm as `@vericerts/vericerts-wallet-sdk`. This repository is public, and releases are published from GitHub Actions through npm Trusted Publishing (OIDC, no npm token), which attaches npm provenance.
+
+### Branches and what they publish
+
+| Event | npm version | dist-tag |
+| --- | --- | --- |
+| Merge into `develop` | `n.m.(o+1)-next.k` (prerelease, `k` counts up) | `next` |
+| Merge into `main` | `n.m.(o+1)` (patch bump) | `latest` |
+| Push of a `vN.M.O` tag on `main` | exactly `N.M.O` | `latest` |
+
+`n.m.o` is the current `latest`. The next merge into `main` after a tag continues from the tagged version with a patch bump. Skipped patch numbers are acceptable. A merge that does not change the distribution (the packed SDK is identical to the previous release) publishes nothing.
+
+`npm install @vericerts/vericerts-wallet-sdk` installs `latest`; `npm install @vericerts/vericerts-wallet-sdk@next` installs the newest prerelease.
+
+### Raising the minor or major version
+
+A merge never raises minor or major. To release one:
+
+1. In one commit on `main`, set the new version in `package.json`, `SDK_VERSION` in `src/index.ts` and `generatedFrom` in `schemas/conformance-vectors.json`. Until 1.0, a BREAKING change raises the minor version (`0.2.x` → `0.3.0`), not the major version. While those three files name a version above `latest`, merges into `main` publish nothing (`manual-release-pending`).
+2. After CI passes on that exact `main` commit, push the tag `vN.M.O` (for example `v0.3.0`) on it. The tag must equal the `package.json` version and be the next minor or major above `latest`.
+
+The tag run publishes that version under `latest`.
+
+### Gates: nothing is published until an administrator turns it on
+
+Automatic publishing is off. Without the repository variables below, the continuous publishing jobs of `.github/workflows/ci.yml` (`continuous-plan`, `continuous-artifact`, `continuous-readback`, `continuous-publish`) are skipped and the rest of CI is unchanged. A pull request, a fork or an unprotected ref never publishes.
+
+| Repository variable (Actions variables) | Effect when `true` / set |
+| --- | --- |
+| `SDK_CONTINUOUS_RELEASE_CHECKPOINT` | Required. The reviewed JSON checkpoint that anchors the release history (see `scripts/ci/README.md`, "Continuous SDK evidence"). |
+| `SDK_CONTINUOUS_PUBLISH_ENABLED` | Master gate. Alone it enables `develop` → `next`. |
+| `SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED` | Also enables `main` → patch under `latest`. |
+| `SDK_CONTINUOUS_PUBLISH_TAG_ENABLED` | Also enables `vN.M.O` tags under `latest`. |
+
+Turn them on only after `0.2.0` has been released. Before that, an administrator also sets up (outside this repository's code):
+
+- the `develop` branch (see below) and a protection rule for it, `main` and the `v*` tags, because the jobs require a protected ref;
+- the GitHub environment `sdk-continuous-publish`, with deployment branches and tags limited to `main`, `develop` and `v*`;
+- the npm Trusted Publisher entry for this repository, workflow `ci.yml`, environment `sdk-continuous-publish`.
+
+Create `develop` once, from `main`:
+
+```sh
+git fetch origin
+git push origin origin/main:refs/heads/develop
+```
+
+### Manual release
+
+`.github/workflows/sdk-release.yml` ("SDK Release") releases any version by hand from `main`, after environment approval; run it with `dry_run: true` first. See `scripts/ci/README.md`, "Publishing a release". It is independent of the gates above.
+
+Git release tags use the package version with a `v` prefix. For example, the tag for package version `0.1.0` is `v0.1.0`.
 
 ## License
 

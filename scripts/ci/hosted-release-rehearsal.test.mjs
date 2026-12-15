@@ -2,13 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { digest } from '../packed-consumer/archive.mjs';
 import { packageName } from '../release-plan.mjs';
-import { firstReleaseBaseline } from './first-release-plan.mjs';
 import {
   rehearseHostedRelease,
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
 import { describeNextWsException } from './next-ws-exception.mjs';
-import { hostedReleaseBootstrap as bootstrap } from './release-bootstrap.mjs';
+import { hostedReleaseBootstrap as bootstrap, firstReleaseBaseline } from './release-bootstrap.mjs';
 
 const sha = 'a'.repeat(40);
 const policyDigest = 'b'.repeat(64);

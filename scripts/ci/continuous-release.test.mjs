@@ -47,7 +47,8 @@ const checkpoint = {
   registry,
   tags: {},
 };
-const repo = { full_name: repository, id: repositoryId, private: true, default_branch: 'main' };
+// The repository is public. The release path must not depend on its visibility.
+const repo = { full_name: repository, id: repositoryId, private: false, default_branch: 'main' };
 
 function planFixture({ kind = 'main', version = '0.1.1', identical = false, target = sha } = {}) {
   const ref = kind === 'tag' ? `refs/tags/v${version}` : `refs/heads/${kind}`;
@@ -372,7 +373,6 @@ test('protected push context and workspace bind source, plan and projection to a
     { GITHUB_RUN_ATTEMPT: '2' },
     { GITHUB_REF_PROTECTED: 'false' },
     { GITHUB_REF: 'refs/heads/sdk-release-linux-rehearsal' },
-    { SDK_FIRST_RELEASE_APPROVED_SHA: desired.run.sha },
   ])
     assert.throws(
       () => requireContinuousRun({ env: { ...env, ...changes }, event, source: root }),
@@ -407,6 +407,29 @@ test('protected push context and workspace bind source, plan and projection to a
   const result = project(prepared);
   assert.equal(JSON.parse(readFileSync(join(result.workspace, 'package.json'))).version, '0.1.3');
   assert.equal(JSON.parse(readFileSync(join(root, 'package.json'))).version, '0.1.1');
+});
+
+test('the push producer is the canonical repository whether it is public or private', (t) => {
+  const { root, desired, event, env } = continuousSource(t, { manifestVersion: '0.1.1' });
+  for (const visibility of [false, true])
+    assert.deepEqual(
+      requireContinuousRun({
+        env,
+        event: { ...event, repository: { ...repo, private: visibility } },
+        source: root,
+      }),
+      desired.run,
+    );
+  for (const changes of [{ id: repositoryId + 1 }, { full_name: 'other/vericerts-wallet-sdk-ts' }])
+    assert.throws(
+      () =>
+        requireContinuousRun({
+          env,
+          event: { ...event, repository: { ...repo, ...changes } },
+          source: root,
+        }),
+      /Expected the exact protected SDK push/,
+    );
 });
 
 test('package.json, SDK_VERSION, vectors and the release tag must agree before a continuous projection', async (t) => {

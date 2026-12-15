@@ -10,7 +10,7 @@ test('only the gated continuous publisher has SDK OIDC permission', () => {
   };
   expect(wf.concurrency).toMatchObject({ 'cancel-in-progress': false, queue: 'max' });
   expect(wf.concurrency.group).toContain('sdk-publish-vericerts-wallet');
-  expect(wf.jobs['continuous-plan'].if).toContain('github.event.repository.private');
+  expect(wf.jobs['continuous-plan'].if).not.toContain('private');
   expect(wf.jobs['continuous-plan'].if).toContain("github.event_name == 'push'");
   expect(wf.jobs['continuous-plan'].if).toContain('github.ref_protected');
   expect(wf.jobs['continuous-plan'].if).toContain("vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != ''");
@@ -29,10 +29,10 @@ test('only the gated continuous publisher has SDK OIDC permission', () => {
   expect(publisher['runs-on']).toBe('ubuntu-24.04');
   expect(publisher.environment).toBe('sdk-continuous-publish');
   expect(publisher.needs).toEqual(['ci-bun-build', 'continuous-artifact', 'continuous-readback']);
+  expect(publisher.if).not.toContain('private');
   for (const guard of [
     "github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts'",
     'github.event.repository.id == 1481929386',
-    'github.event.repository.private == true',
     "github.event_name == 'push'",
     'github.ref_protected',
     "github.run_attempt == '1'",
@@ -187,4 +187,175 @@ test('the SDK CI receipt steps run only for canonical branch pushes, in a public
     );
     expect(step.if).not.toContain('private');
   }
+});
+
+// A small evaluator for the subset of the Actions expression language used by
+// the `if:` of the publishing jobs, so the gate is tested by evaluation.
+type Context = Record<string, unknown>;
+const truthy = (value: unknown) =>
+  !(value == null || value === '' || value === 0 || value === false);
+function evaluateIf(source: string, context: Context): unknown {
+  const tokens = source.match(/'(?:[^']|'')*'|&&|\|\||==|!=|[()!,]|[\w.-]+/g) ?? [];
+  let position = 0;
+  const peek = () => tokens[position];
+  const take = () => tokens[position++];
+  const lookup = (path: string) =>
+    path
+      .split('.')
+      .reduce<unknown>((value, key) => (value as Context | null | undefined)?.[key], context);
+  function primary(): unknown {
+    const token = take();
+    if (token === '(') {
+      const value = or();
+      take();
+      return value;
+    }
+    if (token.startsWith("'")) return token.slice(1, -1).replaceAll("''", "'");
+    if (/^\d+$/.test(token)) return Number(token);
+    if (token === 'true' || token === 'false') return token === 'true';
+    if (peek() === '(') {
+      take();
+      const args: unknown[] = [];
+      while (peek() !== ')') {
+        args.push(or());
+        if (peek() === ',') take();
+      }
+      take();
+      if (token === 'startsWith') return String(args[0]).startsWith(String(args[1]));
+      throw new Error(`Unsupported function ${token}`);
+    }
+    return lookup(token);
+  }
+  function equality(): unknown {
+    let value = primary();
+    while (peek() === '==' || peek() === '!=') {
+      const operator = take();
+      const right = primary();
+      // Both sides are strings or booleans here, and Actions compares strings
+      // without regard to case.
+      const same =
+        typeof value === 'string' && typeof right === 'string'
+          ? value.toLowerCase() === right.toLowerCase()
+          : value === right;
+      value = operator === '==' ? same : !same;
+    }
+    return value;
+  }
+  function and(): unknown {
+    let value = equality();
+    while (peek() === '&&') {
+      take();
+      const right = equality();
+      value = truthy(value) ? right : value;
+    }
+    return value;
+  }
+  function or(): unknown {
+    let value = and();
+    while (peek() === '||') {
+      take();
+      const right = and();
+      value = truthy(value) ? value : right;
+    }
+    return value;
+  }
+  const result = or();
+  if (position !== tokens.length) throw new Error(`Unparsed expression near ${peek()}`);
+  return result;
+}
+
+test('with the enable gate off, every publishing job is skipped on a public repository push', () => {
+  const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const { jobs } = Bun.YAML.parse(text) as { jobs: Record<string, { if?: string }> };
+  const publishing = [
+    'continuous-plan',
+    'continuous-artifact',
+    'continuous-readback',
+    'continuous-publish',
+  ];
+  const enabled = {
+    SDK_CONTINUOUS_PUBLISH_ENABLED: 'true',
+    SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: 'true',
+    SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: 'true',
+    SDK_CONTINUOUS_RELEASE_CHECKPOINT: '{"checkpoint":true}',
+  };
+  const run = (
+    ref: string,
+    vars: Record<string, string>,
+    over: { repository?: string; event?: string; protectedRef?: boolean; planned?: boolean } = {},
+  ) => {
+    // The plan reaches the later jobs only through the planning job's output.
+    const planned = over.planned ?? false;
+    const needs = {
+      'ci-bun-build': {
+        result: 'success',
+        outputs: {
+          continuous_plan: planned ? 'plan' : '',
+          continuous_plan_sha256: planned ? 'digest' : '',
+          artifact_id: '1',
+        },
+      },
+      'continuous-artifact': {
+        result: planned ? 'success' : 'skipped',
+        outputs: planned
+          ? {
+              continuous_artifact: '2',
+              continuous_archive_digest: 'a',
+              continuous_receipt_digest: 'b',
+            }
+          : {},
+      },
+      'continuous-readback': {
+        result: planned ? 'success' : 'skipped',
+        outputs: { publish_ready: planned ? 'true' : '' },
+      },
+    };
+    const context: Context = {
+      github: {
+        repository: over.repository ?? 'NonEntropyJapan/vericerts-wallet-sdk-ts',
+        event: { repository: { id: 1481929386, private: false } },
+        event_name: over.event ?? 'push',
+        ref,
+        ref_protected: over.protectedRef ?? true,
+        run_attempt: '1',
+      },
+      vars,
+      needs,
+    };
+    return Object.fromEntries(
+      publishing.map((job) => [job, truthy(evaluateIf(jobs[job].if as string, context))]),
+    );
+  };
+  const off = Object.fromEntries(publishing.map((job) => [job, false]));
+  const refs = ['refs/heads/develop', 'refs/heads/main', 'refs/tags/v0.2.0'];
+
+  // The state at merge time: no repository variable is set.
+  for (const ref of refs) expect(run(ref, {})).toEqual(off);
+  // Each variable is required.
+  for (const ref of refs) {
+    expect(run(ref, { ...enabled, SDK_CONTINUOUS_RELEASE_CHECKPOINT: '' })).toEqual(off);
+    expect(run(ref, { ...enabled, SDK_CONTINUOUS_PUBLISH_ENABLED: 'false' })).toEqual(off);
+  }
+  // Main and tag need their own flag; develop needs only the global gate.
+  expect(run('refs/heads/main', { ...enabled, SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: '' })).toEqual(
+    off,
+  );
+  expect(run('refs/tags/v0.2.0', { ...enabled, SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: '' })).toEqual(
+    off,
+  );
+  // Forks, pull requests, unprotected refs and other refs never publish.
+  expect(
+    run('refs/heads/main', enabled, { repository: 'someone/vericerts-wallet-sdk-ts' }),
+  ).toEqual(off);
+  expect(run('refs/pull/1/merge', enabled, { event: 'pull_request' })).toEqual(off);
+  expect(run('refs/heads/develop', enabled, { protectedRef: false })).toEqual(off);
+  expect(run('refs/heads/feature', enabled)).toEqual(off);
+  // With every gate on, the same evaluation starts the jobs, so the checks above are not vacuous.
+  for (const ref of refs) expect(run(ref, enabled)['continuous-plan']).toBe(true);
+  expect(run('refs/heads/develop', enabled, { planned: true })).toEqual({
+    'continuous-plan': true,
+    'continuous-artifact': true,
+    'continuous-readback': true,
+    'continuous-publish': true,
+  });
 });

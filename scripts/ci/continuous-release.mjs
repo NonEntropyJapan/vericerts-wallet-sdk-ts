@@ -3,7 +3,6 @@ import { git } from '../lib/repo-files.mjs';
 import { digest } from '../packed-consumer/archive.mjs';
 import { packageName, planRelease, releaseComparisonBase } from '../release-plan.mjs';
 import { githubReleaseReader, npmReleaseReader } from '../release-readers.mjs';
-import { firstReleaseBaseline } from './first-release-plan.mjs';
 import { validRevision } from './git-projection.mjs';
 import {
   checkpointPublications,
@@ -12,7 +11,7 @@ import {
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
 import { readPages } from './rehearsal-actions-pages.mjs';
-import { hostedReleaseBootstrap } from './release-bootstrap.mjs';
+import { firstReleaseBaseline, hostedReleaseBootstrap } from './release-bootstrap.mjs';
 
 export const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 export const repositoryId = 1481929386;
@@ -22,8 +21,7 @@ export const serialGroup = 'sdk-publish-vericerts-wallet';
 export const stableTag = /^refs\/tags\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 export const sha256 = /^[a-f0-9]{64}$/;
 export const positive = (value) => Number.isSafeInteger(value) && value > 0;
-export const canonical = (repo) =>
-  repo?.full_name === repository && repo.id === repositoryId && repo.private === true;
+export const canonical = (repo) => repo?.full_name === repository && repo.id === repositoryId;
 const stop = (reason) => ({ action: 'manual-review', reason });
 
 export function classifyRef(ref) {
@@ -92,8 +90,7 @@ export function requireContinuousRun({ env, event, source }) {
     (kind !== 'tag' ? event.after !== sha : ![gitObject, sha].includes(event.after)) ||
     !positive(runId) ||
     !positive(number) ||
-    attempt !== 1 ||
-    env.SDK_FIRST_RELEASE_APPROVED_SHA
+    attempt !== 1
   )
     throw new Error('Expected the exact protected SDK push and its first attempt');
   return { repository, ref, sha, kind, runId, number, attempt };
