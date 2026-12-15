@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import * as sdk from '../../index.js';
+import type * as experimental from '../experimental.js';
 
 type SubmitResult = Awaited<ReturnType<typeof sdk.submitPresentation>>;
 type Equal<A, B> =
@@ -44,5 +45,32 @@ describe('公開エクスポート: submitPresentation の戻り値', () => {
     const opts: sdk.PresentEAAOptions = { onVerifierRedirect };
     const pidOpts: sdk.PresentOptions = { onVerifierRedirect };
     expect(opts.onVerifierRedirect).toBe(pidOpts.onVerifierRedirect as sdk.OnVerifierRedirect);
+  });
+});
+
+describe('公開エクスポート: submitPresentationError', () => {
+  it('検証済みの PresentationRequest をそのまま target に渡せ、型がメインバレルから名前で書ける', async () => {
+    const request: sdk.PresentationRequest = {
+      responseType: 'vp_token',
+      clientId: 'https://verifier.example.com',
+      responseMode: sdk.RESPONSE_MODE_DIRECT_POST,
+      responseUri: 'https://verifier.example.com/callback',
+      nonce: 'n-0S6_WzA2Mj-0123456789',
+      state: 's',
+    };
+    const target: sdk.PresentationErrorTarget = request;
+    const error: sdk.PresentationErrorCode = 'access_denied';
+    const options: sdk.SubmitPresentationErrorOptions = {
+      fetchImpl: async () => new Response(null, { status: 200 }),
+    };
+    await expect(sdk.submitPresentationError(target, error, options)).resolves.toBeUndefined();
+  });
+
+  it('onRequestRejected は parsePresentationRequest のオプションとして書ける', () => {
+    const onRequestRejected: sdk.OnRequestRejected = (rejection: sdk.RequestRejection) => {
+      expect(rejection.target.responseUri).toBeString();
+    };
+    const options: experimental.PresentationRequestOptions = { onRequestRejected };
+    expect(options.onRequestRejected).toBe(onRequestRejected);
   });
 });

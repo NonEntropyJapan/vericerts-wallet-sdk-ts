@@ -11,7 +11,8 @@
 import { describe, expect, it } from 'bun:test';
 import { base64urlnopad } from '@scure/base';
 import { withPollutedPrototypeAsync } from '../../../__tests__/prototype-pollution.fixtures.js';
-import { type SubmitFetchLike, submitPresentation } from '../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
+import { submitPresentation } from '../../oid4vp/oid4vp-submit.js';
 import type { PresentationRequest } from '../../request.js';
 
 /** `vp.verifiableCredential` に VC-JWT を `count` 件束ねた JWT-VP（署名は検証されないダミー）。 */

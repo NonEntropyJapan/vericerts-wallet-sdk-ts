@@ -24,7 +24,7 @@ import type { PIDCredential } from '../../../eudi/pid/index.js';
 import type { TransactionDataConsentInput } from '../../../eudi/transaction-data/index.js';
 import type { DcqlSelection } from '../../dcql/plan.js';
 import type { JarTrustOptions } from '../../jar/index.js';
-import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
 
 /**
  * `presentPID` の提示オプション。
