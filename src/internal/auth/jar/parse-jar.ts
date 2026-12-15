@@ -12,6 +12,7 @@
 import { decodeCompactJws } from '../../credential/vc/jws.js';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { RpAuthorizedScope } from '../../trust/rp-access/index.js';
 import { type DcqlQuery, parseDcqlQuery } from '../dcql/dcql.js';
 import {
   buildRequest,
@@ -52,30 +53,36 @@ function asObjectClaim(value: unknown): Record<string, unknown> | undefined {
  * @throws 形式不正 / 必須パラメータ欠落 / DCQL 構文エラー時（VericertsError、code `8030`）。
  */
 export function parseJarRequest(jarJwt: string): PresentationRequest {
-  return parseJarClaims(jarJwt, undefined);
+  return parseJarClaims(jarJwt, undefined, undefined);
 }
 
 /**
  * 署名検証済み（`verifyJarSignature` を通った）JAR JWT のクレームを `PresentationRequest` へ展開する。
  *
- * `parseJarRequest` との違いは `verifier` だけ。`x509_hash:` の `client_id` は origin を持たないため、
+ * `parseJarRequest` との違いは `verifier` と `rpAuthorizedScope` だけ。`x509_hash:` の `client_id` は origin を持たないため、
  * 署名検証が返した Verifier 識別情報（`verifyJarSignature` の戻り値）が渡されたときに限り、origin 一致
  * 検査を免除して受理する（`response_uri` の公開 https 検査は残す）。**公開 API ではない**（`request.ts`
  * も再エクスポートしない）。署名未検証の入口が `verifier` を作れないことが fail-closed の根拠である。
  *
+ * `rpAuthorizedScope` は署名検証で leaf を TSL 層で信頼できたときの RP Access Certificate の認可スコープ
+ * で、`PresentationRequest.rpAuthorizedScope` へそのまま載せる。署名未検証の入口はこれを作れない。
+ *
  * @param jarJwt 署名検証済みの JAR JWT。
- * @param verifier `verifyJarSignature` の戻り値（URL 型 `client_id` の要求では `undefined`）。
+ * @param verifier 署名検証が返した Verifier 識別情報（URL 型 `client_id` の要求では `undefined`）。
+ * @param rpAuthorizedScope 署名検証が返した認可スコープ（TSL 層で信頼できなかった要求では `undefined`）。
  */
 export function parseVerifiedJarRequest(
   jarJwt: string,
   verifier: VerifierIdentification | undefined,
+  rpAuthorizedScope?: RpAuthorizedScope,
 ): PresentationRequest {
-  return parseJarClaims(jarJwt, verifier);
+  return parseJarClaims(jarJwt, verifier, rpAuthorizedScope);
 }
 
 function parseJarClaims(
   jarJwt: string,
   verifier: VerifierIdentification | undefined,
+  rpAuthorizedScope: RpAuthorizedScope | undefined,
 ): PresentationRequest {
   let payload: Record<string, unknown>;
   try {
@@ -114,6 +121,8 @@ function parseJarClaims(
     clientMetadata,
     transactionData: parseTransactionDataClaim(claim('transaction_data')),
     requiredLoA: claim('required_loa'),
+    purpose: claim('purpose'),
     ...(verifier !== undefined ? { verifier } : {}),
+    ...(rpAuthorizedScope !== undefined ? { rpAuthorizedScope } : {}),
   });
 }

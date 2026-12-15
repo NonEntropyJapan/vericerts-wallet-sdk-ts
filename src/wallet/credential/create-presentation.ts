@@ -26,6 +26,7 @@ import {
 } from '../../internal/auth/create-presentation/index.js';
 import type { PresentationRequest, PresentationRequestOptions } from '../../internal/auth/index.js';
 import { parsePresentationRequest } from '../../internal/auth/index.js';
+import { authorizeRequestedClaims } from '../../internal/auth/rp-authorization/authorize-requested-claims.js';
 import { isLoA } from '../../internal/credential/evidence-tou/evidence.js';
 import type { VerifiableCredential } from '../../internal/credential/index.js';
 import { verifyEvidence } from '../../internal/credential/index.js';
@@ -132,7 +133,9 @@ async function resolveSelectedCredentials(
  * @throws アクティブペルソナ未設定（code `2005`）、指定 VC が見つからない場合（`VC_NOT_FOUND`、
  *         code `3070`）、要求解析失敗（code `8030`。`request_uri` 参照形式では取得失敗・署名検証
  *         失敗・`opts.trustAnchors` 未指定に加え、`required_loa` を告知していながら
- *         `low`/`substantial`/`high` のいずれでもない値の場合も含む）、選択 VC が要求の候補集合に
+ *         `low`/`substantial`/`high` のいずれでもない値の場合も含む）、認可スコープ（RP Access
+ *         Certificate）を持つ要求の claim が認可外（`RP_ACCESS_SCOPE_VIOLATION`、code `10310` /
+ *         `RP_ACCESS_PURPOSE_VIOLATION`、code `10311`。署名・VP 作成の前）、選択 VC が要求の候補集合に
  *         含まれない場合（`VC_REQUIREMENT_MISMATCH`、code `3080`）、`dcql_query` の要求 format が
  *         SDK 未対応の場合（`FORMAT_NEGOTIATION_FAILED`、code `8050`）、要求が `requiredLoA` を持ち
  *         選択 VC のいずれかの evidence エントリが `type` を欠く場合（`VC_SCHEMA_INVALID`、
@@ -155,6 +158,9 @@ export async function createPresentationWith(
     vcIDs,
   );
   const request = await parsePresentationRequest(requestURI, opts);
+  // 認可スコープ（RP Access Certificate）を持つ要求は、要求 claim が認可内であることを署名前に確かめる。
+  // スコープを持たない要求（直接形式 / OIDF・ARF 層のみで信頼した JAR）は判定せず従来どおり進める。
+  authorizeRequestedClaims(request);
   const heldCredentials = await credentials.listActiveCredentials();
 
   // own-property.ts の規約に合わせ、未指定のキーは生やさず条件付き展開で落とす（`checkLoa: undefined`
