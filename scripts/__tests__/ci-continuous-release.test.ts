@@ -151,8 +151,40 @@ test('Artifact Check reads completed success or failure with the default-branch 
   });
   expect(config.permissions).toEqual({});
   expect(config.jobs.verify.permissions).toEqual({ actions: 'read', contents: 'read' });
+  // The check must not depend on repository visibility; these guards keep forks and PRs out.
+  expect(config.jobs.verify.if).toContain(
+    "github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts'",
+  );
+  expect(config.jobs.verify.if).toContain(
+    'github.event.workflow_run.head_repository.full_name == github.repository',
+  );
+  expect(config.jobs.verify.if).toContain("github.event.workflow_run.event == 'push'");
+  expect(config.jobs.verify.if).not.toContain('private');
   expect(config.jobs.verify.if).toContain("github.event.workflow_run.conclusion == 'failure'");
   expect(config.jobs.verify.if).toContain("github.event.workflow_run.conclusion == 'success'");
   expect(config.jobs.verify.steps[0].with?.ref).toBe(`\${{ github.sha }}`);
   expect(text).not.toMatch(/\b(?:secrets|id-token)\b|(?:actions|contents):\s*write|npm\s+publish/);
+});
+
+test('the SDK CI receipt steps run only for canonical branch pushes, in a public or private repository', () => {
+  const text = readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
+  const wf = Bun.YAML.parse(text) as {
+    jobs: Record<string, { steps: { name?: string; if?: string }[] }>;
+  };
+  const names = [
+    'Verify the packed SDK and write its CI receipt',
+    'Save verified SDK tarball and receipt',
+  ];
+  const steps = Object.values(wf.jobs).flatMap((job) =>
+    job.steps.filter((step) => step.name && names.includes(step.name)),
+  );
+  expect(steps).toHaveLength(names.length);
+  for (const step of steps) {
+    expect(step.if).toContain("github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts'");
+    expect(step.if).toContain("github.event_name == 'push'");
+    expect(step.if).toContain(
+      "github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop'",
+    );
+    expect(step.if).not.toContain('private');
+  }
 });
