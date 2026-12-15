@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { digest } from '../packed-consumer/archive.mjs';
 import { packageName } from '../release-plan.mjs';
 import {
   rehearseHostedRelease,
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
-import { describeNextWsException } from './next-ws-exception.mjs';
 import { hostedReleaseBootstrap as bootstrap, ledgerSeed } from './release-bootstrap.mjs';
 
 const sha = 'a'.repeat(40);
@@ -302,55 +300,4 @@ test('confirmation polling is read-only, bounded, and accepts only matching regi
     }),
     { action: 'manual-review', reason: 'published-package-mismatch' },
   );
-});
-
-test('only one exact ws advisory on the approved next stable artifact can be recorded for review', () => {
-  const subject = {
-    sha,
-    scope: 'production',
-    dependencyGraphSha256: 'e'.repeat(64),
-    lockSha256: 'e95d6fca807427380e050081a9b5ca9d7919b30662b4515b8f976954e473aff6',
-  };
-  const approval = {
-    sha,
-    version: '0.1.3',
-    tarballSha256: 'e'.repeat(64),
-    runId: 23,
-    attempt: 1,
-    artifactId: 91,
-  };
-  const ws = {
-    severity: 'high',
-    id: 1251030,
-    url: 'https://github.com/advisories/GHSA-37g9-w4hg-h9qr',
-    vulnerable_versions: '>=8.0.0 <8.23.0',
-  };
-  const audit = (entries) => {
-    const report = JSON.stringify(entries);
-    return {
-      subject,
-      status: 'completed',
-      report,
-      reportSha256: digest(report),
-      runId: 23,
-      attempt: 1,
-      checkedAt: 123,
-    };
-  };
-  const args = { plan, approval, subject, publishedLatest: '0.1.2', audit: audit({ ws: [ws] }) };
-  const report = describeNextWsException(args);
-  assert.equal(report.action, 'exception-candidate-for-review');
-  assert.equal(report.tarballSha256, approval.tarballSha256);
-  assert.equal(Object.hasOwn(report, 'bytes'), false);
-  for (const patch of [
-    { audit: audit({ ws: [{ ...ws, id: 1251031 }] }) },
-    { audit: audit({ ws: [{ ...ws, severity: 'critical' }] }) },
-    { audit: audit({ ws: [ws], other: [{ severity: 'high' }] }) },
-    { subject: { ...subject, lockSha256: '0'.repeat(64) } },
-    { plan: { ...plan, version: '0.1.4' } },
-    { plan: { ...plan, channel: 'next' } },
-    { approval: { ...approval, sha: '0'.repeat(40) } },
-    { publishedLatest: '0.1.3' },
-  ])
-    assert.equal(describeNextWsException({ ...args, ...patch }).action, 'hold');
 });

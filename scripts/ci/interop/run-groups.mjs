@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { execute } from '../environment.mjs';
+import { execute, FULL_SUITE_NODE_VERSION } from '../environment.mjs';
 import { interopGroups } from './groups.mjs';
 import { readInteropGroup } from './reports.mjs';
 
@@ -46,7 +46,11 @@ export function runInteropGroups(consumer, bunPin, run = execute) {
   mkdirSync(directory, { recursive: true });
   const bun = run('bun', ['--version'], consumer).trim();
   assert.equal(bun, bunPin, 'Bun differs from the SDK toolchain pin');
-  assert.match(process.versions.node, /^24\./, 'Package Interop Node reporter requires Node 24');
+  assert.match(
+    process.versions.node,
+    FULL_SUITE_NODE_VERSION,
+    'Package Interop Node reporter requires Node 24 or 26',
+  );
   const groups = [];
   const cases = [];
   const files = [];

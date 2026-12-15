@@ -36,6 +36,7 @@ export {
 export {
   type IssuedStatusEntry,
   type IssueOptions,
+  type IssueOptionsV2,
   IssuerModule,
   type IssuerModuleOptions,
   type StatusListType,

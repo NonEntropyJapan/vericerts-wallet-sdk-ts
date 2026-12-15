@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { git } from '../../lib/repo-files.mjs';
 import { COMMITTED_PROJECTION } from '../../packed-consumer/source-origin.mjs';
-import { execute } from '../environment.mjs';
+import { execute, FULL_SUITE_NODE_VERSION } from '../environment.mjs';
 import { projectSdk } from '../git-projection.mjs';
 import { currentSuiteManifest } from '../suite-manifest.mjs';
 import { createLocalSnapshot, requireUnchangedInputs } from './local-snapshot.mjs';
@@ -51,7 +51,11 @@ function publishCoverage(sdk, output, names) {
 
 export function runSdkTests({ input, coverage, sdk = sourceRoot }) {
   assert.ok(['working-tree', 'committed'].includes(input), 'Choose an SDK test input');
-  assert.match(process.versions.node, /^24\./, 'SDK full test tooling requires Node 24');
+  assert.match(
+    process.versions.node,
+    FULL_SUITE_NODE_VERSION,
+    'SDK full test tooling requires Node 24 or 26',
+  );
   const output = evidenceDirectory(sdk);
   const temporary = realpathSync(mkdtempSync(path.join(tmpdir(), 'sdk-local-suite-')));
   let preparation;

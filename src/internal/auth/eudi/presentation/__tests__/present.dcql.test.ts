@@ -69,12 +69,16 @@ const q = (id: string, vct: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-async function codeAndReason(run: () => Promise<unknown>): Promise<[string, unknown]> {
+async function codeAndReason(run: () => Promise<unknown>): Promise<[string, unknown, boolean]> {
   try {
     await run();
   } catch (error) {
     expect(error).toBeInstanceOf(VericertsError);
-    return [(error as VericertsError).code, (error as VericertsError).context];
+    return [
+      (error as VericertsError).code,
+      (error as VericertsError).context,
+      (error as VericertsError).retriable,
+    ];
   }
   throw new Error('should throw');
 }
@@ -303,7 +307,7 @@ describe('credential_sets と selection', () => {
 
   test('必須集合を満たせない要求は 8035 no_matching_credential（署名・送信なし。拒否ではなく「マッチしない」の表れ）', async () => {
     const stub = createSubmitStub();
-    const [code, context] = await codeAndReason(() =>
+    const [code, context, retriable] = await codeAndReason(() =>
       presentEAACredential(
         dcqlRequestURI({ credentials: [q('oth', OTHER_VCT)] }),
         EAA_VCT,
@@ -313,6 +317,7 @@ describe('credential_sets と selection', () => {
     );
     expect(code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(context).toEqual({ reason: 'no_matching_credential' });
+    expect(retriable).toBe(false);
     expect(stub.calls).toHaveLength(0);
   });
 });
@@ -344,9 +349,9 @@ describe('dcql_query を持たない要求の vp_token は変わらない', () =
     expect(tokens).toHaveLength(2);
   });
 
-  test('指す先が無い selection は 8035 で拒否する（署名・送信なし）', async () => {
+  test('指す先が無い selection は 8035 で拒否する（署名・送信なし。再試行不可）', async () => {
     const stub = createSubmitStub();
-    const [code, context] = await codeAndReason(() =>
+    const [code, context, retriable] = await codeAndReason(() =>
       presentEAACredential(buildRequestURI(), EAA_VCT, [eaaCredential()], {
         ...presentDeps(stub.fetchImpl),
         selection: { sets: [{ setIndex: 0, optionIndex: 0 }] },
@@ -354,6 +359,23 @@ describe('dcql_query を持たない要求の vp_token は変わらない', () =
     );
     expect(code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect(context).toEqual({ reason: 'selection_out_of_range' });
+    expect(retriable).toBe(false);
+    expect(stub.calls).toHaveLength(0);
+  });
+
+  test('vctFilter に合う保持クレデンシャルが無ければ 8035 no_matching_credential（再試行不可。署名・送信なし）', async () => {
+    const stub = createSubmitStub();
+    const [code, context, retriable] = await codeAndReason(() =>
+      presentEAACredential(
+        buildRequestURI(),
+        OTHER_VCT,
+        [eaaCredential()],
+        presentDeps(stub.fetchImpl),
+      ),
+    );
+    expect(code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
+    expect(context).toEqual({ reason: 'no_matching_credential' });
+    expect(retriable).toBe(false);
     expect(stub.calls).toHaveLength(0);
   });
 });
