@@ -231,6 +231,7 @@ export {
   type OID4VPPARResponse,
   pushAuthorizationRequestForPresentation,
 } from './oid4vp-par/index.js';
+export { processPresentationRequestV2 } from './presentation-request-v2/index.js';
 export {
   OID4VP_SCHEME,
   type PresentationRequest,
@@ -242,8 +243,10 @@ export {
   type EncodedTransactionData,
   PRESENTATION_REQUEST_V2_SPEC_VERSION,
   type PresentationRequestV2,
+  type PresentationRequestV2Extensions,
   parseTransactionDataClaim,
   parseTransactionDataQueryParam,
+  type ToPresentationRequestV2Options,
   toPresentationRequestV2,
 } from './request-v2.js';
 export {

@@ -40,7 +40,7 @@ import type { PresentDeps } from './types.js';
  * @returns `parsePresentationRequest` の第 2 引数。
  */
 export function presentationRequestOptions(
-  deps: PresentDeps,
+  deps: Pick<PresentDeps, 'fetchImpl' | 'jarTrust'>,
 ): NonNullable<Parameters<typeof parsePresentationRequest>[1]> {
   const jarTrust = ownProperty<JarTrustOptions>(deps, 'jarTrust');
   const trustMember = <T>(key: string): T | undefined =>

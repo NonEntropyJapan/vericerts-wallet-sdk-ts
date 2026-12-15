@@ -20,7 +20,10 @@ function mismatch(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.VC_REQUIREMENT_MISMATCH, { context: { reason } });
 }
 
-/** JWT-VC（コンパクト JWS）を DCQL 評価用（`jwt_vc_json`）へ正規化する。署名は検証しない（保持 VC は受領時に検証済み）。 */
+/**
+ * JWT-VC（コンパクト JWS）を DCQL 評価用（`jwt_vc_json`）へ正規化する。署名は検証しない（保持 VC は受領時に検証済み）。
+ * 原本を `raw` として渡し、JWS ヘッダ `x5c` から DCQL `trusted_authorities`（`aki`）の照合に使う AKI を載せる。
+ */
 function toQueryable(credential: string): QueryableCredential {
   let payload: Record<string, unknown>;
   try {
@@ -32,7 +35,7 @@ function toQueryable(credential: string): QueryableCredential {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     throw mismatch('credential_malformed');
   }
-  return toQueryableFromVc(body as VerifiableCredential);
+  return toQueryableFromVc(body as VerifiableCredential, undefined, credential);
 }
 
 /**

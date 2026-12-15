@@ -90,6 +90,23 @@ export interface IssueOptions {
 }
 
 /**
+ * VCDM 2.0 の形で VC を組み立てるための発行オプション（`IssuerModule.issueVC` に `vcdm2: true` を渡す）。
+ *
+ * `IssueOptions` のうち日付の名前だけが違う。`issuanceDate` / `expirationDate` の代わりに
+ * `validFrom` / `validUntil` を使う（1.1 の日付名を渡すと、`id` の採番やインデックス確保より前に `3002`）。
+ * 返る VC は `issuanceDate` を持たず、`issueCredentialV2` / `Wallet.issueCredential(vc, keyID, { vcdm2: true })`
+ * でそのまま `vc+jwt` に署名できる。
+ */
+export interface IssueOptionsV2 extends Omit<IssueOptions, 'issuanceDate' | 'expirationDate'> {
+  /** VCDM 2.0 の形で組み立てる。 */
+  readonly vcdm2: true;
+  /** 開始日時（ISO 8601）。VC の `validFrom` になる。未指定時は `IssuerModuleOptions.now` の現在時刻。 */
+  readonly validFrom?: string;
+  /** 終了日時（ISO 8601）。VC の `validUntil` になる。 */
+  readonly validUntil?: string;
+}
+
+/**
  * `IssueOptions` から実際に適用する `statusListType` を決める（既定値規則）。
  *
  * @param opts 発行オプション。

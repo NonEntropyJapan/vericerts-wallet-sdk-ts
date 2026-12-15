@@ -6,7 +6,7 @@
  * `issuer/index.ts` が再エクスポートする。
  */
 
-export type { IssueOptions, StatusListType, VCFormat } from './issue-options.js';
+export type { IssueOptions, IssueOptionsV2, StatusListType, VCFormat } from './issue-options.js';
 export {
   type IssuedStatusEntry,
   IssuerModule,

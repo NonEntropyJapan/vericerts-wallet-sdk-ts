@@ -17,6 +17,7 @@
  * - 検証系は fail-closed。構造が仕様どおりでない `transaction_data` は握り潰さず 8030 で拒否する。
  */
 
+import type { LoA } from '../credential/evidence-tou/evidence.js';
 import type { VpFormatRequirement } from '../credential/format-negotiation/types.js';
 import { ErrorCodes, VericertsError } from '../errors.js';
 import { ownProperty } from '../prototype-safety/own-property.js';
@@ -49,6 +50,22 @@ export const PRESENTATION_REQUEST_V2_SPEC_VERSION =
   'https://identity.foundation/presentation-exchange/spec/v2.0.0/';
 
 /**
+ * `PresentationRequestV2.extensions` が運ぶ、SDK が解釈する拡張。未知の拡張は載せない。
+ */
+export interface PresentationRequestV2Extensions {
+  /** Verifier が要求する最低 LoA（`PresentationRequest.requiredLoA` 由来。`required_loa`）。 */
+  readonly required_loa?: LoA;
+}
+
+/**
+ * `toPresentationRequestV2` の追加入力。パース済みの `PresentationRequest` が持たない情報。
+ */
+export interface ToPresentationRequestV2Options {
+  /** 受け取った `request_uri` 参照 URL（参照形式のときだけ）。`PresentationRequestV2.request_uri` へ載せる。 */
+  readonly requestUri?: string;
+}
+
+/**
  * DIF Presentation Request v2。
  *
  * パース済みの `PresentationRequest` に対応する snake_case のインターフェース。
@@ -77,6 +94,8 @@ export interface PresentationRequestV2 {
   readonly request?: string;
   /** EUDI / HAIP の Transaction Data（生 base64url 文字列配列）。 */
   readonly transaction_data?: readonly EncodedTransactionData[];
+  /** SDK が解釈する既知の拡張（現状は `required_loa` のみ）。該当する拡張が無ければキー自体を出さない。 */
+  readonly extensions?: PresentationRequestV2Extensions;
 }
 
 /** `transaction_data` の構造不正を 8030 として送出する（本文は載せない）。 */
@@ -181,14 +200,18 @@ function toVpFormats(clientMetadata: Readonly<Record<string, unknown>> | undefin
  * - `presentation_definition` / `dcql_query` / `transaction_data` ← 対応するパース済みフィールド。
  *   未指定のものはキー自体を出さない（`undefined` を置かない）
  * - `vp_formats` ← `clientMetadata.vp_formats`。未指定・非オブジェクトなら空の要求表
+ * - `extensions` ← 既知の拡張だけ（現状は `requiredLoA` → `required_loa`）。無ければキー自体を出さない
+ * - `request` ← `PresentationRequest.requestObject`（署名検証を通した JAR 本体。無ければ省略）
+ * - `request_uri` ← `options.requestUri`（無ければ省略）
  *
- * `request_uri` / `request` は `PresentationRequest` が保持しない（パース済みリクエストは
- * 参照解決後の姿である）ため、常に省略する。
- *
- * @param request `parseAuthorizationRequest` / `parseJarRequest` の戻り値。
+ * @param request `parseAuthorizationRequest` / `parseJarRequest` / `parsePresentationRequest` の戻り値。
+ * @param options 受け取った `request_uri`（`PresentationRequest` が保持しない参照 URL）。
  * @returns `PresentationRequestV2`。
  */
-export function toPresentationRequestV2(request: PresentationRequest): PresentationRequestV2 {
+export function toPresentationRequestV2(
+  request: PresentationRequest,
+  options?: ToPresentationRequestV2Options,
+): PresentationRequestV2 {
   // 任意メンバは自身のプロパティに限って読む。`request.transactionData !== undefined` はプロトタイプ鎖を辿るため、
   // `Object.prototype.transactionData` 等が汚染された環境では Verifier が要求していない `transaction_data` /
   // `presentation_definition` / `vp_formats` が正規の要求に混ざり、利用者の同意対象が汚染値になる。
@@ -201,6 +224,9 @@ export function toPresentationRequestV2(request: PresentationRequest): Presentat
     request,
     'transactionData',
   );
+  const requiredLoA = ownProperty<PresentationRequest['requiredLoA']>(request, 'requiredLoA');
+  const requestObject = ownProperty<PresentationRequest['requestObject']>(request, 'requestObject');
+  const requestUri = options === undefined ? undefined : ownProperty<string>(options, 'requestUri');
   return {
     id: request.state,
     spec_version: PRESENTATION_REQUEST_V2_SPEC_VERSION,
@@ -214,5 +240,8 @@ export function toPresentationRequestV2(request: PresentationRequest): Presentat
       : {}),
     ...(dcqlQuery !== undefined ? { dcql_query: dcqlQuery } : {}),
     ...(transactionData !== undefined ? { transaction_data: transactionData } : {}),
+    ...(requestUri !== undefined ? { request_uri: requestUri } : {}),
+    ...(requestObject !== undefined ? { request: requestObject } : {}),
+    ...(requiredLoA !== undefined ? { extensions: { required_loa: requiredLoA } } : {}),
   };
 }
