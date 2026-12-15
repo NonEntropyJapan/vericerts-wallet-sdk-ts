@@ -327,7 +327,8 @@ function hasSelectionEntries(selection: unknown): boolean {
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。参照形式では JAR 取得失敗・署名検証失敗・`jarTrust` 未指定を
- *         含む）、認可スコープを持つ要求の claim が認可外（`10310` / `10311`。署名・送信の前）、
+ *         含む）、認可スコープを持つ要求の claim が認可外（`10310` / `10311`。署名・送信の前。Verifier へ
+ *         `access_denied` を返してから投げる）、
  *         signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
  *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）の
@@ -366,7 +367,16 @@ async function presentSources(
   }
   // 認可スコープ（RP Access Certificate）を持つ要求は、要求 claim が認可内であることを署名前に確かめる。
   // スコープを持たない要求（直接形式 / OIDF・ARF 層のみで信頼した JAR）は判定せず従来どおり進める。
-  authorizeRequestedClaims(request);
+  // 認可外（10310 / 10311）は、元の失敗を投げる前に Verifier へ `access_denied` を返す（送れない場合も元の失敗のまま）。
+  try {
+    authorizeRequestedClaims(request);
+  } catch (failure) {
+    const error = presentationErrorForPresentFailure(failure);
+    if (error !== undefined) {
+      await sendErrorBestEffort(request, error, fetchImpl);
+    }
+    throw failure;
+  }
   // 同意済みの `transaction_data` と署名対象の要求が同一であることを、署名前に確かめる。
   //
   // 照合指定が無いまま `transaction_data` を含む要求に署名すると、Verifier は `request_uri` の
