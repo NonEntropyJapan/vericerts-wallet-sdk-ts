@@ -13,6 +13,8 @@ import type {
   PresentCallOptions,
   PresentDeps,
 } from '../../internal/auth/eudi/presentation/index.js';
+import { presentationRequestOptions } from '../../internal/auth/eudi/presentation/request-options.js';
+import type { PresentationRequestOptions } from '../../internal/auth/jar/index.js';
 import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import type { ClientAttestation, WalletUnitAttestation } from '../../internal/eudi/wua/index.js';
 import {
@@ -101,6 +103,20 @@ export async function buildReceiveDeps(
     // 添付しない場合はキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。
     ...(withAttestation ? { buildClientAttestation: attestationBuilder(signer, currentWua) } : {}),
   };
+}
+
+/**
+ * 提示要求の取得・JAR 検証（`processPresentationRequestV2`）に渡すオプションを組み立てる。
+ *
+ * 提示フローと同じ材料（`fetchImpl` と `rpTrustAnchors` 由来の `jarTrust`）を、署名鍵（アクティブペルソナ）を
+ * 解決せずに使う。要求の取得・検証には Holder 鍵が要らないため、ペルソナ未設定でも呼べる。
+ * 規律は `buildPresentDeps` と同じで、メンバは値が `undefined` でも own プロパティとして載せる。
+ */
+export function buildPresentationRequestOptions(ctx: EudiDepsContext): PresentationRequestOptions {
+  return presentationRequestOptions({
+    fetchImpl: nonObjectPrototypeProperty<EudiDepsContext['fetchImpl']>(ctx, 'fetchImpl'),
+    jarTrust: jarTrustOf(ownProperty<EudiDepsContext['rpTrustAnchors']>(ctx, 'rpTrustAnchors')),
+  });
 }
 
 /**

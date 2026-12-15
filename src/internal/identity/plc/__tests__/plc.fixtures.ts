@@ -171,3 +171,78 @@ export async function expectVericertsError(
     expect((error as VericertsError).context?.reason).toBe(reason);
   }
 }
+
+/** P-256 の公開鍵 JWK（wallet 認証鍵のテスト用）。 */
+export function p256PublicJwk(): { jwk: Record<string, string>; didKey: string } {
+  const secret = p256.utils.randomSecretKey();
+  const uncompressed = p256.getPublicKey(secret, false);
+  const b64u = (bytes: Uint8Array): string => Buffer.from(bytes).toString('base64url');
+  return {
+    jwk: {
+      kty: 'EC',
+      crv: 'P-256',
+      x: b64u(uncompressed.slice(1, 33)),
+      y: b64u(uncompressed.slice(33)),
+    },
+    didKey: createDidKey('P-256', p256.getPublicKey(secret, true)).id,
+  };
+}
+
+export interface MutableDirectory {
+  readonly fetchFn: typeof fetch;
+  /** 受け取った POST の本文（JSON）。 */
+  readonly posts: Record<string, unknown>[];
+  readonly requests: { url: string; method: string }[];
+  /** 最後に受理した操作の CID（`prev` の期待値）。 */
+  tipCid(): string;
+}
+
+/**
+ * POST を受けると監査ログへ追記し、文書も組み立て直すモックディレクトリ。`apply: false` は受理するが状態を変えない。
+ * 署名・`prev` の検査は本物のディレクトリが行うが、ここでは SDK の検証（`verifyAuditLog`）が次の解決で行う。
+ */
+export function mutableDirectory(
+  did: string,
+  initial: LogEntry[],
+  options: { apply?: boolean } = {},
+): MutableDirectory {
+  const entries = [...initial];
+  const posts: Record<string, unknown>[] = [];
+  const requests: MutableDirectory['requests'] = [];
+  const json = (body: unknown): Response =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  const fetchFn = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url =
+      typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+    const method = init?.method ?? 'GET';
+    requests.push({ url, method });
+    if (method === 'POST' && url === `${DIRECTORY}/${did}`) {
+      const operation = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      posts.push(operation);
+      if (options.apply !== false) {
+        const createdAt = new Date(
+          Date.parse('2026-10-01T00:00:00.000Z') + (entries.length + 1) * 3_600_000,
+        ).toISOString();
+        entries.push(entry(did, operation, createdAt));
+      }
+      return new Response('', { status: 200 });
+    }
+    if (url === `${DIRECTORY}/${did}/log/audit`) {
+      return json(entries);
+    }
+    if (url === `${DIRECTORY}/${did}`) {
+      const tip = parseOperation(entries[entries.length - 1]?.operation).data as PlcOperationData;
+      return json(documentOf(did, tip));
+    }
+    return new Response('not found', { status: 404 });
+  }) as unknown as typeof fetch;
+  return {
+    fetchFn,
+    posts,
+    requests,
+    tipCid: () => (entries[entries.length - 1] as LogEntry).cid,
+  };
+}

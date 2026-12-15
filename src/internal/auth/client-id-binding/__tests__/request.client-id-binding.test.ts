@@ -30,7 +30,7 @@ function reasonOf(uri: string): unknown {
   } catch (err) {
     expect(err).toBeInstanceOf(VericertsError);
     expect((err as VericertsError).code).toBe(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
-    return (err as VericertsError).context?.['reason'];
+    return (err as VericertsError).context?.reason;
   }
   throw new Error('should have thrown');
 }

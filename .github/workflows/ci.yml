@@ -75,7 +75,9 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - run: node --test scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs scripts/ci/first-release-publish.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs
+      - name: Release script tests
+        timeout-minutes: 10
+        run: node --test --test-timeout=240000 scripts/release-plan.test.mjs scripts/release-rehearsal.test.mjs scripts/release-reservation.test.mjs scripts/release-executor.test.mjs scripts/release-with-readers.test.mjs scripts/sdk-ci-artifact.test.mjs scripts/sdk-first-release.test.mjs scripts/packed-consumer/bounded-process.test.mjs scripts/ci/first-release-publish.test.mjs scripts/ci/hosted-release-rehearsal.test.mjs scripts/ci/continuous-release.test.mjs scripts/ci/sdk-release.test.mjs
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         if: ${{ github.ref_protected && env.SDK_FIRST_RELEASE_APPROVED_SHA != '' }}
         with:
@@ -364,7 +366,7 @@ jobs:
       - name: Verify the packed SDK and write its CI receipt
         if: >-
           github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-          github.event.repository.private && github.event_name == 'push' &&
+          github.event_name == 'push' &&
           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
         env:
           SDK_CI_ARTIFACT_DIR: ${{ runner.temp }}/sdk-candidate
@@ -375,7 +377,7 @@ jobs:
       - name: Save verified SDK tarball and receipt
         if: >-
           github.repository == 'NonEntropyJapan/vericerts-wallet-sdk-ts' &&
-          github.event.repository.private && github.event_name == 'push' &&
+          github.event_name == 'push' &&
           (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/develop')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

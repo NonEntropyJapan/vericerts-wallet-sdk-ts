@@ -141,5 +141,18 @@ export async function registerImportedWith(
   if ((await deps.getPersona(input.did)) !== null) {
     throw new VericertsError(ErrorCodes.PERSONA_ALREADY_EXISTS);
   }
-  return buildImportedMetadata(deps.keymanager, input, deps.nextIndex, deps.now());
+  const metadata = await buildImportedMetadata(deps.keymanager, input, deps.nextIndex, deps.now());
+  const derivationPath = personaFields(metadata).derivationPath;
+  // did:plc は同じ導出パス（= 同じ鍵）のペルソナも作らない（`buildPersona` と同じ規則。ペルソナ間の連結を防ぐ）。
+  // 他のメソッドの取り込みは従来どおり DID の重複だけを見る。外部鍵（導出パスが空）は対象外。
+  if (
+    input.method === 'plc' &&
+    derivationPath !== '' &&
+    (await deps.listPersonas()).some(
+      (persona) => personaFields(persona).derivationPath === derivationPath,
+    )
+  ) {
+    throw new VericertsError(ErrorCodes.PERSONA_ALREADY_EXISTS);
+  }
+  return metadata;
 }

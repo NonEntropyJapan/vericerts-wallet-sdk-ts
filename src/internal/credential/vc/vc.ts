@@ -154,3 +154,61 @@ export interface VerifiableCredential {
    */
   readonly termsOfUse?: TermsOfUseEntry | readonly TermsOfUseEntry[];
 }
+
+/**
+ * VCDM 2.0 の `credentialStatus` エントリ（`type` を持つ object）。
+ *
+ * `BitstringStatusListEntry`（`createBitstringStatusListEntry` の戻り値）などをそのまま渡せる。
+ * メソッド固有のメンバはエントリの型が持ち、そのまま payload に載る。
+ */
+export interface CredentialStatusEntryV2 {
+  readonly id?: string;
+  readonly type: string;
+}
+
+/**
+ * VCDM 2.0 の VC 本体（`issueCredentialV2` / `issueCredentialV2Async` の入力）。
+ *
+ * 日付は `validFrom`（必須）/ `validUntil`（任意）。1.1 の `issuanceDate` / `expirationDate` と
+ * `vc` は持てない（型で `never`、実行時は署名前に `3002`）。ここに挙げた以外のメンバも持てて、
+ * 署名される VC-JWT の payload にそのまま載る。`@context` の先頭は
+ * `https://www.w3.org/ns/credentials/v2`、`type` の先頭は `VerifiableCredential` である必要がある。
+ */
+export interface VerifiableCredentialV2 {
+  /** JSON-LD コンテキスト（先頭は `https://www.w3.org/ns/credentials/v2`）。 */
+  readonly '@context': readonly string[];
+  /** VC の type（先頭は `VerifiableCredential`）。 */
+  readonly type: readonly string[];
+  /** 発行者。JWT の `iss` と同じ値になる。 */
+  readonly issuer: string;
+  /** クレーム本体。`id` が文字列なら JWT の `sub` と同じ値になる。 */
+  readonly credentialSubject: Readonly<Record<string, unknown>>;
+  /** 開始日時（ISO 8601）。JWT の `nbf`（秒に切り捨て）と同じ時刻になる。 */
+  readonly validFrom: string;
+  /** 終了日時（ISO 8601、任意）。JWT の `exp`（秒に切り捨て）と同じ時刻になる。 */
+  readonly validUntil?: string;
+  /** VC の ID（URI、任意）。JWT の `jti` と同じ値になる。 */
+  readonly id?: string;
+  /** VC の名前（VCDM 2.0）。 */
+  readonly name?: string;
+  /** VC の説明（VCDM 2.0）。 */
+  readonly description?: string;
+  /** 失効・一時停止の参照（例: `BitstringStatusListEntry`）。単一または配列。 */
+  readonly credentialStatus?: CredentialStatusEntryV2 | readonly CredentialStatusEntryV2[];
+  /** クレーム構造を定義するスキーマの参照。単一または配列。 */
+  readonly credentialSchema?: CredentialSchemaReference | readonly CredentialSchemaReference[];
+  /** 期限前リフレッシュのエンドポイント参照。 */
+  readonly refreshService?: RefreshServiceConfig;
+  /** 発行根拠。単一または配列。 */
+  readonly evidence?: EvidenceEntry | readonly EvidenceEntry[];
+  /** 利用条件。単一または配列。 */
+  readonly termsOfUse?: TermsOfUseEntry | readonly TermsOfUseEntry[];
+  /** 1.1 の日付名は持てない。 */
+  readonly issuanceDate?: never;
+  /** 1.1 の日付名は持てない。 */
+  readonly expirationDate?: never;
+  /** JWT-VC 1.1 の `vc` 包みは持てない。 */
+  readonly vc?: never;
+  /** 上記以外のメンバ（そのまま payload に載る）。 */
+  readonly [member: string]: unknown;
+}
