@@ -59,8 +59,10 @@ function readFilter(filter?: LogFilter): ReadFilter {
  * - `olderThan`: `entry.recordedAt` が当該 ISO 8601 日時より前（`<`）。エポックミリ秒の数値比較で、
  *   オフセット付き（`+09:00`）やミリ秒なしの表記も正規化して比較する。どちらかが解釈不能なら不一致。
  * - `types`: `entry.type` が配列に含まれる。
- * - `rpIdentifier`: payload 直下の `rpIdentifier`・`clientId`（`presentation` の RP）、または
- *   `scope.rpIdentifier`（`consentRevoked`）が一致する。比較は `canonicalizeRpIdentifier` で両辺を正規化する。
+ * - `rpIdentifier`: payload 直下の `rpIdentifier`（`consentGranted` ほか）・`clientId`（`presentation` と
+ *   `pseudonymDerived` の RP）、または `scope.rpIdentifier`（`consentRevoked`）が一致する。種別では絞らず、
+ *   これらのいずれかを持つエントリが対象になる。比較は `canonicalizeRpIdentifier` で両辺を正規化する。
+ *   `credentialReceived` は Issuer を `issuer` に持ち RP を持たないため一致しない。
  *
  * @param entry 判定対象のエントリ。
  * @param filter 絞り込み条件（省略時は常に一致）。
@@ -102,9 +104,9 @@ function canonicalOrRaw(value: string): string {
 /**
  * エントリ payload が指定 RP を参照するかを判定する。
  *
- * payload 直下の `rpIdentifier`、`presentation` が RP を入れる `clientId`、または `scope.rpIdentifier`
- * （`consentRevoked`）に RP 識別子を持つため各形を確認する。表記ゆれ（大文字小文字・末尾 `/`）で
- * 取りこぼさないよう両辺を正規化して比較する。
+ * payload 直下の `rpIdentifier`（`consentGranted` ほか）、`presentation` / `pseudonymDerived` が RP を入れる
+ * `clientId`、または `scope.rpIdentifier`（`consentRevoked`）に RP 識別子を持つため各形を確認する。
+ * 表記ゆれ（大文字小文字・末尾 `/`）で取りこぼさないよう両辺を正規化して比較する。
  */
 function payloadReferencesRp(
   payload: Readonly<Record<string, unknown>>,
