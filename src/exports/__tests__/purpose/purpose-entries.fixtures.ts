@@ -141,6 +141,8 @@ export const PURPOSE_ENTRY_VALUES = {
     'MethodWeb',
     'MethodWebVh',
     'Resolver',
+    'addWalletKeyToDidPlc',
+    'addWalletKeyToDidPlcPersona',
     'assertWebVhCandidateVerifies',
     'buildDidCoreDocument',
     'buildDidWebDocument',
