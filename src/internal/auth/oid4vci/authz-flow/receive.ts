@@ -11,7 +11,10 @@
  *
  * 1. PKCE ペア生成（`generatePkcePair`、S256 固定）
  * 2. CSRF 防止 `state` 生成（`generateNonce` の 128-bit）
- * 3. PAR push → `request_uri` 取得（`pushAuthorizationRequest`）
+ * 3. PAR push → `request_uri` 取得（`pushAuthorizationRequest`）。`deps.getClientAttestation` があれば、PAR の前に
+ *    Wallet Attestation を 1 回取り、`cnf.jwk` と署名者（`deps.clientAttestationSigner` = Wallet Instance 鍵）の公開 JWK の
+ *    一致を確かめる（不一致は何も送らず `client_attestation_key_mismatch`）。PoP は PAR と Token Request で、この Wallet Instance
+ *    鍵だけで署名する（persona 鍵 `deps.signer` は PoP に使わない）
  * 4. 認可 URL 組み立て（`buildAuthorizationUrl`。載るのは `client_id` と `request_uri` のみ）
  * 5. ブラウザ / Custom Tab で認可（`deps.authorize` で DI。プラットフォーム層の責務）
  * 6. `state` 完全一致の照合（不一致は fail-closed）
@@ -19,10 +22,10 @@
  *    （AS mix-up 対策。欠落・不一致は Token Request の前に fail-closed）
  * 7. 認可コード + `code_verifier` で access_token / c_nonce 取得（`requestTokenAuthorizationCode`）
  * 8. JWT Proof 生成（`generateProofJWT`。`nonce` は Token Response の `c_nonce` → Nonce Endpoint →
- *    省略の順で解決し（`resolveProofNonce`）、`aud` は Credential Issuer Identifier）
+ *    省略の順で解決し（`resolveProofNonceAndDpopNonce`）、`aud` は Credential Issuer Identifier）
  * 9. Credential Endpoint から VC 受領（`requestCredential`。`token_type: "DPoP"` かつ
  *    `deps.createDpopProof` 指定時のみ、`credentialEndpoint` を `htu`、access_token を `ath` の
- *    元とする DPoP proof を載せる）
+ *    元とする DPoP proof を載せる。Nonce Endpoint が `DPoP-Nonce` を返していれば、その最初の proof の `nonce` に使う）
  *
  * スコープ外（別モジュール／別フェーズの責務）:
  * - Issuer Metadata / AS Metadata 取得によるエンドポイント解決（呼び出し側が `endpoints` で渡す。
@@ -70,13 +73,19 @@
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { timingSafeEqualString } from '../../../timing-safe.js';
 import { generateNonce } from '../../nonce/generate.js';
+import {
+  type ClientAttestationHeaderFactory,
+  clientAttestationHeaderFactory,
+  obtainClientAttestation,
+} from '../client-attestation.js';
+import { buildCredentialProof, planCredentialProof } from '../credential-proof.js';
 import { dpopProofRebuilder } from '../dpop-nonce/index.js';
 import type { RequestCredentialResult } from '../oid4vci.js';
-import { generateProofJWT, requestCredential } from '../oid4vci.js';
+import { requestCredential } from '../oid4vci.js';
 import { buildAuthorizationUrl } from '../oid4vci-authz-url.js';
 import { credentialRequestDpop } from '../oid4vci-credential-dpop.js';
 import { generatePkcePair } from '../oid4vci-pkce.js';
-import { resolveProofNonce } from '../oid4vci-proof-nonce.js';
+import { resolveProofNonceAndDpopNonce } from '../oid4vci-proof-nonce.js';
 import { pushAuthorizationRequest } from '../par/index.js';
 import { requestTokenAuthorizationCode } from '../token/oid4vci-token.js';
 import type { ResolvedFlowDeps } from './deps.js';
@@ -160,6 +169,48 @@ export async function receiveCredentialViaAuthorizationCode(
   const opts = resolveOptions(options);
   const endpoints = opts.endpoints;
 
+  // Key Attestation の載せ方は通信前（PAR の前）に決める。`key_attestations_required` なのに供給元が無い・`attestation`
+  // のみ告知で旧 Draft 形、は 1 バイトも送らずに拒否する（1.0 形は `credentialConfigurationId` の指定で決まる）。
+  const proofPlan = planCredentialProof(
+    opts.proofTypes,
+    resolved.keyAttestationProvider,
+    opts.credentialConfigurationId !== undefined,
+  );
+
+  // Wallet Attestation（OID4VCI 1.0 Appendix E）は PAR の前に 1 回だけ取る（SDK はキャッシュしない。このフローの PAR と
+  // Token Request にだけ使う）。`client_id` はその `sub` を使い、別の値が渡されていれば何も送らずに拒否する。
+  // PoP は Attestation の `cnf.jwk` の Wallet Instance 鍵（`deps.clientAttestationSigner`）で署名し、persona 鍵は使わない
+  // （署名者が `cnf.jwk` と違えば PAR の前に拒否）。ARF の WUA（`clientAssertion`）とは併用しない（Q17）。
+  let clientId = opts.clientId;
+  let clientAttestation: ClientAttestationHeaderFactory | undefined;
+  if (resolved.getClientAttestation !== undefined) {
+    if (opts.clientAssertion !== undefined) {
+      throw flowFailure('client_assertion_conflict');
+    }
+    const attestation = await obtainClientAttestation(
+      resolved.getClientAttestation,
+      opts.authorizationServerIssuer,
+      Math.floor(Date.now() / 1000),
+    );
+    if (clientId !== undefined && clientId !== attestation.sub) {
+      throw flowFailure('client_id_attestation_sub_mismatch');
+    }
+    clientId = attestation.sub;
+    // PoP の署名者は Wallet Instance 鍵（`clientAttestationSigner`）。persona 鍵（`resolved.signer`）は使わない。
+    // 公開 JWK が Attestation の `cnf.jwk` と違えば、ここ（PAR の前）で `client_attestation_key_mismatch` になる。
+    if (resolved.clientAttestationSigner === undefined) {
+      throw flowFailure('invalid_flow_deps');
+    }
+    clientAttestation = clientAttestationHeaderFactory(
+      attestation,
+      opts.authorizationServerIssuer,
+      resolved.clientAttestationSigner,
+    );
+  }
+  if (clientId === undefined) {
+    throw flowFailure('invalid_options');
+  }
+
   // 1〜2. PKCE（S256 必須）と CSRF 防止 state（128-bit）。どちらもフロー内で生成し使い切る。
   const pkce = generatePkcePair();
   const state = generateNonce();
@@ -168,7 +219,7 @@ export async function receiveCredentialViaAuthorizationCode(
   const parDpop = resolved.createDpopProof?.(endpoints.parEndpoint);
   const pushed = await pushAuthorizationRequest({
     par_endpoint: endpoints.parEndpoint,
-    client_id: opts.clientId,
+    client_id: clientId,
     code_challenge: pkce.codeChallenge,
     redirect_uri: opts.redirectUri,
     state,
@@ -176,6 +227,7 @@ export async function receiveCredentialViaAuthorizationCode(
     authorization_details: opts.authorizationDetails,
     client_assertion: opts.clientAssertion,
     client_assertion_type: opts.clientAssertionType,
+    clientAttestation,
     dpop: parDpop,
     // `use_dpop_nonce`（RFC 9449 §8）を受けたら nonce 付き proof で 1 回だけ再送する。
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.parEndpoint),
@@ -188,7 +240,7 @@ export async function receiveCredentialViaAuthorizationCode(
   // 4〜6. 認可 URL を開き、`state` 完全一致を確認して認可コードを取り出す。
   const authorizationUrl = buildAuthorizationUrl(
     endpoints.authorizationEndpoint,
-    opts.clientId,
+    clientId,
     pushed.request_uri,
   );
   const code = await authorizeAndVerify(
@@ -205,9 +257,10 @@ export async function receiveCredentialViaAuthorizationCode(
     code,
     codeVerifier: pkce.codeVerifier,
     redirectUri: opts.redirectUri,
-    clientId: opts.clientId,
+    clientId,
     clientAssertion: opts.clientAssertion,
     clientAssertionType: opts.clientAssertionType,
+    clientAttestation,
     dpop: tokenDpop,
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.tokenEndpoint),
     correlationContext: resolved.correlationContext,
@@ -216,19 +269,18 @@ export async function receiveCredentialViaAuthorizationCode(
 
   // 8. JWT Proof。`nonce` は Token Response の `c_nonce`（旧 Draft）→ Nonce Endpoint →
   //    省略の順。`aud` は Credential Issuer Identifier（OID4VCI 1.0 §8.2.1.1）。
-  const proofJwt = generateProofJWT(
-    {
-      nonce: await resolveProofNonce(
-        token.cNonce,
-        ownProperty<string>(endpoints, 'nonceEndpoint'),
-        resolved.fetchImpl,
-      ),
-      audience: opts.credentialIssuer,
-      issuer: resolved.holderDid,
-      keyId: resolved.keyId,
-    },
-    resolved.signer,
+  const { nonce, dpopNonce } = await resolveProofNonceAndDpopNonce(
+    token.cNonce,
+    ownProperty<string>(endpoints, 'nonceEndpoint'),
+    resolved.fetchImpl,
   );
+  const proof = await buildCredentialProof(proofPlan, {
+    nonce,
+    audience: opts.credentialIssuer,
+    holderDid: resolved.holderDid,
+    keyId: resolved.keyId,
+    signer: resolved.signer,
+  });
 
   // 9. VC 受領。deferred はそのまま返す（判断は呼び出し側）。
   //    DPoP proof は `token_type` が `DPoP` のときだけ、`htu` = Credential Endpoint・`ath` 用に
@@ -241,6 +293,8 @@ export async function receiveCredentialViaAuthorizationCode(
     token.accessToken,
     endpoints.credentialEndpoint,
     resolved.createDpopProof,
+    // Nonce Endpoint の `DPoP-Nonce` は、Credential Endpoint への最初の proof から載せる。
+    dpopNonce,
   );
   return requestCredential({
     credentialEndpoint: endpoints.credentialEndpoint,
@@ -249,7 +303,7 @@ export async function receiveCredentialViaAuthorizationCode(
     credentialDefinition: opts.credentialDefinition,
     vct: opts.vct,
     credentialConfigurationId: opts.credentialConfigurationId,
-    proofJwt,
+    ...proof,
     // 値が undefined でも own プロパティとして載せ、下流の own 限定読みを無効化しない。
     dpop: credentialDpop,
     rebuildDpop: dpopProofRebuilder(resolved.createDpopProof, endpoints.credentialEndpoint, {

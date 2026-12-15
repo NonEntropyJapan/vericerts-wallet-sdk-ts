@@ -10,6 +10,7 @@
  * 署名鍵」と「セッション内の受領済み Credential」を与える薄い層である。
  */
 
+import type { ReceiveCallOptions } from '../../internal/auth/eudi/issuance/index.js';
 import type {
   PresentEAAOptions,
   PresentOptions,
@@ -66,7 +67,10 @@ export interface EudiApi {
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
-  receivePID(offerURI: string, opts?: PIDReceiveOptions): Promise<PIDCredential>;
+  receivePID(
+    offerURI: string,
+    opts?: PIDReceiveOptions & ReceiveCallOptions,
+  ): Promise<PIDCredential>;
   /**
    * OID4VP `direct_post` で PID を選択的開示して提示する。
    *
@@ -75,7 +79,9 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param disclosedClaims 開示する PID 属性名（同意取得済みの範囲）。
-   * @param opts 提示する PID Credential を明示する場合に `credential` で指定する。same-device フローでは
+   * @param opts 提示する PID Credential を明示する場合に `credential` で指定する。要求が `transaction_data` を持つ場合は、
+   *        同意画面で承認した値を `consentedTransactionData` に渡す（無ければ `10402`）。渡すと、署名後・送信前に同意を
+   *        Dashboard ログへ署名付きで記録し、記録できなければ送らずに `10403`。同意 UI は呼び出し側の責務。same-device フローでは
    *        `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）への遷移を行う関数を渡す
    *        （SDK はナビゲーションを持たない。未指定でも提示は成功する）。`dcql_query` の要求には `selection`
    *        （`planDcqlPresentation` / `resolveDcqlSelection` の選択）を渡せる。省略時は既定（必須集合は先頭の選択肢・
@@ -83,7 +89,8 @@ export interface EudiApi {
    * @returns 送信した vp_token を保持する `VerifiablePresentation`（提示記録）。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、要求解析失敗（`8030`）、
    *         提示対象 PID 不在・送信失敗・`dcql_query` を満たせない / 範囲外の `selection`（署名・送信の前）・
-   *         安全でない `redirect_uri`（`8035`。後者は送信済み）の場合。
+   *         安全でない `redirect_uri`（`8035`。後者は送信済み）、同意済み `transaction_data` の不一致・未指定（`10402`）、
+   *         同意ログの記録失敗（`10403`。何も送信していない）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
@@ -142,7 +149,10 @@ export interface EudiApi {
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
-  receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential>;
+  receiveEAA(
+    offerURI: string,
+    opts?: EAAReceiveOptions & ReceiveCallOptions,
+  ): Promise<EAACredential>;
   /**
    * OID4VP `direct_post` で (Q)EAA を提示する。
    *
@@ -152,13 +162,16 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param vctFilter 提示対象の VC Type URI。
-   * @param opts same-device フローでは `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）
+   * @param opts 要求が `transaction_data` を持つ場合は、同意画面で承認した値を `consentedTransactionData` に渡す
+   *        （`presentPID` と同じ。無ければ `10402`、記録できなければ送らずに `10403`）。
+   *        same-device フローでは `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）
    *        への遷移を行う関数を渡す（SDK はナビゲーションを持たない。未指定でも提示は成功する）。`dcql_query` の
    *        要求には `selection` を渡せる（`credentialIndexes` は `vctFilter` に一致する保持 (Q)EAA の保持順の添字）。
    * @returns 送信した vp_token を保持する `VerifiablePresentation`（提示記録）。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、要求解析失敗（`8030`）、
    *         該当 Credential なし・送信失敗・`dcql_query` を満たせない / 範囲外の `selection`（署名・送信の前）・
-   *         安全でない `redirect_uri`（`8035`。後者は送信済み）の場合。
+   *         安全でない `redirect_uri`（`8035`。後者は送信済み）、同意済み `transaction_data` の不一致・未指定（`10402`）、
+   *         同意ログの記録失敗（`10403`。何も送信していない）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */

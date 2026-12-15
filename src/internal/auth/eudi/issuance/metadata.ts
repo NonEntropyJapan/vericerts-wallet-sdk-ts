@@ -31,8 +31,11 @@ import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { sameIdentifier } from '../../oid4vci/identifier/same-identifier.js';
 import { fetchWellKnownJson } from '../../well-known-json/index.js';
 import {
+  type CredentialProofTypes,
   resolveCredentialDefinitionTypes,
   resolveCredentialFormats,
+  resolveCredentialProofTypes,
+  resolveCredentialScopes,
   resolveCredentialVcts,
 } from './metadata-configurations.js';
 
@@ -110,6 +113,23 @@ export interface IssuerEndpoints {
    * 非文字列は未収載）。
    */
   readonly credentialVcts?: ReadonlyMap<string, string>;
+  /**
+   * 要求対象の credential configuration id ごとの `scope`（`credential_configurations_supported[id].scope`）。任意。
+   *
+   * authorization_code 経路の認可要求（PAR）の `scope` を Issuer Metadata から作る（HAIP 1.0 §4.2 / §4.3）ための値。
+   * 解決規則は {@link IssuerEndpoints.credentialDefinitionTypes} と同じ（要求対象の id だけ・告知が無い /
+   * 非文字列は未収載）。空白を含む値の扱いは使う側（`facade/scope.ts`）が決める。
+   */
+  readonly credentialScopes?: ReadonlyMap<string, string>;
+  /**
+   * 要求対象の credential configuration id ごとの `proof_types_supported`（`jwt` / `attestation`。
+   * `proof_signing_alg_values_supported` と `key_attestations_required`）。任意。
+   *
+   * Credential Request の proof に Key Attestation を載せるかと、載せる形（`jwt` proof の `key_attestation` ヘッダか
+   * `attestation` proof type か）を決める（HAIP 1.0 §4.5.1。`oid4vci/credential-proof.ts`）。解決規則は
+   * {@link IssuerEndpoints.credentialDefinitionTypes} と同じ（要求対象の id だけ・告知が無い id は未収載）。
+   */
+  readonly credentialProofTypes?: ReadonlyMap<string, CredentialProofTypes>;
 }
 
 /**
@@ -181,6 +201,8 @@ function parseIssuerEndpoints(
     credentialDefinitionTypes: resolveCredentialDefinitionTypes(parsed, credentialConfigurationIds),
     credentialFormats: resolveCredentialFormats(parsed, credentialConfigurationIds),
     credentialVcts: resolveCredentialVcts(parsed, credentialConfigurationIds),
+    credentialScopes: resolveCredentialScopes(parsed, credentialConfigurationIds),
+    credentialProofTypes: resolveCredentialProofTypes(parsed, credentialConfigurationIds),
   };
 }
 

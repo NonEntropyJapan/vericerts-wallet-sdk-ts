@@ -11,6 +11,7 @@
 
 import type { ReceiveCredentialDeps } from '../../internal/auth/index.js';
 import type { RECEIVE_DEPS_KEYS } from '../../internal/auth/oid4vci/facade/deps.js';
+import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import { resolveInjectedFetch } from '../../internal/fetch-di.js';
 import {
   nonObjectPrototypeProperty,
@@ -36,10 +37,14 @@ type CompleteReceiveDeps = {
  * **グローバル `fetch` そのものには束縛しない**（ブラウザで `Illegal invocation` になり `3004` に化けるため。
  * `internal/fetch-di.ts`）。
  */
-function readBoundFunction<K extends 'authorize' | 'createDpopProof' | 'fetchImpl'>(
-  opts: object,
-  key: K,
-): ReceiveCredentialDeps[K] {
+function readBoundFunction<
+  K extends
+    | 'authorize'
+    | 'createDpopProof'
+    | 'keyAttestationProvider'
+    | 'getClientAttestation'
+    | 'fetchImpl',
+>(opts: object, key: K): ReceiveCredentialDeps[K] {
   const raw = nonObjectPrototypeProperty<unknown>(opts, key);
   if (typeof raw !== 'function') {
     return raw as ReceiveCredentialDeps[K];
@@ -81,6 +86,13 @@ export function buildReceiveDeps(
     keyId: resolved.keyId,
     authorize: readBoundFunction(source, 'authorize'),
     createDpopProof: readBoundFunction(source, 'createDpopProof'),
+    profile: readData(source, 'profile'),
+    keyAttestationProvider: readBoundFunction(source, 'keyAttestationProvider'),
+    getClientAttestation: readBoundFunction(source, 'getClientAttestation'),
+    clientAttestationSigner: nonObjectPrototypeProperty<CredentialSigner>(
+      source,
+      'clientAttestationSigner',
+    ),
     verifyReceived,
     fetchImpl: readBoundFunction(source, 'fetchImpl'),
     txCode: readData(source, 'txCode'),
@@ -88,6 +100,7 @@ export function buildReceiveDeps(
     clientAssertionType: readData(source, 'clientAssertionType'),
     clientId: readData(source, 'clientId'),
     redirectUri: readData(source, 'redirectUri'),
+    scope: readData(source, 'scope'),
     format: readData(source, 'format'),
     credentialRequestVersion: readData(source, 'credentialRequestVersion'),
     correlationContext: readData(source, 'correlationContext'),

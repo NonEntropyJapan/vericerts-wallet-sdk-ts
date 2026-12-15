@@ -15,7 +15,7 @@ import { encodeDisclosure } from '../../../../credential/sdjwt/disclosure.js';
 import { type CredentialSigner, createPrivateKeySigner } from '../../../../credential/vc/signer.js';
 import type { EAACredential, PIDClaims, PIDCredential } from '../../../../eudi/pid/index.js';
 import { PID_VCT } from '../../../../eudi/pid/index.js';
-import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import type { PresentDeps } from '../types.js';
 
 /** Issuer（PID Provider 相当）の決定論的な P-256 秘密鍵。 */
@@ -143,6 +143,16 @@ export function createSubmitStub(): SubmitStub {
   return { fetchImpl, calls };
 }
 
+/** 送信の記録のうち、VP Token（`vp_token`）を載せたもの（エラー応答は含まない）。 */
+export function submittedVpTokenCalls(calls: readonly SubmitCall[]): SubmitCall[] {
+  return calls.filter((call) => new URLSearchParams(call.body).has('vp_token'));
+}
+
+/** 送信の記録のうち、OID4VP §8.5 のエラー応答の `error` 値（送信順）。 */
+export function submittedErrors(calls: readonly SubmitCall[]): string[] {
+  return calls.flatMap((call) => new URLSearchParams(call.body).getAll('error'));
+}
+
 /** Holder 署名鍵（ES256、`kid` 付きの実鍵）。 */
 export function holderSigner(): CredentialSigner {
   return { ...createPrivateKeySigner(HOLDER_PRIVATE_KEY, 'ES256'), kid: HOLDER_KEY_ID };
@@ -155,10 +165,13 @@ export function presentDeps(
 ): PresentDeps {
   // `transaction_data` を含む要求は同意済みの値との照合が必須。照合なしで署名すると、
   // Verifier が `request_uri` の 2 回目の GET で取引内容を差し替えられる。
+  // 同意済みの値を渡すときは同意の記録先も必要（無ければ `10403`）。記録の検証は `present.consent-log.test.ts`。
   return {
     signer: holderSigner(),
     fetchImpl,
-    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
+    ...(consentedTransactionData !== undefined
+      ? { consentedTransactionData, recordTransactionDataConsent: async () => {} }
+      : {}),
   };
 }
 

@@ -10,7 +10,7 @@
  *   `transaction_data_hashes` のみを記録し、内容は KB-JWT / VP 側に留める（監査には hash で十分）。
  */
 
-import type { CredentialSigner } from '../../credential/vc/signer.js';
+import type { AnyCredentialSigner } from '../../credential/vc/signer.js';
 import type { DashboardLog } from '../../gdpr/dashboard-log/dashboard-log.js';
 import type { DashboardLogEntry } from '../../gdpr/types.js';
 import { computeTransactionDataHashes } from './hashes.js';
@@ -59,14 +59,14 @@ export function buildTransactionDataConsentPayload(
  *
  * @param log 記録先の `DashboardLog`。
  * @param input clientId / nonce / transactionData。
- * @param signer Dashboard ログエントリの JWS 署名鍵（`CredentialSigner`）。
+ * @param signer Dashboard ログエントリの JWS 署名鍵（`CredentialSigner` / `AsyncCredentialSigner`）。
  * @returns 追記された署名済みエントリ。
  * @throws 署名演算が失敗した場合（VericertsError、code `1020`）。
  */
 export function recordTransactionDataConsent(
-  log: DashboardLog,
+  log: Pick<DashboardLog, 'append'>,
   input: TransactionDataConsentInput,
-  signer: CredentialSigner,
+  signer: AnyCredentialSigner,
 ): Promise<DashboardLogEntry> {
   const payload = buildTransactionDataConsentPayload(input);
   // interface はインデックスシグネチャを持たず `Record<string, unknown>` に直接代入できないため、

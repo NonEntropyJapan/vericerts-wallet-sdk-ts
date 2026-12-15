@@ -1,6 +1,6 @@
 /**
  * Issuer Metadata の `credential_configurations_supported` から、要求対象の configuration id だけの
- * `credential_definition.type` / `format` を解決する。
+ * `credential_definition.type` / `format` / `vct` / `scope` / `proof_types_supported` を解決する。
  *
  * **走査量は入力の積にしない。** 解決対象の id（Offer 由来）と各 id の `type` 配列（Metadata 由来）は
  * どちらも攻撃者が件数・長さを選べる。以前は id ごとに `type` 全体を走査・コピーしていたため、
@@ -19,6 +19,7 @@ import {
   CREDENTIAL_CONFIGURATION_ID_LIMITS,
   CREDENTIAL_DEFINITION_TYPE_LIMITS,
   MAX_METADATA_TYPE_SCAN_UNITS,
+  PROOF_SIGNING_ALG_LIMITS,
 } from '../../../primitives/oid4vci-input-limits.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
@@ -131,6 +132,18 @@ export function resolveCredentialFormats(
 }
 
 /**
+ * 指定された credential configuration id だけの `scope`（認可要求に使う OAuth scope）を解決する
+ * （OID4VCI 1.0 §11.2.3。{@link resolveCredentialDefinitionTypes} と同じ規則。告知が無い /
+ * 非文字列は未収載。空白を含むかどうかの判定は使う側が行う）。
+ */
+export function resolveCredentialScopes(
+  parsed: object,
+  credentialConfigurationIds: readonly string[] | undefined,
+): ReadonlyMap<string, string> | undefined {
+  return resolveStringMember(parsed, credentialConfigurationIds, 'scope');
+}
+
+/**
  * 指定された credential configuration id だけの `vct`（SD-JWT VC の型識別子）を解決する。
  *
  * SD-JWT VC の Credential Request は `credential_definition` ではなく `vct` で型を伝える
@@ -144,4 +157,76 @@ export function resolveCredentialVcts(
   credentialConfigurationIds: readonly string[] | undefined,
 ): ReadonlyMap<string, string> | undefined {
   return resolveStringMember(parsed, credentialConfigurationIds, 'vct');
+}
+
+/** `proof_types_supported` の 1 つの proof type（`jwt` / `attestation`）についての告知。 */
+export interface ProofTypeSupport {
+  /**
+   * `proof_signing_alg_values_supported`。告知が無い・形が不正・上限超過なら `undefined`（Issuer 側が拒否するだけなので
+   * fail-closed にしない。{@link resolveCredentialDefinitionTypes} と同じ方針）。
+   */
+  readonly algs: readonly string[] | undefined;
+  /** `key_attestations_required`（OID4VCI 1.0 §12.2。`jwt` で意味を持つ）を告知しているか。 */
+  readonly keyAttestationsRequired: boolean;
+}
+
+/**
+ * 1 つの credential configuration の `proof_types_supported`（OID4VCI 1.0 §12.2）。SDK が扱う `jwt` と
+ * `attestation` だけを持つ（それ以外の proof type は読まない）。
+ */
+export interface CredentialProofTypes {
+  readonly jwt?: ProofTypeSupport;
+  readonly attestation?: ProofTypeSupport;
+}
+
+/** `proof_types_supported[type]` を {@link ProofTypeSupport} へ読む（告知が無い / オブジェクトでなければ `undefined`）。 */
+function readProofTypeSupport(proofTypes: object, type: string): ProofTypeSupport | undefined {
+  const entry = ownProperty<unknown>(proofTypes, type);
+  if (typeof entry !== 'object' || entry === null) {
+    return undefined;
+  }
+  const algs = ownProperty<unknown>(entry, 'proof_signing_alg_values_supported');
+  const required = ownProperty<unknown>(entry, 'key_attestations_required');
+  return {
+    algs:
+      Array.isArray(algs) && isBoundedStringList(algs, PROOF_SIGNING_ALG_LIMITS, isNonBlankString)
+        ? [...algs]
+        : undefined,
+    keyAttestationsRequired: typeof required === 'object' && required !== null,
+  };
+}
+
+/**
+ * 指定された credential configuration id だけの `proof_types_supported`（`jwt` / `attestation`）を解決する
+ * （{@link resolveCredentialDefinitionTypes} と同じ規則。告知が無い / オブジェクトでない id は未収載）。
+ *
+ * 走査量は id の件数（`distinctIds` が上限を掛ける）× 2 つの proof type × 上限付きの alg 配列に比例し、積にならない。
+ */
+export function resolveCredentialProofTypes(
+  parsed: object,
+  credentialConfigurationIds: readonly string[] | undefined,
+): ReadonlyMap<string, CredentialProofTypes> | undefined {
+  const configs = ownProperty<unknown>(parsed, 'credential_configurations_supported');
+  const ids = distinctIds(credentialConfigurationIds);
+  if (ids === undefined || typeof configs !== 'object' || configs === null) {
+    return undefined;
+  }
+  const resolved = new Map<string, CredentialProofTypes>();
+  for (const id of ids) {
+    const entry = ownProperty<unknown>(configs, id);
+    const proofTypes =
+      typeof entry === 'object' && entry !== null
+        ? ownProperty<unknown>(entry, 'proof_types_supported')
+        : undefined;
+    if (typeof proofTypes !== 'object' || proofTypes === null || Array.isArray(proofTypes)) {
+      continue;
+    }
+    const jwt = readProofTypeSupport(proofTypes, 'jwt');
+    const attestation = readProofTypeSupport(proofTypes, 'attestation');
+    resolved.set(id, {
+      ...(jwt === undefined ? {} : { jwt }),
+      ...(attestation === undefined ? {} : { attestation }),
+    });
+  }
+  return resolved.size === 0 ? undefined : resolved;
 }

@@ -38,6 +38,7 @@ import { readCorrelationContext } from '../../../observability/correlation.js';
 import type { Metrics } from '../../../observability/metrics.js';
 import { isNonBlankString, isNonEmptyString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
+import { readClientAttestationHeaders } from '../client-attestation.js';
 import { readDpopRebuilder } from '../dpop-nonce/index.js';
 import { appendClientAssertionParams, assertClientAssertionPair } from '../oid4vci-client-auth.js';
 import type { TokenResponse } from './oid4vci-token-http.js';
@@ -209,6 +210,8 @@ export async function requestTokenAuthorizationCode(
   const clientAuth = { clientAssertion, clientAssertionType };
   // RFC 7521 §4.2: client_assertion_type は client_assertion 使用時に REQUIRED（PAR と同一判定）。
   assertClientAssertionPair(clientAuth);
+  // Wallet Attestation（Appendix E）はヘッダで送る。`client_assertion` との併用は送信前に拒否する（PAR と同じ）。
+  const clientAttestation = readClientAttestationHeaders(request, clientAssertion);
   // 空の `DPoP` ヘッダは AS 側で形式不正になるだけなので、入口で落として原因を明確にする。
   if (dpop !== undefined && !isNonBlankString(dpop)) {
     throw new VericertsError(ErrorCodes.TOKEN_REQUEST_FAILED);
@@ -236,5 +239,6 @@ export async function requestTokenAuthorizationCode(
     metrics === undefined ? undefined : { metrics, flow: 'auth-code' },
     readCorrelationContext(request),
     readDpopRebuilder(request),
+    clientAttestation,
   );
 }

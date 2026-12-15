@@ -16,6 +16,7 @@ import {
   readVerifyReceived,
   verifyReceivedCredential,
 } from '../issuer-trust/index.js';
+import { type RecordCredentialReceived, receivedCredentialInput } from '../received-log.js';
 import { type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
 import type { ReceiveCredentialOptions } from './api.js';
 import { buildReceiveDeps } from './receive-deps.js';
@@ -44,9 +45,14 @@ import { buildReceiveDeps } from './receive-deps.js';
  * 落とす）、キーごとに 1 回だけ読む**（`receive-deps.ts`）。関数 DI（`authorize` /
  * `createDpopProof` / `verifyReceived` / `fetchImpl`）はプロトタイプメソッド・継承でも採用し、元の `opts` を
  * `this` に束縛して呼ぶ（グローバル `fetch` そのものには束縛しない）。純データ DI は own 限定で、
- * クラスのプロトタイプ値は採用しない。`signer` / `holderDid` / `keyId` は `opts` で上書きできない。
- * `ReceiveCredentialDeps` の 15 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
+ * クラスのプロトタイプ値は採用しない。`signer` / `holderDid` / `keyId`（persona 鍵）は `opts` で上書きできない。Wallet Attestation の PoP 署名者 `clientAttestationSigner`（Wallet Instance 鍵）は `opts` で渡す（persona 鍵は PoP に使わない）。
+ * `ReceiveCredentialDeps` の 20 キーのいずれかが `Object.prototype` 由来（汚染）のときは、ファサード
  * と同じく `8010` / `invalid_receive_deps` で**拒否**する（`Wallet` は `resolveActiveHolder` の前）。
+ *
+ * 受領（と既定検証）に成功したら `recordReceived` で `credentialReceived` を Dashboard ログへ記録する。記録は
+ * **バックグラウンドで走らせ、受領結果をすぐ返す**（戻り値を受け取った時点では、まだログに載っていないことがある）。
+ * 記録の失敗で受領を失敗させない（`recordReceived` は reject しない。失敗はロガーへ出る）。
+ * `opts.verifyReceived` で既定検証を置換した場合も、受領できた VC は同じように記録される（標準の検証を通らずに記録される）。
  */
 export async function receiveCredentialWith(
   personas: PersonaManager,
@@ -55,6 +61,7 @@ export async function receiveCredentialWith(
   offerURI: string,
   opts?: ReceiveCredentialOptions,
   signing?: ActiveSignerOptions,
+  recordReceived?: RecordCredentialReceived,
 ): Promise<ReceivedVerifiableCredential> {
   rejectPollutedReceiveDeps(opts);
   const { signer, did, keyId } = await resolveActiveHolder(personas, keymanager, signing);
@@ -67,5 +74,6 @@ export async function receiveCredentialWith(
   if (!hasCustomVerify) {
     await verifyReceivedCredential(issuerTrust, received);
   }
+  void recordReceived?.(() => receivedCredentialInput(received));
   return received;
 }

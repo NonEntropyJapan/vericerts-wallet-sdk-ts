@@ -22,6 +22,8 @@ import {
   nonObjectPrototypeProperty,
   ownProperty,
 } from '../../../prototype-safety/own-property.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
+import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 import type { AuthorizationCodeFlowDeps, AuthorizationRedirect } from './types.js';
 
@@ -39,6 +41,12 @@ export interface ResolvedFlowDeps {
   readonly fetchImpl: FetchLike | undefined;
   /** `htu` ごとの DPoP proof 生成（未指定なら `undefined`）。 */
   readonly createDpopProof: DpopProofFactory | undefined;
+  /** Key Attestation の供給元（未指定なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
+  readonly keyAttestationProvider: KeyAttestationProvider | undefined;
+  /** Wallet Attestation の供給元（未指定なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
+  readonly getClientAttestation: ClientAttestationProvider | undefined;
+  /** Wallet Attestation の PoP 署名者（Wallet Instance 鍵。`getClientAttestation` があるときは必ず存在する）。 */
+  readonly clientAttestationSigner: CredentialSigner | undefined;
   /** フロー全体で共有する相関 ID（未指定なら `undefined`）。 */
   readonly correlationContext: CorrelationContext | undefined;
 }
@@ -117,6 +125,33 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
       ? (...args) => (dpopFn as DpopProofFactory).call(deps, ...args)
       : undefined;
 
+  const attestationFn = nonObjectPrototypeProperty<unknown>(deps, 'keyAttestationProvider');
+  const keyAttestationProvider: KeyAttestationProvider | undefined =
+    typeof attestationFn === 'function'
+      ? (ctx) => (attestationFn as KeyAttestationProvider).call(deps, ctx)
+      : undefined;
+
+  const clientAttestationFn = nonObjectPrototypeProperty<unknown>(deps, 'getClientAttestation');
+  const getClientAttestation: ClientAttestationProvider | undefined =
+    typeof clientAttestationFn === 'function'
+      ? (ctx) => (clientAttestationFn as ClientAttestationProvider).call(deps, ctx)
+      : undefined;
+
+  // PoP は Wallet Instance 鍵で署名する。無ければ persona 鍵（`signer`）へ黙って落とさず拒否する。
+  const clientAttestationSigner = nonObjectPrototypeProperty<CredentialSigner>(
+    deps,
+    'clientAttestationSigner',
+  );
+  if (
+    (clientAttestationSigner !== undefined &&
+      (typeof clientAttestationSigner !== 'object' ||
+        clientAttestationSigner === null ||
+        hasExplicitNonCallableProperty(clientAttestationSigner, 'sign'))) ||
+    (getClientAttestation !== undefined && clientAttestationSigner === undefined)
+  ) {
+    throw depsFailure('invalid_flow_deps');
+  }
+
   return {
     signer,
     holderDid,
@@ -124,6 +159,9 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
     authorize,
     fetchImpl: nonObjectPrototypeProperty<FetchLike>(deps, 'fetchImpl'),
     createDpopProof,
+    keyAttestationProvider,
+    getClientAttestation,
+    clientAttestationSigner,
     correlationContext: optionalCorrelationContext(deps),
   };
 }

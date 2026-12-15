@@ -21,9 +21,10 @@
 
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { PIDCredential } from '../../../eudi/pid/index.js';
+import type { TransactionDataConsentInput } from '../../../eudi/transaction-data/index.js';
 import type { DcqlSelection } from '../../dcql/plan.js';
 import type { JarTrustOptions } from '../../jar/index.js';
-import type { SubmitFetchLike } from '../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../oid4vp/oid4vp-post-form.js';
 
 /**
  * `presentPID` の提示オプション。
@@ -42,6 +43,13 @@ export interface PresentOptions {
    */
   readonly onVerifierRedirect?: OnVerifierRedirect;
   /**
+   * 利用者が同意画面で承認した `transaction_data`（{@link PresentDeps.consentedTransactionData} と同じ。要求上の生 base64url
+   * 文字列配列）。**要求が `transaction_data` を持つ場合は必須**で、省略すると署名前に `10402` で拒否する。
+   * 同意を取る UI は呼び出し側の責務で、SDK は照合と同意ログの記録だけを行う。指定して提示するときは、同意を
+   * Dashboard ログへ署名付きで記録してから送る（記録できなければ `10403` で拒否し、何も送らない）。
+   */
+  readonly consentedTransactionData?: readonly string[];
+  /**
    * `dcql_query` に答えるときの選択（{@link PresentDeps.selection} と同じ）。
    */
   readonly selection?: DcqlSelection;
@@ -59,6 +67,13 @@ export interface PresentEAAOptions {
    */
   readonly onVerifierRedirect?: OnVerifierRedirect;
   /**
+   * 利用者が同意画面で承認した `transaction_data`（{@link PresentDeps.consentedTransactionData} と同じ。要求上の生 base64url
+   * 文字列配列）。**要求が `transaction_data` を持つ場合は必須**で、省略すると署名前に `10402` で拒否する。
+   * 同意を取る UI は呼び出し側の責務で、SDK は照合と同意ログの記録だけを行う。指定して提示するときは、同意を
+   * Dashboard ログへ署名付きで記録してから送る（記録できなければ `10403` で拒否し、何も送らない）。
+   */
+  readonly consentedTransactionData?: readonly string[];
+  /**
    * `dcql_query` に答えるときの選択（{@link PresentDeps.selection} と同じ）。
    */
   readonly selection?: DcqlSelection;
@@ -69,7 +84,10 @@ export interface PresentEAAOptions {
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
-export type PresentCallOptions = Pick<PresentDeps, 'onVerifierRedirect' | 'selection'>;
+export type PresentCallOptions = Pick<
+  PresentDeps,
+  'onVerifierRedirect' | 'selection' | 'consentedTransactionData'
+>;
 
 /**
  * Verifier が応答で返した `redirect_uri` を受け取る通知。
@@ -112,8 +130,25 @@ export interface PresentDeps {
    * （`reason: "transaction_data_consent_required"`）で拒否する（fail-closed）。
    * 照合なしで進めると、Verifier は `request_uri` の 2 回目の GET で取引内容を差し替えられる。
    * `transaction_data` を持たない要求では省略してよい。
+   *
+   * 照合に通った提示は、`buildVPToken` の後・送信の前に {@link PresentDeps.recordTransactionDataConsent} で同意を記録する。
    */
   readonly consentedTransactionData?: readonly string[];
+  /**
+   * 同意済み `transaction_data` を持つ提示の同意記録（Dashboard ログへの署名付き追記）。照合（`10402`）と
+   * `buildVPToken` が成功した**後**・`vp_token` の送信の**前**に 1 回だけ呼ぶ（引数は `clientId` / `nonce` / 要求の
+   * `transaction_data` をデコードした値で、KB-JWT の `transaction_data_hashes` と同じ入力）。
+   *
+   * **要求が `transaction_data` を持つ場合は必須**。未指定なら `10403`（`reason: "consent_log_not_configured"`）、
+   * 投げた（reject した）なら原因を問わず `10403`（`reason: "consent_log_append_failed"`）で拒否し、**送信しない**
+   * （fail-closed。記録できない同意を成功と数えない）。原因の例外は包み直し、`context` には載せない。
+   * `transaction_data` を持たない要求では呼ばない。
+   *
+   * Wallet 層（`createWallet`）は `DashboardLog` とアクティブペルソナの署名鍵で組み立てて渡す。
+   */
+  readonly recordTransactionDataConsent?: (
+    input: TransactionDataConsentInput,
+  ) => void | Promise<void>;
   /**
    * Verifier が `direct_post` / `direct_post.jwt` の応答に含めた `redirect_uri` を受け取る通知
    * （HAIP §5.1 / OID4VP §8.2 same-device フロー。Wallet は従うことが MUST）。
