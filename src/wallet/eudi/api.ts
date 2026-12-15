@@ -273,7 +273,7 @@ export interface EudiApi {
    * @returns 追加した VC の `vct` と個数。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、
    *         Issuer 署名不一致（`3010`）、Token Request 失敗（`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・
-   *         `cnf.jwk` 不一致・`exp` 欠落・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
+   *         `cnf.jwk` 不一致・`exp` 欠落・失効済み・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */

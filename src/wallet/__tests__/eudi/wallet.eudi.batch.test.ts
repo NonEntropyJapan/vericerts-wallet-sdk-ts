@@ -256,6 +256,13 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
     await expectRejected({ exp: null }, { code: '8020', reason: 'batch_credential_exp_missing' });
   });
 
+  it('既に失効した VC（exp が過去）は 8020(batch_credential_expired)。プールは空で鍵は破棄される', async () => {
+    await expectRejected(
+      { exp: Math.floor(Date.now() / 1000) - 60 },
+      { code: '8020', reason: 'batch_credential_expired' },
+    );
+  });
+
   it('PID Rulebook の必須属性が欠けた VC は 10002', async () => {
     const { family_name: _omitted, ...incomplete } = VALID_PID_CLAIMS;
     await expectRejected({ claims: incomplete }, { code: '10002', reason: undefined });

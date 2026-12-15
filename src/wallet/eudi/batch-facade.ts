@@ -133,7 +133,7 @@ export class BatchFacade {
    * 短命鍵は、Issuer が Batch を送れると分かった後（Token Request の前）に作る。非対応・上限超過なら 1 本も作らない。
    *
    * @throws アクティブペルソナ未設定（`2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、Token Request 失敗
-   *         （`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・`cnf.jwk` 不一致・`exp` 欠落・`vct` 不一致・
+   *         （`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・`cnf.jwk` 不一致・`exp` 欠落・失効済み・`vct` 不一致・
    *         鍵供給元の不備・遅延発行（`8020`）、Issuer 署名不一致（`3010`）、PID 検査失敗（`10001` / `10002`）、
    *         Catalogue 未登録（`10003`）。失敗時はプールを変えず、生成した短命鍵を破棄する。
    */
@@ -373,6 +373,10 @@ export class BatchFacade {
       const { cnfJwk, exp } = readReceivedBinding(raw);
       if (exp === undefined) {
         throw batchFailure('batch_credential_exp_missing');
+      }
+      // 既に失効した VC は「発行成功」として返さない（入れた直後にパージ対象になる）。全か無かの一部。
+      if (exp * 1000 <= Date.now()) {
+        throw batchFailure('batch_credential_expired');
       }
       const slot = this.slotOfBinding(cnfJwk, generated, aligned);
       aligned[slot] = {

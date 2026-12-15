@@ -80,7 +80,7 @@ export interface IssuerEndpoints {
    */
   readonly authorizationServers?: readonly string[];
   /**
-   * Batch Issuance の上限（`batch_credential_issuance.batch_size`。OID4VCI 1.0 §12.2.4 の任意メンバ）。
+   * Batch Issuance の上限（`batch_credential_issuance.batch_size`。OID4VCI 1.0 Credential Issuer Metadata の任意メンバ）。
    *
    * Credential Request の `proofs` 配列の最大長で、仕様上 2 以上。告知が無い・形が不正（非整数・2 未満・
    * オブジェクトでない）は `undefined`（= Batch 非対応として扱う。`requestBatchIssuance` は拒否する）。
@@ -247,7 +247,7 @@ function parseAuthorizationServers(parsed: object): readonly string[] | undefine
 }
 
 /**
- * `batch_credential_issuance.batch_size` を取り出す（OID4VCI 1.0 §12.2.4。2 以上の整数）。
+ * `batch_credential_issuance.batch_size` を取り出す（OID4VCI 1.0 Credential Issuer Metadata。2 以上の整数）。
  *
  * 形が不正な告知は例外にせず「Batch 非対応」として扱う。Batch は任意機能で、不正な告知を理由に
  * 単一受領まで止めると互換を壊すため。Batch を要求する呼び出し側（`requestBatchIssuance`）は、
