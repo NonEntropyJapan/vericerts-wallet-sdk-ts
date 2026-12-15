@@ -16,6 +16,9 @@
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { FetchLike } from '../../../fetch-di.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
+import type { CredentialProofTypes } from '../../eudi/issuance/metadata-configurations.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
+import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { CredentialDefinition } from '../oid4vci.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
 import type { OAuth2AuthzDetails } from '../par/index.js';
@@ -92,8 +95,12 @@ export interface AuthorizationCodeFlowOptions {
    * ファサードは取得した AS Metadata の `issuer` を渡す。
    */
   readonly authorizationServerIssuer: string;
-  /** Wallet の client_id（AS 登録済み）。PAR / 認可 URL / Token Request で同一の値を使う。 */
-  readonly clientId: string;
+  /**
+   * Wallet の client_id（AS 登録済み）。PAR / 認可 URL / Token Request で同一の値を使う。
+   * `deps.getClientAttestation`（Wallet Attestation）を使うときは省略でき、その `sub` を使う。指定した場合は
+   * `sub` と一致しなければ PAR の前に 8010（`client_id_attestation_sub_mismatch`）で拒否する。それ以外では必須。
+   */
+  readonly clientId?: string;
   /** 認可後のコールバック先（カスタムスキーム等）。AS 登録済み URI と一致させる。 */
   readonly redirectUri: string;
   /** 要求するフォーマット（例: `dc+sd-jwt` / `jwt_vc_json`）。 */
@@ -112,7 +119,13 @@ export interface AuthorizationCodeFlowOptions {
    * （`RequestCredentialOptions.credentialConfigurationId`）。省略時は旧 Draft 形。
    */
   readonly credentialConfigurationId?: string;
-  /** 要求する credential_configuration_id（OAuth scope）。`authorizationDetails` と併用可。 */
+  /**
+   * 要求する configuration の `proof_types_supported`（Issuer Metadata。未告知なら省略）。Key Attestation を
+   * `jwt` proof のヘッダに載せるか `attestation` proof type で送るかを PAR の前に決めるのに使う
+   * （`credential-proof.ts`）。`attestation` proof type は `credentialConfigurationId`（1.0 形）が指定されたときだけ送れる。
+   */
+  readonly proofTypes?: CredentialProofTypes;
+  /** 認可要求の OAuth `scope`（空白区切り）。`authorizationDetails` と併用可。 */
   readonly scope?: string;
   /** OID4VCI `authorization_details`（`[{ type: "openid_credential", ... }]`、RFC 9396）。 */
   readonly authorizationDetails?: readonly OAuth2AuthzDetails[];
@@ -178,7 +191,8 @@ export interface AuthorizationCodeFlowDeps {
    */
   readonly correlationContext?: CorrelationContext;
   /**
-   * DPoP proof（RFC 9449）を生成する関数（HAIP では任意）。
+   * DPoP proof（RFC 9449）を生成する関数（このフロー単体では任意。HAIP の必須化は
+   * `receiveCredential` / `receivePID` / `receiveEAA` の呼び出し単位 `profile: 'haip'` が入口で行う）。
    *
    * **proof ごとに `htu` が違うため、値ではなく関数で受け取る。** RFC 9449 §4.3 は proof を
    * 送信先 URL に束縛すると定めるため、送信先ごとに別々の proof が必要になる（1 つの値を
@@ -197,4 +211,23 @@ export interface AuthorizationCodeFlowDeps {
    * 露出面が小さい。
    */
   readonly createDpopProof?: DpopProofFactory;
+  /**
+   * Key Attestation の供給元（`ReceiveCredentialDeps.keyAttestationProvider` と同じ。SDK は生成しない・キャッシュしない・
+   * `ctx` に利用者固有の値を載せない）。未指定なら Key Attestation を付けない（`proofTypes` が要求していれば `8020`）。
+   */
+  readonly keyAttestationProvider?: KeyAttestationProvider;
+  /**
+   * Wallet Attestation（OID4VCI 1.0 Appendix E。HAIP 1.0 §4.4.1）の供給元。**SDK は Client Attestation を作らない・キャッシュしない**。
+   * このフロー（= 1 つの AS）で 1 回だけ `ctx.audience`（AS の issuer identifier）を渡して呼び、PAR と Token Request の
+   * 両方に `OAuth-Client-Attestation` / `OAuth-Client-Attestation-PoP` ヘッダで載せる（PoP は送信のたびに作り直す。署名鍵は `signer`）。
+   * `options.clientAssertion`（ARF の WUA）とは併用できず、併用は通信前に 8010（`client_assertion_conflict`）で拒否する。
+   * 詳細・`reason` は `client-attestation.ts`。
+   */
+  readonly getClientAttestation?: ClientAttestationProvider;
+  /**
+   * Wallet Attestation の PoP の署名者（Wallet Instance 鍵。`getClientAttestation` を使うときは**必須**）。`publicKeyJwk` が
+   * Attestation の `cnf.jwk` と一致しなければ、PAR の前に 8010（`client_attestation_key_mismatch`）で拒否する。
+   * **persona 鍵（`signer`）は PoP に使わない**（Issuer ごとに別の persona 公開鍵が見えるため）。
+   */
+  readonly clientAttestationSigner?: CredentialSigner;
 }

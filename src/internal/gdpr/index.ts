@@ -19,6 +19,14 @@ export {
   type DashboardLogStorage,
 } from './dashboard-log/dashboard-log-shared.js';
 export {
+  type ConsentGrantedInput,
+  type CredentialReceivedInput,
+  type PseudonymDerivedInput,
+  recordConsentGranted,
+  recordCredentialReceived,
+  recordPseudonymDerived,
+} from './event-log.js';
+export {
   type DashboardLogDeletionRecords,
   type DashboardLogIssue,
   type DashboardLogIssueReason,
@@ -42,10 +50,12 @@ export {
 } from './transfer-warning.js';
 export type {
   AuthFailurePayload,
+  ConsentGrantedPayload,
   ConsentRevokedPayload,
   ConsentScope,
   CorrectionRequestPayload,
   CredentialDeletedPayload,
+  CredentialReceivedPayload,
   CredentialRecord,
   DashboardLogEntry,
   DeletedLogEntryRecord,
@@ -55,6 +65,7 @@ export type {
   LogEntryType,
   LogFilter,
   PresentedToEntry,
+  PseudonymDerivedPayload,
   TransferWarningPayload,
   UnlockPayload,
 } from './types.js';

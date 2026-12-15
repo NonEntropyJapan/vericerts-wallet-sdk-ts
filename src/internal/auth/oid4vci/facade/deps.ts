@@ -24,8 +24,11 @@ import {
 } from '../../../prototype-safety/own-property.js';
 import { FORMAT_SD_JWT_VC_DC } from '../../matcher.js';
 import type { AuthorizationRedirect } from '../authz-flow/types.js';
+import type { ClientAttestationProvider } from '../client-attestation.js';
 import { readFinalCredentialRequest } from '../credential-wire/request-body.js';
+import type { KeyAttestationProvider } from '../key-attestation.js';
 import type { DpopProofFactory } from '../oid4vci-credential-dpop.js';
+import { type ReceiveProfile, resolveReceiveProfile } from '../receive-profile.js';
 import type { ReceiveCredentialDeps } from './types.js';
 
 /** 読み出し済みの依存。関数値はレシーバを束ね直してある。 */
@@ -39,10 +42,17 @@ export interface ResolvedReceiveDeps {
   readonly clientAssertionType: string | undefined;
   readonly clientId: string | undefined;
   readonly redirectUri: string | undefined;
+  readonly scope: string | undefined;
   readonly format: string;
   /** `credentialRequestVersion: '1.0'` のとき `true`（`credential_configuration_id` 形で送る）。 */
   readonly finalCredentialRequest: boolean;
   readonly createDpopProof: DpopProofFactory | undefined;
+  /** 呼び出し単位のプロファイル（未指定なら `undefined`。`'haip'` なら `createDpopProof` は関数であることが確認済み）。 */
+  readonly profile: ReceiveProfile | undefined;
+  readonly keyAttestationProvider: KeyAttestationProvider | undefined;
+  readonly getClientAttestation: ClientAttestationProvider | undefined;
+  /** Wallet Attestation の PoP 署名者（Wallet Instance 鍵）。`getClientAttestation` があるときは必ず存在する。 */
+  readonly clientAttestationSigner: CredentialSigner | undefined;
   readonly verifyReceived: ((raw: string) => void | Promise<void>) | undefined;
   readonly fetchImpl: FetchLike | undefined;
   readonly correlationContext: CorrelationContext | undefined;
@@ -67,6 +77,10 @@ export const RECEIVE_DEPS_KEYS = [
   // 関数 DI。
   'authorize',
   'createDpopProof',
+  'profile',
+  'keyAttestationProvider',
+  'getClientAttestation',
+  'clientAttestationSigner',
   'verifyReceived',
   'fetchImpl',
   // 純データ。
@@ -75,6 +89,7 @@ export const RECEIVE_DEPS_KEYS = [
   'clientAssertionType',
   'clientId',
   'redirectUri',
+  'scope',
   'format',
   'credentialRequestVersion',
   'correlationContext',
@@ -93,7 +108,7 @@ export type AssertAllReceiveDepsKeysListed<T extends never = MissingReceiveDepsK
  * （以前は未指定扱いで黙って捨てていた）。
  *
  * 汚染を黙って捨てると、利用者は自分が渡していない値の存在に気づけない。ファサードと `Wallet.receiveCredential`
- * の両方が同じ規則（**15 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
+ * の両方が同じ規則（**19 キー全て**を、副作用・通信の**前**に拒否）を使うよう、判定をこの 1 か所に置く。
  * `signer` / `holderDid` / `keyId` を含めるのは、規則を 1 本に保ち、読み方が将来変わっても汚染が素通りしないため。
  * `deps` 自身またはそのクラスのプロトタイプが同じキーを持つなら、それが優先され拒否しない。
  *
@@ -184,16 +199,43 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
   ) {
     throw facadeFailure('invalid_receive_deps');
   }
+  // `profile` は通信の前（本関数）で検査する。`'haip'` なら `createDpopProof` が関数であることを要求する
+  // （非関数の値は、`profile` 指定時は `dpop_proof_required`、未指定時は下の `invalid_receive_deps`）。
+  const profile = resolveReceiveProfile(
+    deps,
+    nonObjectPrototypeProperty<unknown>(deps, 'createDpopProof'),
+  );
+  const getClientAttestation = optionalFunction(deps, 'getClientAttestation');
+  const clientAssertion = optionalString(deps, 'clientAssertion');
+  // Wallet Attestation（Appendix E）と ARF の WUA（`client_assertion`）は併用しない。通信の前に拒否する（HAIP 1.0 §4.4.1 / Q17）。
+  if (getClientAttestation !== undefined && clientAssertion !== undefined) {
+    throw facadeFailure('client_assertion_conflict');
+  }
+  // PoP は Wallet Instance 鍵で署名する。無ければ persona 鍵へ黙って落とさず、通信の前に拒否する。
+  const clientAttestationSigner = nonObjectPrototypeProperty<CredentialSigner>(
+    deps,
+    'clientAttestationSigner',
+  );
+  if (
+    (clientAttestationSigner !== undefined &&
+      (typeof clientAttestationSigner !== 'object' ||
+        clientAttestationSigner === null ||
+        hasExplicitNonCallableProperty(clientAttestationSigner, 'sign'))) ||
+    (getClientAttestation !== undefined && clientAttestationSigner === undefined)
+  ) {
+    throw facadeFailure('invalid_receive_deps');
+  }
   return {
     signer,
     holderDid,
     keyId,
     authorize: optionalFunction(deps, 'authorize') as ResolvedReceiveDeps['authorize'],
     txCode: optionalString(deps, 'txCode'),
-    clientAssertion: optionalString(deps, 'clientAssertion'),
+    clientAssertion,
     clientAssertionType: optionalString(deps, 'clientAssertionType'),
     clientId: optionalString(deps, 'clientId'),
     redirectUri: optionalString(deps, 'redirectUri'),
+    scope: optionalString(deps, 'scope'),
     format: optionalString(deps, 'format') ?? FORMAT_SD_JWT_VC_DC,
     finalCredentialRequest: readFinalCredentialRequest(deps, () =>
       facadeFailure('invalid_receive_deps'),
@@ -202,6 +244,13 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
       deps,
       'createDpopProof',
     ) as ResolvedReceiveDeps['createDpopProof'],
+    profile,
+    getClientAttestation: getClientAttestation as ResolvedReceiveDeps['getClientAttestation'],
+    clientAttestationSigner,
+    keyAttestationProvider: optionalFunction(
+      deps,
+      'keyAttestationProvider',
+    ) as ResolvedReceiveDeps['keyAttestationProvider'],
     verifyReceived: optionalFunction(
       deps,
       'verifyReceived',

@@ -16,6 +16,8 @@ import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import type { ClientAttestation } from '../../../eudi/wua/types.js';
 import type { FetchLike } from '../../../fetch-di.js';
 import type { Metrics } from '../../../observability/metrics.js';
+import type { KeyAttestationProvider } from '../../oid4vci/key-attestation.js';
+import type { DpopProofFactory } from '../../oid4vci/oid4vci-credential-dpop.js';
 
 /**
  * PID / (Q)EAA 受領フローの依存（`receivePIDCredential` / `receiveEAACredential`）。
@@ -65,4 +67,35 @@ export interface ReceiveDeps {
    * バージョンを推測しないため明示する。
    */
   readonly credentialRequestVersion?: 'draft' | '1.0';
+  /**
+   * `htu` ごとの DPoP proof 生成（RFC 9449 §4.3）。Token Endpoint と Credential Endpoint に proof を付ける
+   * （`createDpopProof(htu, ctx?)`。Credential Endpoint 用は `token_type: "DPoP"` のときだけで `ctx.accessToken`（`ath` 用）が渡り、
+   * `use_dpop_nonce` や Nonce Endpoint の `DPoP-Nonce` があれば `ctx.nonce` が渡る）。
+   * **SDK は DPoP 鍵を持たず、既定の `createDpopProof` を組み立てない**。鍵の生成・保管・寿命は呼び出し側の責務。
+   * 未指定なら DPoP を使わず、従来どおり Bearer で受領する。
+   */
+  readonly createDpopProof?: DpopProofFactory;
+  /**
+   * 呼び出し単位のプロファイル指定（HAIP 1.0 §4）。`'haip'` のとき `createDpopProof` が関数でなければ、
+   * Offer の取得より前に `8010`（`context.reason: "dpop_proof_required"`）で拒否する。`'haip'` 以外の値は `3002`
+   * （`context.reason: "unknown_profile"`）で拒否する。未指定は従来どおり。own 限定で読む。
+   */
+  readonly profile?: 'haip';
+  /**
+   * Key Attestation の供給元（HAIP 1.0 §4.5.1。`ReceiveCredentialDeps.keyAttestationProvider` と同じ。SDK は生成しない・
+   * キャッシュしない・`ctx` に利用者固有の値を載せない）。Issuer Metadata の `proof_types_supported` に従い `jwt` proof の
+   * `key_attestation` ヘッダまたは `attestation` proof type（`credentialRequestVersion: '1.0'` のみ）で載せる。
+   */
+  readonly keyAttestationProvider?: KeyAttestationProvider;
 }
+
+/**
+ * `Wallet.receivePID` / `receiveEAA` の呼び出しオプションのうち、DPoP・プロファイル・Key Attestation に関わるもの
+ * （`ReceiveDeps` と同じ意味。`PIDReceiveOptions` / `EAAReceiveOptions` と交差させて使う）。
+ *
+ * `eudi/pid`（Domain）は `auth`（Protocol）へ依存できないため、これらは受領フロー側（本ファイル）に置く。
+ */
+export type ReceiveCallOptions = Pick<
+  ReceiveDeps,
+  'createDpopProof' | 'profile' | 'keyAttestationProvider'
+>;

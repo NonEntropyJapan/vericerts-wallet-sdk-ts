@@ -21,7 +21,7 @@ import {
   signJar,
 } from '../../../jar/__tests__/jar-fixtures.js';
 import type { JarTrustOptions } from '../../../jar/index.js';
-import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-submit.js';
+import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import type { PresentDeps } from '../types.js';
 import {
   holderSigner,

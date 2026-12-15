@@ -11,6 +11,7 @@
  * クラスは素通しに保つこと。分岐や加工が要るものは素通しではないので `wallet.ts` 側へ書く。
  */
 
+import type { ReceiveCallOptions } from '../internal/auth/eudi/issuance/index.js';
 import type {
   PresentEAAOptions,
   PresentOptions,
@@ -79,7 +80,10 @@ export abstract class WalletFacadeDelegates {
   }
 
   // EUDI API（PID / (Q)EAA・WUA）は EudiFacade へ素通し委譲する。
-  receivePID(offerURI: string, opts?: PIDReceiveOptions): Promise<PIDCredential> {
+  receivePID(
+    offerURI: string,
+    opts?: PIDReceiveOptions & ReceiveCallOptions,
+  ): Promise<PIDCredential> {
     return this.eudi.receivePID(offerURI, opts);
   }
   presentPID(
@@ -89,7 +93,10 @@ export abstract class WalletFacadeDelegates {
   ): Promise<VerifiablePresentation> {
     return this.eudi.presentPID(requestURI, disclosedClaims, opts);
   }
-  receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential> {
+  receiveEAA(
+    offerURI: string,
+    opts?: EAAReceiveOptions & ReceiveCallOptions,
+  ): Promise<EAACredential> {
     return this.eudi.receiveEAA(offerURI, opts);
   }
   presentEAA(

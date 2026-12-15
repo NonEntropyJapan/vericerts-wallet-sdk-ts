@@ -31,6 +31,8 @@
 import type { FetchLike } from '../../fetch-di.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
+import type { OnRequestRejected } from '../oid4vp/oid4vp-error-mapping.js';
+import { errorTargetFromQuery, notifyRequestRejected } from '../oid4vp/oid4vp-error-mapping.js';
 import { extractQuery, requestUriReferenceOf } from '../oid4vp/oid4vp-request-query.js';
 import type { PresentationRequest } from '../request.js';
 import { parseAuthorizationRequest } from '../request.js';
@@ -53,6 +55,14 @@ export type PresentationRequestOptions = Partial<JarTrustOptions> & {
    * 省略時はグローバル `fetch`。直接形式では使われない。
    */
   readonly fetchImpl?: FetchLike;
+  /**
+   * 要求の解析に失敗したとき、投げる前に 1 回だけ呼ばれる通知フック（直接形式・参照形式の両方）。
+   * Verifier へ OID4VP §8.5 のエラー応答（`submitPresentationError`）を返すための `error` 種別と、
+   * 未検証の入力から取り出した送信先（`client_metadata` は含めない）を渡す。送信先を作れない・
+   * 送らない失敗では呼ばれない。フックの例外は握りつぶし、元の `8030` をそのまま投げる。
+   * 公開 API の戻り値・例外・フック未指定時の挙動は変わらない。
+   */
+  readonly onRequestRejected?: OnRequestRejected;
 };
 
 /**
@@ -85,7 +95,16 @@ export async function parsePresentationRequest(
   const query = extractQuery(requestURI);
   const reference = requestUriReferenceOf(query);
   if (reference === undefined) {
-    return parseAuthorizationRequest(requestURI);
+    try {
+      return parseAuthorizationRequest(requestURI);
+    } catch (failure) {
+      notifyRequestRejected(
+        ownProperty<OnRequestRejected>(options ?? {}, 'onRequestRejected'),
+        failure,
+        errorTargetFromQuery(query),
+      );
+      throw failure;
+    }
   }
   return fetchJAR(reference, buildFetchJarOptions(query, options ?? {}));
 }
@@ -141,5 +160,6 @@ function buildFetchJarOptions(
     ),
     now: ownProperty<number>(options, 'now'),
     fetchImpl: ownProperty<FetchLike>(options, 'fetchImpl'),
+    onRequestRejected: ownProperty<OnRequestRejected>(options, 'onRequestRejected'),
   };
 }

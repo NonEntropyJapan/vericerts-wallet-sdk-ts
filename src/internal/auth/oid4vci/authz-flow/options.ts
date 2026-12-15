@@ -19,6 +19,7 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { isPublicHttpsUrl } from '../../../http/public-https-url.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
+import type { CredentialProofTypes } from '../../eudi/issuance/metadata-configurations.js';
 import type { CredentialDefinition } from '../oid4vci.js';
 import type { OAuth2AuthzDetails } from '../par/index.js';
 import type { AuthorizationCodeEndpoints, AuthorizationCodeFlowOptions } from './types.js';
@@ -35,12 +36,13 @@ export interface ResolvedOptions {
   readonly credentialIssuer: string;
   /** 認可応答の `iss` と完全一致を要求する AS の識別子（RFC 9207）。 */
   readonly authorizationServerIssuer: string;
-  readonly clientId: string;
+  readonly clientId: string | undefined;
   readonly redirectUri: string;
   readonly format: string;
   readonly credentialDefinition: CredentialDefinition;
   readonly vct?: string;
   readonly credentialConfigurationId: string | undefined;
+  readonly proofTypes: CredentialProofTypes | undefined;
   readonly scope: string | undefined;
   readonly authorizationDetails: readonly OAuth2AuthzDetails[] | undefined;
   readonly clientAssertion: string | undefined;
@@ -112,7 +114,7 @@ export function resolveOptions(options: AuthorizationCodeFlowOptions): ResolvedO
   const authorizationServerIssuer = ownProperty<unknown>(options, 'authorizationServerIssuer');
   const credentialDefinition = ownProperty<unknown>(options, 'credentialDefinition');
   if (
-    typeof clientId !== 'string' ||
+    (clientId !== undefined && typeof clientId !== 'string') ||
     typeof redirectUri !== 'string' ||
     !isNonBlankString(credentialIssuer) ||
     !isNonBlankString(authorizationServerIssuer) ||
@@ -132,6 +134,7 @@ export function resolveOptions(options: AuthorizationCodeFlowOptions): ResolvedO
     credentialDefinition: credentialDefinition as CredentialDefinition,
     vct: ownProperty<string>(options, 'vct'),
     credentialConfigurationId: ownProperty<string>(options, 'credentialConfigurationId'),
+    proofTypes: ownProperty<CredentialProofTypes>(options, 'proofTypes'),
     scope: ownProperty<string>(options, 'scope'),
     authorizationDetails: ownProperty<readonly OAuth2AuthzDetails[]>(
       options,

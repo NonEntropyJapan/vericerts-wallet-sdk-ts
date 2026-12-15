@@ -293,3 +293,25 @@ describe('parseCredentialOffer — 不正な Offer 構造の拒否（3003）', (
     );
   });
 });
+
+describe('parseCredentialOffer — 認可要求用の scope（追加パラメータ）', () => {
+  const base = {
+    credential_issuer: 'https://i.example.com',
+    credential_configuration_ids: ['a'],
+  };
+
+  it('空白を含まない非空文字列の scope は own プロパティとして保持する', async () => {
+    const offer = await parseCredentialOffer(inlineUri({ ...base, scope: 'diploma_scope' }));
+    expect(offer.scope).toBe('diploma_scope');
+  });
+
+  it.each([
+    ['空白を含む', 'a b'],
+    ['空文字', ''],
+    ['非文字列', 7],
+    ['長すぎる', 'a'.repeat(513)],
+  ])('%s scope は拒否せず捨てる', async (_label, scope) => {
+    const offer = await parseCredentialOffer(inlineUri({ ...base, scope }));
+    expect(Object.hasOwn(offer, 'scope')).toBe(false);
+  });
+});

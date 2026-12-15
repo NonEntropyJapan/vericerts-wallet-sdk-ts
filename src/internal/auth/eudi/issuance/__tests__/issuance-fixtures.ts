@@ -134,6 +134,8 @@ export interface FetchCall {
   readonly url: string;
   /** 送信された body。 */
   readonly body: string;
+  /** 送信されたヘッダ。 */
+  readonly headers: Readonly<Record<string, string>>;
 }
 
 /** URL でルーティングするスタブ fetch と、その呼び出し記録。 */
@@ -153,7 +155,7 @@ export interface StubFetch {
 export function createStubFetch(routes: Readonly<Record<string, () => Response>>): StubFetch {
   const calls: FetchCall[] = [];
   const fetchImpl: FetchLike = (url, init) => {
-    calls.push({ url, body: init.body });
+    calls.push({ url, body: init.body, headers: init.headers });
     const route = Object.hasOwn(routes, url) ? routes[url] : undefined;
     return Promise.resolve(route === undefined ? new Response('', { status: 404 }) : route());
   };
@@ -192,11 +194,11 @@ export function nonceResponse(): Response {
   return jsonResponse({ c_nonce: AS_C_NONCE });
 }
 
-/** 既定の Token 応答（access_token と c_nonce）。 */
-export function tokenResponse(): Response {
+/** 既定の Token 応答（access_token と c_nonce）。`tokenType` は DPoP 束縛の受領を再現するとき `DPoP` にする。 */
+export function tokenResponse(tokenType = 'Bearer'): Response {
   return jsonResponse({
     access_token: 'access-token-abc',
-    token_type: 'Bearer',
+    token_type: tokenType,
     expires_in: 300,
     c_nonce: 'c-nonce-xyz',
     c_nonce_expires_in: 300,

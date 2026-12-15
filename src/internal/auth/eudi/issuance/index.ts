@@ -23,4 +23,4 @@ export {
   type IssuerMetadataFetcher,
   type SignedMetadataFetcherOptions,
 } from './signed-metadata.js';
-export type { ReceiveDeps } from './types.js';
+export type { ReceiveCallOptions, ReceiveDeps } from './types.js';

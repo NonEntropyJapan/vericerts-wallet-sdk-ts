@@ -40,6 +40,8 @@ export const PAR_URL = `${AS}/par`;
 export const AUTHZ_URL = `${AS}/authorize`;
 
 export const CONFIGURATION_ID = 'urn:eudi:eaa:diploma:1';
+/** Issuer Metadata が `CONFIGURATION_ID` に告知する `scope`（authorization_code 経路の PAR に載る）。 */
+export const CONFIGURATION_SCOPE = 'diploma_scope';
 export const ACCESS_TOKEN = 'access-token-value';
 export const C_NONCE = 'c-nonce-value';
 export const CLIENT_ID = 'wallet-client';
@@ -121,6 +123,7 @@ export function issuerMetadataResponse(extra: Readonly<Record<string, unknown>> 
     credential_issuer: ISSUER,
     credential_endpoint: CREDENTIAL_URL,
     token_endpoint: TOKEN_URL,
+    credential_configurations_supported: { [CONFIGURATION_ID]: { scope: CONFIGURATION_SCOPE } },
     ...extra,
   });
 }

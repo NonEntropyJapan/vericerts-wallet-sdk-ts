@@ -33,7 +33,7 @@ function reject(reason: IssuanceX5cReason): VericertsError {
 }
 
 /** 2 つの EC 公開鍵 JWK が同じ鍵か（own のメンバだけを見る）。 */
-function sameEcKey(a: PublicKeyJwk, b: PublicKeyJwk): boolean {
+export function sameEcKey(a: PublicKeyJwk, b: PublicKeyJwk): boolean {
   return (['kty', 'crv', 'x', 'y'] as const).every(
     (member) => ownProperty<unknown>(a, member) === ownProperty<unknown>(b, member),
   );

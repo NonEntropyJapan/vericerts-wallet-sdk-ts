@@ -22,7 +22,9 @@ import {
   pidCredential,
   presentDeps,
   RESPONSE_URI,
+  submittedErrors,
   submittedVpToken,
+  submittedVpTokenCalls,
   submittedVpTokenObject,
   VERIFIER_CLIENT_ID,
 } from './presentation-fixtures.js';
@@ -174,8 +176,7 @@ describe('transaction_data を KB-JWT へ束縛する', () => {
   test('consentedTransactionData が署名対象の要求と同一なら通り、1 件でも違えば 10402 で署名・送信しない', async () => {
     const ok = createSubmitStub();
     await presentPIDCredential(requestURI({ transactionData: [PAYMENT] }), [], pidCredential(), {
-      ...presentDeps(ok.fetchImpl),
-      consentedTransactionData: [PAYMENT],
+      ...presentDeps(ok.fetchImpl, [PAYMENT]),
     });
     expect(ok.calls).toHaveLength(1);
 
@@ -194,8 +195,7 @@ describe('transaction_data を KB-JWT へ束縛する', () => {
       const stub = createSubmitStub();
       const error = await rejection(
         presentPIDCredential(requestURI({ transactionData: requested }), [], pidCredential(), {
-          ...presentDeps(stub.fetchImpl),
-          consentedTransactionData: consented,
+          ...presentDeps(stub.fetchImpl, consented),
         }),
       );
       expectCode(error, ErrorCodes.TRANSACTION_DATA_HASH_MISMATCH);
@@ -206,8 +206,7 @@ describe('transaction_data を KB-JWT へ束縛する', () => {
   test('同意が空配列で要求にも transaction_data が無ければ通る', async () => {
     const stub = createSubmitStub();
     await presentPIDCredential(requestURI({}), [], pidCredential(), {
-      ...presentDeps(stub.fetchImpl),
-      consentedTransactionData: [],
+      ...presentDeps(stub.fetchImpl, []),
     });
     expect(stub.calls).toHaveLength(1);
   });
@@ -250,7 +249,9 @@ describe('束縛できない transaction_data は署名せず fail-closed', () =
       ),
     );
     expectCode(error, ErrorCodes.PRESENTATION_SUBMIT_FAILED);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    // 要求は検証済み。束縛できない取引は Verifier へ `invalid_transaction_data` を返す。
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_transaction_data']);
   });
 
   test('複数要件の DCQL は提示計画が要件 id ごとに提示し、取引は credential_ids が指す要件の提示にだけ束縛する', async () => {
@@ -282,7 +283,8 @@ describe('束縛できない transaction_data は署名せず fail-closed', () =
       ),
     );
     expectCode(error, ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_transaction_data']);
   });
 
   test('未対応のハッシュアルゴリズムだけを指定する取引は 8030', async () => {
@@ -301,6 +303,7 @@ describe('束縛できない transaction_data は署名せず fail-closed', () =
       ),
     );
     expectCode(error, ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
-    expect(stub.calls).toHaveLength(0);
+    expect(submittedVpTokenCalls(stub.calls)).toHaveLength(0);
+    expect(submittedErrors(stub.calls)).toEqual(['invalid_transaction_data']);
   });
 });

@@ -28,7 +28,7 @@
  * 保持先を決めたうえで別スコープで導入する。したがってプロセス / タブをまたいだ保持はされない。
  */
 
-import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
+import type { ReceiveCallOptions, ReceiveDeps } from '../../internal/auth/eudi/issuance/index.js';
 import type {
   PresentCallOptions,
   PresentDeps,
@@ -54,6 +54,7 @@ import type {
 import type { WalletUnitAttestation, WuaPopOptions } from '../../internal/eudi/wua/index.js';
 import { buildWuaProofOfPossession } from '../../internal/eudi/wua/index.js';
 import type { FetchLike } from '../../internal/fetch-di.js';
+import type { DashboardLog } from '../../internal/gdpr/index.js';
 import type { PublicKeyJwk } from '../../internal/identity/did.js';
 import type { KeyManager } from '../../internal/keymanager/keymanager.js';
 import type { Metrics } from '../../internal/observability/metrics.js';
@@ -64,6 +65,7 @@ import {
 } from '../../internal/prototype-safety/own-property.js';
 import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
+import { type RecordCredentialReceived, sdJwtReceivedInput } from '../received-log.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
 import {
   buildPresentationRequestOptions,
@@ -101,9 +103,14 @@ function presentCallOptions(
     'onVerifierRedirect',
   );
   const selection = ownProperty<PresentCallOptions['selection']>(opts ?? {}, 'selection');
+  const consentedTransactionData = ownProperty<PresentCallOptions['consentedTransactionData']>(
+    opts ?? {},
+    'consentedTransactionData',
+  );
   return {
     ...(onVerifierRedirect !== undefined ? { onVerifierRedirect } : {}),
     ...(selection !== undefined ? { selection } : {}),
+    ...(consentedTransactionData !== undefined ? { consentedTransactionData } : {}),
   };
 }
 
@@ -140,6 +147,8 @@ export class EudiFacade {
    * @param wscdPublicKeyJwk WSCD 由来の公開鍵 JWK（設定時のみ WUA `cnf.jwk` のバインドを検証）。
    * @param rpTrustAnchors RP Access Certificate の Trust Anchor（未設定なら参照形式の提示要求は `8030`。`rp-trust.ts`）。
    * @param signing 取り込んだ DID のペルソナで署名するための Resolver・外部秘密鍵の提供元。
+   * @param dashboardLog Transaction Data の同意を記録する Dashboard ログ（未指定なら `transaction_data` を持つ提示は `10403`）。
+   * @param recordReceived 受領した PID / (Q)EAA を `credentialReceived` として記録する関数（best-effort。未指定なら記録しない）。
    */
   constructor(
     private readonly personas: PersonaManager,
@@ -152,8 +161,18 @@ export class EudiFacade {
     private readonly wscdPublicKeyJwk?: PublicKeyJwk,
     rpTrustAnchors?: readonly QtspServiceCertificate[],
     private readonly signing?: ActiveSignerOptions,
+    dashboardLog?: Pick<DashboardLog, 'append'>,
+    private readonly recordReceived?: RecordCredentialReceived,
   ) {
-    this.depsContext = { personas, keymanager, metrics, fetchImpl, rpTrustAnchors, signing };
+    this.depsContext = {
+      personas,
+      keymanager,
+      metrics,
+      fetchImpl,
+      rpTrustAnchors,
+      signing,
+      dashboardLog,
+    };
   }
 
   /**
@@ -228,7 +247,10 @@ export class EudiFacade {
   }
 
   /** PID を受領し、Issuer 署名を検証してから保持する。 */
-  async receivePID(offerURI: string, opts?: PIDReceiveOptions): Promise<PIDCredential> {
+  async receivePID(
+    offerURI: string,
+    opts?: PIDReceiveOptions & ReceiveCallOptions,
+  ): Promise<PIDCredential> {
     // 任意オプションは own 限定で読む（鎖読みだと `walletAttestation` を**省略した**正当な
     // 呼び出しが `Object.prototype.walletAttestation` を拾い、意図せず WUA を添付する）。
     const withAttestation = ownProperty<unknown>(opts ?? {}, 'walletAttestation') === true;
@@ -236,9 +258,14 @@ export class EudiFacade {
       // 保持する前に検証する（保持後だと偽の PID が presentPID の提示候補として残る）。
       const pid = await receiveVerifiedPID(
         offerURI,
-        await this.receiveDeps(withAttestation),
+        await this.receiveDeps(withAttestation, opts),
         this.issuerTrust,
         opts,
+      );
+      // 保持の前に記録を始める。待たずにバックグラウンドで走らせ（受領結果をすぐ返す）、記録の失敗は
+      // 受領を失敗させない（`recordReceived` は reject せず、失敗はロガーへ出る）。
+      void this.recordReceived?.(() =>
+        sdJwtReceivedInput(ownProperty<string>(pid, 'raw'), pid.vct),
       );
       this.storedPid = pid;
       return pid;
@@ -267,14 +294,19 @@ export class EudiFacade {
   }
 
   /** (Q)EAA を受領し、Issuer 署名を検証してから保持する。 */
-  async receiveEAA(offerURI: string, opts?: EAAReceiveOptions): Promise<EAACredential> {
+  async receiveEAA(
+    offerURI: string,
+    opts?: EAAReceiveOptions & ReceiveCallOptions,
+  ): Promise<EAACredential> {
     const eaa = await receiveVerifiedEAA(
       offerURI,
       this.catalogue,
-      await this.receiveDeps(false),
+      await this.receiveDeps(false, opts),
       this.issuerTrust,
       opts,
     );
+    // 保持の前に、待たずにバックグラウンドで記録する（`receivePID` と同じ）。
+    void this.recordReceived?.(() => sdJwtReceivedInput(ownProperty<string>(eaa, 'raw'), eaa.vct));
     this.storedEaas.push(eaa);
     return eaa;
   }
@@ -334,10 +366,12 @@ export class EudiFacade {
    * 受領フローの依存を組み立てる（組み立て規則は `deps.ts`）。
    *
    * @param withAttestation Token Request に WUA を添付するか。
-   * @throws アクティブペルソナ未設定（code `2005`）、WUA 未保持での添付要求（`10101`）の場合。
+   * @param opts 呼び出しオプション（`createDpopProof` / `profile` を読む）。
+   * @throws アクティブペルソナ未設定（code `2005`）、WUA 未保持での添付要求（`10101`）、
+   *         `createDpopProof` / `profile` の汚染（`8010`）の場合。
    */
-  private receiveDeps(withAttestation: boolean): Promise<ReceiveDeps> {
-    return buildReceiveDeps(this.depsContext, this.currentWua, withAttestation);
+  private receiveDeps(withAttestation: boolean, opts?: object): Promise<ReceiveDeps> {
+    return buildReceiveDeps(this.depsContext, this.currentWua, withAttestation, opts);
   }
 
   /**

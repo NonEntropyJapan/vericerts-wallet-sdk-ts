@@ -34,9 +34,13 @@ import {
 import type { UnpackMessageOptions } from '../didcomm.js';
 import type { JarFederationTrustAnchorOption as EudiJarFederationTrustAnchorOption } from '../experimental/eudi.js';
 import type {
+  ClientAttestationContext,
+  ClientAttestationProvider,
   DpopProofContext,
   DpopProofFactory,
   JarFederationTrustAnchorOption,
+  KeyAttestationContext,
+  KeyAttestationProvider,
   MatchCredentialsOptions,
 } from '../experimental.js';
 import type { DashboardLogTailAnchor } from '../gdpr.js';
@@ -314,6 +318,10 @@ export type PublicSignatureTypes = [
   DashboardLogTailAnchor,
   DpopProofContext,
   DpopProofFactory,
+  ClientAttestationContext,
+  ClientAttestationProvider,
+  KeyAttestationContext,
+  KeyAttestationProvider,
   JarFederationTrustAnchorOption,
   EudiJarFederationTrustAnchorOption,
 ];

@@ -34,6 +34,7 @@ import { EudiFacade } from './eudi/index.js';
 import { GdprFacade } from './gdpr/index.js';
 import { buildReceivedIssuerTrust, type ReceivedIssuerTrust } from './issuer-trust/index.js';
 import type { Logger, Metrics, Tracer, WalletOptions } from './options.js';
+import { createCredentialReceivedRecorder } from './received-log.js';
 import { RecoveryFacade } from './recovery/facade.js';
 import {
   type ActiveSignerOptions,
@@ -181,6 +182,14 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
   // 分散トレース。未注入なら no-op。Tracer もプロトタイプメソッドで
   // 実装されるのが正当な DI 依存なので、ロガーと同じく own 限定にはしない。
   const tracer = createTracer(nonObjectPrototypeProperty<Tracer>(opts, 'tracer'));
+  // 受領した VC を `credentialReceived` として記録する（best-effort。失敗は logger へ）。
+  const recordReceived = createCredentialReceivedRecorder(
+    dashboardLog,
+    personas,
+    keymanager,
+    signing,
+    logger,
+  );
   const eudi = new EudiFacade(
     personas,
     keymanager,
@@ -194,6 +203,8 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
     wscdPublicKeyJwk,
     rpTrustAnchors,
     signing,
+    dashboardLog,
+    recordReceived,
   );
   // ウォレット完全復旧。WUA 再発行は上の eudi を再利用し、
   // 発行前のペルソナ確保に personas を使う（新端末復旧ではペルソナが 1 件も無い）。
@@ -201,7 +212,15 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
   // `receiveCredential`は `createStatusListResolver` と同じく生成側で束ねて渡す
   // （`WalletImpl` の行数上限対応。アクティブペルソナ解決と `issuerTrust` をここで結線する）。
   const receiveCredential: Wallet['receiveCredential'] = (offerURI, opts) =>
-    receiveCredentialWith(personas, keymanager, issuerTrust, offerURI, opts, signing);
+    receiveCredentialWith(
+      personas,
+      keymanager,
+      issuerTrust,
+      offerURI,
+      opts,
+      signing,
+      recordReceived,
+    );
   // WalletImpl の行数上限対応で aa / recovery を 1 パラメータへ束ねる（`Wallet` の該当メソッドのみ公開）。
   const aaAndRecovery: Pick<
     Wallet,

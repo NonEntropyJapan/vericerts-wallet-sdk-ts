@@ -32,6 +32,11 @@ import { isNonEmptyString, toFiniteNumber } from '../../../prototype-safety/non-
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../../prototype-safety/parse-json.js';
 import type { DpopProof } from '../../dpop/dpop-common.js';
+import {
+  type ClientAttestationHeaderFactory,
+  callAttestationHeaders,
+  rethrowAttestationFailure,
+} from '../client-attestation.js';
 import { type DpopProofRebuilder, sendWithDpopNonceRetry } from '../dpop-nonce/index.js';
 
 /** `postTokenRequest` のグラント種別（メトリクスの `flow` ラベル）。 */
@@ -132,6 +137,7 @@ export function parseTokenResponse(body: unknown): TokenResponse {
  *                           あること（`readCorrelationContext`）。
  * @param rebuildDpop `use_dpop_nonce` チャレンジ（RFC 9449 §8）を受けたときに nonce 付き proof を作り直す関数。
  *                    `dpop` 指定時のみ有効。再送は 1 回だけ（`dpop-nonce/index.ts`）。
+ * @param clientAttestation Wallet Attestation（OID4VCI 1.0 Appendix E）のヘッダ生成関数。送信のたび（再送を含む）に呼ぶ。
  */
 export async function postTokenRequest(
   tokenEndpoint: string,
@@ -141,6 +147,7 @@ export async function postTokenRequest(
   observability?: { readonly metrics: Metrics; readonly flow: TokenGrantFlow },
   correlationContext?: CorrelationContext,
   rebuildDpop?: DpopProofRebuilder,
+  clientAttestation?: ClientAttestationHeaderFactory,
 ): Promise<TokenResponse> {
   if (observability === undefined) {
     return postTokenRequestImpl(
@@ -150,6 +157,7 @@ export async function postTokenRequest(
       fetchSource,
       correlationContext,
       rebuildDpop,
+      clientAttestation,
     );
   }
   const startedAt = Date.now();
@@ -161,6 +169,7 @@ export async function postTokenRequest(
       fetchSource,
       correlationContext,
       rebuildDpop,
+      clientAttestation,
     );
   } finally {
     safeEmit(() =>
@@ -179,6 +188,7 @@ async function postTokenRequestImpl(
   fetchSource?: object,
   correlationContext?: CorrelationContext,
   rebuildDpop?: DpopProofRebuilder,
+  clientAttestation?: ClientAttestationHeaderFactory,
 ): Promise<TokenResponse> {
   // pre-authorized_code / tx_code / 認可コード / code_verifier / client_assertion を載せた本文を
   // 平文・内部ネットワーク・ローカルホスト宛へ送らない（SSRF 防止。Credential Endpoint / PAR /
@@ -208,6 +218,8 @@ async function postTokenRequestImpl(
               // RFC 9449 §5: DPoP proof は body ではなく `DPoP` ヘッダで送る。未指定時はヘッダ自体を出さない
               // （空ヘッダを送ると AS が DPoP 利用の意図ありと解釈して形式不正で落としうる）。
               ...(proof === undefined ? {} : { DPoP: proof }),
+              // 送信のたびに PoP を作り直す（`use_dpop_nonce` による再送でも `jti` を使い回さない）。
+              ...callAttestationHeaders(clientAttestation),
               // 相関 ID を指定したときだけヘッダを送る。
               ...correlationHeaders(correlationContext),
             },
@@ -219,7 +231,9 @@ async function postTokenRequestImpl(
         dpop,
         rebuildDpop,
       );
-    } catch {
+    } catch (error) {
+      // Wallet Attestation のヘッダ生成の失敗（期限切れ等）は通信失敗に丸めず、そのまま返す。
+      rethrowAttestationFailure(error);
       // ネットワークエラー / タイムアウト（abort）。詳細は秘密を含み得るため正規化する。
       throw new VericertsError(ErrorCodes.TOKEN_REQUEST_FAILED);
     }
