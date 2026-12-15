@@ -11,7 +11,7 @@ import {
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
 import { readPages } from './rehearsal-actions-pages.mjs';
-import { firstReleaseBaseline, hostedReleaseBootstrap } from './release-bootstrap.mjs';
+import { hostedReleaseBootstrap, ledgerSeed } from './release-bootstrap.mjs';
 
 export const repository = 'NonEntropyJapan/vericerts-wallet-sdk-ts';
 export const repositoryId = 1481929386;
@@ -126,7 +126,7 @@ export function requireCheckpoint(checkpoint, source, now = Date.now()) {
 }
 
 // A 0.1.2 baseline is an observed npm release with independently pinned CI
-// bytes. The conclusion of the obsolete publish workflow is not a registry signal.
+// bytes. The conclusion of the removed `sdk-publish.yml` run is not a registry signal.
 export async function observeBootstrap(readRegistry, options = {}) {
   return waitForHostedReleaseObservation({
     reservation: hostedReleaseBootstrap,
@@ -219,8 +219,8 @@ export async function createContinuousPlan({
       name: packageName,
       heads: { main, develop: kind === 'develop' ? sha : null },
       verifiedBaseline: {
-        ...firstReleaseBaseline,
-        fingerprint: digest(firstReleaseBaseline.integrity),
+        ...ledgerSeed,
+        fingerprint: digest(ledgerSeed.integrity),
       },
       latest: latest.version,
       latestSha: latest.sha,

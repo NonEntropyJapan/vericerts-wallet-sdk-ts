@@ -7,7 +7,7 @@ import {
   waitForHostedReleaseObservation,
 } from './hosted-release-rehearsal.mjs';
 import { describeNextWsException } from './next-ws-exception.mjs';
-import { hostedReleaseBootstrap as bootstrap, firstReleaseBaseline } from './release-bootstrap.mjs';
+import { hostedReleaseBootstrap as bootstrap, ledgerSeed } from './release-bootstrap.mjs';
 
 const sha = 'a'.repeat(40);
 const policyDigest = 'b'.repeat(64);
@@ -94,8 +94,8 @@ test('only a verified initial checkpoint and one active package run can yield a 
     assert.deepEqual(await rehearseHostedRelease(ports), { action: 'manual-review', reason });
   await rejects({ ...f.ports, checkpoint: undefined }, 'history-unavailable-or-incomplete');
   for (const altered of [
-    { integrity: firstReleaseBaseline.integrity },
-    { sha: firstReleaseBaseline.sha },
+    { integrity: ledgerSeed.integrity },
+    { sha: ledgerSeed.sha },
     { tarballSha256: '0'.repeat(64) },
     { attempt: 1 },
     { artifactId: bootstrap.artifactId + 1 },

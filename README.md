@@ -122,9 +122,9 @@ VeriCerts株式会社 publishes the VeriCerts Wallet SDK to npm as `@vericerts/v
 A merge never raises minor or major. To release one:
 
 1. In one commit on `main`, set the new version in `package.json`, `SDK_VERSION` in `src/index.ts` and `generatedFrom` in `schemas/conformance-vectors.json`. Until 1.0, a BREAKING change raises the minor version (`0.2.x` → `0.3.0`), not the major version. While those three files name a version above `latest`, merges into `main` publish nothing (`manual-release-pending`).
-2. After CI passes on that exact `main` commit, push the tag `vN.M.O` (for example `v0.3.0`) on it. The tag must equal the `package.json` version and be the next minor or major above `latest`.
+2. After CI passes on that exact `main` commit, push the tag `vN.M.O` (for example `v0.3.0`) on it. The tag must equal the `package.json` version and be the next minor or major above `latest`, and `main` must still be that commit: if another merge lands first, the tag run is rejected (`manual-provenance-mismatch` or `stale-release-ref`).
 
-The tag run publishes that version under `latest`.
+The tag run publishes that version under `latest`. Merges into `develop` are not held while a minor or major is pending: they still publish `next` prereleases of the next patch (for example `0.2.4-next.1`), not of the declared version.
 
 ### Gates: nothing is published until an administrator turns it on
 
@@ -137,22 +137,27 @@ Automatic publishing is off. Without the repository variables below, the continu
 | `SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED` | Also enables `main` → patch under `latest`. |
 | `SDK_CONTINUOUS_PUBLISH_TAG_ENABLED` | Also enables `vN.M.O` tags under `latest`. |
 
-Turn them on only after `0.2.0` has been released. Before that, an administrator also sets up (outside this repository's code):
+Turn them on only after `0.2.0` has been released. The continuous history is anchored at `0.1.2`, and a version that npm has but the continuous path did not publish is not in its ledger: planning then stops with `manual-review` (`unreconciled-registry-change`) and the planning job fails on every push. So release `0.2.0` through the continuous path (set `SDK_CONTINUOUS_RELEASE_CHECKPOINT`, `SDK_CONTINUOUS_PUBLISH_ENABLED` and `SDK_CONTINUOUS_PUBLISH_TAG_ENABLED`, then push `v0.2.0`). A `0.2.0` released by hand with `sdk-release.yml` leaves the continuous path holding until the checkpoint is extended to cover it.
 
-- the `develop` branch (see below) and a protection rule for it, `main` and the `v*` tags, because the jobs require a protected ref;
-- the GitHub environment `sdk-continuous-publish`, with deployment branches and tags limited to `main`, `develop` and `v*`;
-- the npm Trusted Publisher entry for this repository, workflow `ci.yml`, environment `sdk-continuous-publish`.
+Before turning them on, an administrator also sets up (outside this repository's code):
 
-Create `develop` once, from `main`:
+- the `develop` branch (below) and a protection rule for it, `main` and the `v*` tags, because the jobs require a protected ref;
+- the GitHub environment `sdk-continuous-publish`, with deployment branches and tags limited to `main`, `develop` and `v*`. If its policy cannot be read or lacks the ref, the jobs end as a quiet no-op and publish nothing;
+- the npm Trusted Publisher entry for this repository, workflow `ci.yml`, environment `sdk-continuous-publish`;
+- the checkpoint. Write the candidate JSON (fields in `scripts/ci/README.md`, "Continuous SDK evidence"), check it on a checkout of the current protected `main` with `GH_TOKEN=<token> node scripts/ci/review-continuous-checkpoint.mjs <file>`, and store the reviewed JSON in `SDK_CONTINUOUS_RELEASE_CHECKPOINT`. It records a digest of `ci.yml`, `scripts/` and the `package.json` scripts, and the history check requires every `ci.yml` run since the anchor, pull request runs included, to carry the same digest. So after a merge or a pull request run that changes `scripts/` or `ci.yml`, the continuous jobs fail on every push until a new checkpoint is anchored after it. The checkpoint cannot be made before that merge, because the review requires the checkout to be the current protected `main`. Pull request runs from forks can break the check the same way (they are not in the checkout).
+
+Create `develop` if it does not exist, from `main`:
 
 ```sh
 git fetch origin
 git push origin origin/main:refs/heads/develop
 ```
 
+If `develop` already exists, it must be brought level with `main` before the gates go on (a fast-forward when `develop` is an ancestor of `main`, as `git push origin origin/main:refs/heads/develop` does), because planning compares a `develop` merge with the current `main` history.
+
 ### Manual release
 
-`.github/workflows/sdk-release.yml` ("SDK Release") releases any version by hand from `main`, after environment approval; run it with `dry_run: true` first. See `scripts/ci/README.md`, "Publishing a release". It is independent of the gates above.
+`.github/workflows/sdk-release.yml` ("SDK Release") releases any version by hand from `main`, after environment approval; run it with `dry_run: true` first. See `scripts/ci/README.md`, "Publishing a release". It does not use the gates above, but it releases a version outside the continuous ledger: see the note on `0.2.0` under Gates.
 
 Git release tags use the package version with a `v` prefix. For example, the tag for package version `0.1.0` is `v0.1.0`.
 

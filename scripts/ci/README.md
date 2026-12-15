@@ -238,7 +238,7 @@ npm CLI 11.5.1 or later and the script stops when it is older.
 
 ## Continuous SDK evidence
 
-The SDK CI path is read-only. An unset
+The planning, artifact and readback jobs are read-only. An unset
 `SDK_CONTINUOUS_RELEASE_CHECKPOINT` skips continuous planning and readback.
 The standard verify job can start independently of continuous planning.
 If planning fails or produces no complete plan, the ordinary checks use the
@@ -294,7 +294,9 @@ baseline and the policy digest of `ci.yml` and `scripts/` at the anchor run, and
 runs after it must carry the same digest. A version that npm has but this
 workflow did not publish (for example one released with `sdk-release.yml` after
 the anchor) is not in the ledger: planning stops with `manual-review`
-(`unreconciled-registry-change`) and publishes nothing.
+(`unreconciled-registry-change`), publishes nothing and fails the planning job.
+Without a readable `sdk-continuous-publish` environment policy for the ref, plan
+and readback end as a no-op (`release-environment-denied-or-unavailable`).
 
 ## Versions
 
@@ -311,7 +313,7 @@ raise them to the next minor before or in that commit. Main then holds with
 `manual-release-pending` until the tag, instead of publishing a patch.
 
 The ledger seed stays at `0.1.1` (`baseline` in `scripts/release-plan.mjs` and
-`firstReleaseBaseline` in `release-bootstrap.mjs`; both must change together).
+`ledgerSeed` in `release-bootstrap.mjs`; the version, SHA and integrity there must change together).
 It is the verified state before this repository's first release, and `0.1.2`
 is the first record after it. Raising the seed to `0.1.2` would make that
 record fail the history check. The one-time first-release path (the

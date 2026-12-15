@@ -15,7 +15,7 @@ export const hostedReleaseBootstrap = Object.freeze({
 
 // The verified npm state before this repository's first release. The ledger
 // seed in release-plan.mjs (`baseline`, `baselineSha`) must agree with it.
-export const firstReleaseBaseline = {
+export const ledgerSeed = {
   version: '0.1.1',
   sha: '96e2e297cce2b3c5f810d73de566eb0e8290a249',
   integrity:

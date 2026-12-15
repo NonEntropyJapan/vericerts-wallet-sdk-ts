@@ -37,6 +37,8 @@ test('only the gated continuous publisher has SDK OIDC permission', () => {
     'github.ref_protected',
     "github.run_attempt == '1'",
     "vars.SDK_CONTINUOUS_PUBLISH_ENABLED == 'true'",
+    "vars.SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED == 'true'",
+    "vars.SDK_CONTINUOUS_PUBLISH_TAG_ENABLED == 'true'",
     "vars.SDK_CONTINUOUS_RELEASE_CHECKPOINT != ''",
     "needs.continuous-readback.result == 'success'",
   ])
@@ -199,10 +201,14 @@ function evaluateIf(source: string, context: Context): unknown {
   let position = 0;
   const peek = () => tokens[position];
   const take = () => tokens[position++];
+  // A missing context property is null, as in Actions.
   const lookup = (path: string) =>
     path
       .split('.')
-      .reduce<unknown>((value, key) => (value as Context | null | undefined)?.[key], context);
+      .reduce<unknown>(
+        (value, key) => (value as Context | null | undefined)?.[key] ?? null,
+        context,
+      );
   function primary(): unknown {
     const token = take();
     if (token === '(') {
@@ -221,7 +227,8 @@ function evaluateIf(source: string, context: Context): unknown {
         if (peek() === ',') take();
       }
       take();
-      if (token === 'startsWith') return String(args[0]).startsWith(String(args[1]));
+      if (token === 'startsWith')
+        return String(args[0]).toLowerCase().startsWith(String(args[1]).toLowerCase());
       throw new Error(`Unsupported function ${token}`);
     }
     return lookup(token);
@@ -231,12 +238,13 @@ function evaluateIf(source: string, context: Context): unknown {
     while (peek() === '==' || peek() === '!=') {
       const operator = take();
       const right = primary();
-      // Both sides are strings or booleans here, and Actions compares strings
-      // without regard to case.
+      // Actions compares strings without regard to case, and null equals ''.
+      const text = (item: unknown) => (item === null ? '' : item);
+      const [left, other] = [text(value), text(right)];
       const same =
-        typeof value === 'string' && typeof right === 'string'
-          ? value.toLowerCase() === right.toLowerCase()
-          : value === right;
+        typeof left === 'string' && typeof other === 'string'
+          ? left.toLowerCase() === other.toLowerCase()
+          : left === other;
       value = operator === '==' ? same : !same;
     }
     return value;
@@ -329,27 +337,39 @@ test('with the enable gate off, every publishing job is skipped on a public repo
   const off = Object.fromEntries(publishing.map((job) => [job, false]));
   const refs = ['refs/heads/develop', 'refs/heads/main', 'refs/tags/v0.2.0'];
 
-  // The state at merge time: no repository variable is set.
-  for (const ref of refs) expect(run(ref, {})).toEqual(off);
-  // Each variable is required.
-  for (const ref of refs) {
-    expect(run(ref, { ...enabled, SDK_CONTINUOUS_RELEASE_CHECKPOINT: '' })).toEqual(off);
-    expect(run(ref, { ...enabled, SDK_CONTINUOUS_PUBLISH_ENABLED: 'false' })).toEqual(off);
+  // Every off case, whether the planning job produced a plan or not. A plan that reached the
+  // publisher must still be stopped by the publisher's own variable and context gates.
+  for (const planned of [false, true]) {
+    const expectOff = (result: Record<string, boolean>) => {
+      expect(result['continuous-plan']).toBe(false);
+      expect(result['continuous-publish']).toBe(false);
+      if (!planned) expect(result).toEqual(off);
+    };
+    // The state at merge time: no repository variable is set.
+    for (const ref of refs) expectOff(run(ref, {}, { planned }));
+    // Each variable is required.
+    const { SDK_CONTINUOUS_RELEASE_CHECKPOINT: _unset, ...noCheckpoint } = enabled;
+    for (const ref of refs) {
+      expectOff(run(ref, { ...enabled, SDK_CONTINUOUS_RELEASE_CHECKPOINT: '' }, { planned }));
+      expectOff(run(ref, { ...enabled, SDK_CONTINUOUS_PUBLISH_ENABLED: 'false' }, { planned }));
+      // A variable that is not set at all is null, which equals ''.
+      expectOff(run(ref, noCheckpoint, { planned }));
+    }
+    // Main and tag need their own flag; develop needs only the global gate.
+    expectOff(
+      run('refs/heads/main', { ...enabled, SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: '' }, { planned }),
+    );
+    expectOff(
+      run('refs/tags/v0.2.0', { ...enabled, SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: '' }, { planned }),
+    );
+    // Forks, pull requests, unprotected refs and other refs never publish.
+    expectOff(
+      run('refs/heads/main', enabled, { repository: 'someone/vericerts-wallet-sdk-ts', planned }),
+    );
+    expectOff(run('refs/pull/1/merge', enabled, { event: 'pull_request', planned }));
+    expectOff(run('refs/heads/develop', enabled, { protectedRef: false, planned }));
+    expectOff(run('refs/heads/feature', enabled, { planned }));
   }
-  // Main and tag need their own flag; develop needs only the global gate.
-  expect(run('refs/heads/main', { ...enabled, SDK_CONTINUOUS_PUBLISH_MAIN_ENABLED: '' })).toEqual(
-    off,
-  );
-  expect(run('refs/tags/v0.2.0', { ...enabled, SDK_CONTINUOUS_PUBLISH_TAG_ENABLED: '' })).toEqual(
-    off,
-  );
-  // Forks, pull requests, unprotected refs and other refs never publish.
-  expect(
-    run('refs/heads/main', enabled, { repository: 'someone/vericerts-wallet-sdk-ts' }),
-  ).toEqual(off);
-  expect(run('refs/pull/1/merge', enabled, { event: 'pull_request' })).toEqual(off);
-  expect(run('refs/heads/develop', enabled, { protectedRef: false })).toEqual(off);
-  expect(run('refs/heads/feature', enabled)).toEqual(off);
   // With every gate on, the same evaluation starts the jobs, so the checks above are not vacuous.
   for (const ref of refs) expect(run(ref, enabled)['continuous-plan']).toBe(true);
   expect(run('refs/heads/develop', enabled, { planned: true })).toEqual({
