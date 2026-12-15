@@ -43,6 +43,7 @@
 - `selectMatchingCredentials` now handles `credential_sets` like `matchCredentialsAgainstRequest`: a required set that cannot be satisfied gives no matches, otherwise only the candidates a satisfiable option can use are returned.
 - Picking the claims of a `claim_sets` option (`matchedClaimPaths`) now counts its `claims` lookups against the DCQL work budget, so a very large `claims` list stops at the limit (`8030`, `context.reason: dcql_work_budget_exceeded`).
 - `evaluateDcql` and `findMatchingCredentialIndexes` read the requirement array own-only; a hole in a sparse array is rejected with `8030` instead of evaluating a value from `Array.prototype`.
+- Continuous release planning checks the policy digest of the run history only for `push` runs on `main`, `develop` and stable release tags. Pull request runs (including forks) and other runs no longer make planning fail; they are still counted, so a gap in the run numbers is still an incomplete history. What gets published and the gates are unchanged.
 
 ### Breaking
 
