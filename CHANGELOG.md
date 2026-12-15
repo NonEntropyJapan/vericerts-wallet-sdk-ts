@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-14
+
 ### Added
 
 - DCQL: `trusted_authorities` (type `aki`), `claim_sets` and integer and `null` elements in claims paths are now parsed and evaluated, as are `credential_sets` and `multiple: true`, for OID4VP / EUDI presentations. SIOP login (`processSIOPv2Request`) still rejects `credential_sets` and `multiple: true`, and also rejects `trusted_authorities`, with `8030` (`context.reason: unsupported_dcql_member`). Invalid shapes are rejected with the existing `8030` (`context.reason`: `invalid_trusted_authorities`, `invalid_claim_sets`, `invalid_claim_id`, `invalid_claim_path`, `invalid_credential_sets`, `invalid_credential_query_id`; other `trusted_authorities` types stay `unsupported_dcql_member`). No new error codes.
