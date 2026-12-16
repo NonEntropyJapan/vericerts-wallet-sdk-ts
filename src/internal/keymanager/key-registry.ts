@@ -126,6 +126,22 @@ function requireP256(keyPair: RegisteredKeyPair): P256KeyPair {
 }
 
 /**
+ * 導出パスが `path` の登録済みの鍵の秘密鍵を `fill(0)` してレジストリから外す。登録が無ければ何もしない（冪等。seed も要らない）。
+ * 以降、その鍵の署名器は `1004` で失効する（`live-signers.ts`）。
+ */
+export function discardRegisteredKeyAtPath(
+  keys: Map<string, RegisteredKeyPair>,
+  path: string,
+): void {
+  for (const [keyId, pair] of keys) {
+    if (pair.derivationPath === path) {
+      pair.privateKey.fill(0);
+      keys.delete(keyId);
+    }
+  }
+}
+
+/**
  * 全ての秘密鍵を `fill(0)` してレジストリを空にする（`zeroize()` と seed 切替が共有）。
  * 以降、旧 keyId の署名器は `1004` で失効する。
  */

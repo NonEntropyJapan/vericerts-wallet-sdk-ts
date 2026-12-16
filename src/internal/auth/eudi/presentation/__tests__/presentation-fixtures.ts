@@ -15,6 +15,12 @@ import { encodeDisclosure } from '../../../../credential/sdjwt/disclosure.js';
 import { type CredentialSigner, createPrivateKeySigner } from '../../../../credential/vc/signer.js';
 import type { EAACredential, PIDClaims, PIDCredential } from '../../../../eudi/pid/index.js';
 import { PID_VCT } from '../../../../eudi/pid/index.js';
+import { makeWuaJwt, toP256Jwk } from '../../../../eudi/wua/__tests__/wua-fixtures.js';
+import {
+  buildClientAttestation,
+  buildWuaProofOfPossession,
+  parseWalletUnitAttestation,
+} from '../../../../eudi/wua/index.js';
 import type { SubmitFetchLike } from '../../../oid4vp/oid4vp-post-form.js';
 import type { PresentDeps } from '../types.js';
 
@@ -158,6 +164,51 @@ export function holderSigner(): CredentialSigner {
   return { ...createPrivateKeySigner(HOLDER_PRIVATE_KEY, 'ES256'), kid: HOLDER_KEY_ID };
 }
 
+/** Wallet Provider（WUA 署名者）の決定論的な P-256 秘密鍵。 */
+const WALLET_PROVIDER_KEY = new Uint8Array(32).fill(3);
+
+/** WUA-PoP の `aud` / `nonce` を記録しながら WUA と WUA-PoP を組み立てる関数。 */
+export interface RecordingAttestationBuilder {
+  /** `PresentDeps.buildWalletAttestation` として渡す実装。 */
+  readonly build: PresentDeps['buildWalletAttestation'];
+  /** 呼び出し時の引数（呼び出し順）。 */
+  readonly calls: { readonly aud: string; readonly nonce: string }[];
+}
+
+/**
+ * Holder 鍵（`cnf.jwk`）にバインドした WUA から `<WUA>~<WUA-PoP>` を組み立てる関数（実鍵・実署名）。
+ *
+ * @param signer WUA-PoP の署名鍵（既定は Holder 鍵。`cnf.jwk` と不一致の鍵を渡すと `10104` を再現できる）。
+ */
+export function recordingAttestationBuilder(
+  signer: CredentialSigner = holderSigner(),
+): RecordingAttestationBuilder {
+  const now = Math.floor(Date.now() / 1000);
+  const wua = parseWalletUnitAttestation(
+    makeWuaJwt(
+      WALLET_PROVIDER_KEY,
+      { iat: now - 60, exp: now + 3_600 },
+      { cnfJwk: toP256Jwk(HOLDER_PRIVATE_KEY) },
+    ),
+  );
+  const calls: { aud: string; nonce: string }[] = [];
+  return {
+    calls,
+    build: (aud, nonce) => {
+      calls.push({ aud, nonce });
+      return buildClientAttestation(
+        wua,
+        buildWuaProofOfPossession(wua, { aud, nonce }, signer, now),
+      );
+    },
+  };
+}
+
+/** 既定の WUA 組み立て関数（Holder 鍵にバインド済みの WUA）。 */
+export function walletAttestationBuilder(): PresentDeps['buildWalletAttestation'] {
+  return recordingAttestationBuilder().build;
+}
+
 /** 提示フローの既定の依存。 */
 export function presentDeps(
   fetchImpl: SubmitFetchLike,
@@ -168,6 +219,7 @@ export function presentDeps(
   // 同意済みの値を渡すときは同意の記録先も必要（無ければ `10403`）。記録の検証は `present.consent-log.test.ts`。
   return {
     signer: holderSigner(),
+    buildWalletAttestation: walletAttestationBuilder(),
     fetchImpl,
     ...(consentedTransactionData !== undefined
       ? { consentedTransactionData, recordTransactionDataConsent: async () => {} }

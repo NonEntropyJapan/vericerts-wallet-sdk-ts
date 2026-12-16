@@ -18,9 +18,9 @@ import {
   offerURI,
   RESPONSE_URI,
   requestURI,
-  setupWallet,
   VALID_PID_CLAIMS,
 } from './eudi-fixtures.js';
+import { setupWalletWithWua } from './wua-fixtures.js';
 
 const REDIRECT = 'https://verifier.example.eu/done?session=abc';
 
@@ -48,7 +48,7 @@ describe('Wallet.presentPID: opts.onVerifierRedirect', () => {
 
   it('Verifier が返した redirect_uri を通知する', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: REDIRECT }),
     });
     await wallet.receivePID(offerURI());
@@ -63,7 +63,7 @@ describe('Wallet.presentPID: opts.onVerifierRedirect', () => {
 
   it('opts.onVerifierRedirect を省略しても提示は成功する', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: REDIRECT }),
     });
     await wallet.receivePID(offerURI());
@@ -73,7 +73,7 @@ describe('Wallet.presentPID: opts.onVerifierRedirect', () => {
 
   it('安全でない redirect_uri は 8035（通知しない）', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: 'http://verifier.example.eu/x' }),
     });
     await wallet.receivePID(offerURI());
@@ -99,7 +99,7 @@ describe('Wallet.presentPID: opts.onVerifierRedirect', () => {
   it('opts を持たない呼び出しは、汚染された Object.prototype.onVerifierRedirect を呼ばない', async () => {
     const polluted: string[] = [];
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: REDIRECT }),
     });
     await wallet.receivePID(offerURI());
@@ -114,7 +114,7 @@ describe('Wallet.presentPID: opts.onVerifierRedirect', () => {
 describe('Wallet.presentEAA: opts.onVerifierRedirect', () => {
   it('Verifier が返した redirect_uri を通知する', async () => {
     const stub = createStub(buildSdJwtVc(EAA_VCT, EAA_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiCatalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: REDIRECT }),
     });
@@ -130,7 +130,7 @@ describe('Wallet.presentEAA: opts.onVerifierRedirect', () => {
 
   it('opts を省略しても提示は成功する', async () => {
     const stub = createStub(buildSdJwtVc(EAA_VCT, EAA_CLAIMS));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiCatalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
       eudiFetchImpl: withVerifierResponse(stub, { redirect_uri: REDIRECT }),
     });

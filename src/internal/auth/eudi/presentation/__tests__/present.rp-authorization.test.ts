@@ -39,6 +39,7 @@ import {
   submittedVpToken,
   submittedVpTokenCalls,
   VERIFIER_CLIENT_ID,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 const SD = 'dc+sd-jwt';
@@ -270,6 +271,7 @@ describe('認可スコープが無い要求は従来どおり提示できる（R
     );
     await presentPIDCredential(buildReferenceRequestURI(), ['family_name'], pidCredential(), {
       signer: holderSigner(),
+      buildWalletAttestation: walletAttestationBuilder(),
       fetchImpl: stub.fetchImpl,
       jarTrust: { trustAnchors: [], arfTrustAnchor },
     });

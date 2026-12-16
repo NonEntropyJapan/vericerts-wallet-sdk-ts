@@ -80,6 +80,14 @@ export interface IssuerEndpoints {
    */
   readonly authorizationServers?: readonly string[];
   /**
+   * Batch Issuance の上限（`batch_credential_issuance.batch_size`。OID4VCI 1.0 Credential Issuer Metadata の任意メンバ）。
+   *
+   * Credential Request の `proofs` 配列の最大長で、仕様上 2 以上。告知が無い・形が不正（非整数・2 未満・
+   * オブジェクトでない）は `undefined`（= Batch 非対応として扱う。`requestBatchIssuance` は拒否する）。
+   * 未告知でもキーは省略せず `undefined` を載せる。
+   */
+  readonly batchSize?: number;
+  /**
    * `credential_configurations_supported`（OID4VCI 1.0 §11.2.3）から解決した、要求対象の
    * credential configuration id ごとの VC `type` 配列（`credential_definition.type`）。任意。
    *
@@ -198,6 +206,7 @@ function parseIssuerEndpoints(
     tokenEndpoint,
     nonceEndpoint,
     authorizationServers: parseAuthorizationServers(parsed),
+    batchSize: parseBatchSize(parsed),
     credentialDefinitionTypes: resolveCredentialDefinitionTypes(parsed, credentialConfigurationIds),
     credentialFormats: resolveCredentialFormats(parsed, credentialConfigurationIds),
     credentialVcts: resolveCredentialVcts(parsed, credentialConfigurationIds),
@@ -235,6 +244,22 @@ function parseAuthorizationServers(parsed: object): readonly string[] | undefine
     throw metadataFailure('non_https_authorization_server');
   }
   return declared.length === 0 ? undefined : (declared as readonly string[]);
+}
+
+/**
+ * `batch_credential_issuance.batch_size` を取り出す（OID4VCI 1.0 Credential Issuer Metadata。2 以上の整数）。
+ *
+ * 形が不正な告知は例外にせず「Batch 非対応」として扱う。Batch は任意機能で、不正な告知を理由に
+ * 単一受領まで止めると互換を壊すため。Batch を要求する呼び出し側（`requestBatchIssuance`）は、
+ * 上限が得られなければ拒否する（単一発行へ黙って縮退しない）。
+ */
+function parseBatchSize(parsed: object): number | undefined {
+  const declared = ownProperty<unknown>(parsed, 'batch_credential_issuance');
+  if (typeof declared !== 'object' || declared === null || Array.isArray(declared)) {
+    return undefined;
+  }
+  const size = ownProperty<unknown>(declared, 'batch_size');
+  return typeof size === 'number' && Number.isSafeInteger(size) && size >= 2 ? size : undefined;
 }
 
 /**

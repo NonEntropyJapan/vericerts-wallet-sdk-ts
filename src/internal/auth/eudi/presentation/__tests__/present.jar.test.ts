@@ -40,6 +40,7 @@ import {
   submittedErrors,
   submittedVpToken,
   submittedVpTokenCalls,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 const VERIFIER = makePresentationJarSigner();
@@ -116,6 +117,7 @@ describe('presentEAACredential: request_uri 参照形式', () => {
     const stub = createJarSubmitStub(SIGNED_JAR);
     class PresentationDeps implements PresentDeps {
       readonly signer = holderSigner();
+      readonly buildWalletAttestation = walletAttestationBuilder();
       readonly jarTrust = { trustAnchors: VERIFIER.anchors };
       #calls: string[] = [];
 
@@ -143,6 +145,7 @@ describe('presentEAACredential: request_uri 参照形式', () => {
     let reads = 0;
     class GetterDeps implements PresentDeps {
       readonly signer = holderSigner();
+      readonly buildWalletAttestation = walletAttestationBuilder();
       readonly jarTrust = { trustAnchors: VERIFIER.anchors };
 
       get fetchImpl(): SubmitFetchLike {

@@ -60,6 +60,8 @@ export interface EncryptedResponsePayload {
   readonly state: string;
   /** PEx v2 Presentation Submission（DCQL 提示では省略する）。 */
   readonly presentationSubmission?: Readonly<Record<string, unknown>>;
+  /** WUA と WUA-PoP（`<WUA>~<WUA-PoP>`。`wallet_attestation` として載せる）。添付しない提示では省略する。 */
+  readonly walletAttestation?: string;
 }
 
 /** `direct_post.jwt` で暗号化するエラー応答ペイロード（OID4VP §8.5。`error` + `state` のみ）。 */
@@ -290,19 +292,21 @@ function serializePayload(payload: EncryptedResponsePayload | EncryptedErrorPayl
   // 生やさない」形で組み立てていても、ここで継承値を拾い直すと汚染値が JWE 平文（= Verifier
   // へ送る応答本文）に混入する。
   const presentationSubmission = ownProperty<unknown>(success, 'presentationSubmission');
+  const walletAttestation = ownProperty<unknown>(success, 'walletAttestation');
   return JSON.stringify({
     vp_token: success.vpToken,
     state: success.state,
     ...(presentationSubmission !== undefined
       ? { presentation_submission: presentationSubmission }
       : {}),
+    ...(walletAttestation !== undefined ? { wallet_attestation: walletAttestation } : {}),
   });
 }
 
 /**
  * `direct_post.jwt` の `response` パラメータ値（JWE Compact）を構築する。
  *
- * `{ vp_token, presentation_submission?, state }` を
+ * `{ vp_token, presentation_submission?, wallet_attestation?, state }` を
  * ペイロードとし、`apv = SHA-256(nonce)` / `apu = SHA-256(wallet_nonce)` を ECDH-ES の
  * PartyVInfo / PartyUInfo に含める。`wallet_nonce` が無い場合は `apu` を省略する
  * （RFC 7518 §4.6.2 の既定である空 PartyUInfo として Concat KDF に入力される）。
