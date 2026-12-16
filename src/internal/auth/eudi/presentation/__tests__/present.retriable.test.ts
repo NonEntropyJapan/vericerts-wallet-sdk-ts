@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from 'bun:test';
 import { ErrorCodes, VericertsError } from '../../../../errors.js';
-import type { PIDCredential } from '../../pid/index.js';
+import type { PIDCredential } from '../../../../eudi/pid/index.js';
 import { presentEAACredential, presentPIDCredential } from '../present.js';
 import type { PresentDeps } from '../types.js';
 import {
