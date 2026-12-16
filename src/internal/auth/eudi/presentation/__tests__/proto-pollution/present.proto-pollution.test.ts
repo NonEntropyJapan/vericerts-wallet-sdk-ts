@@ -24,6 +24,7 @@ import {
   pidCredential,
   presentDeps,
   submittedVpToken,
+  walletAttestationBuilder,
 } from '../presentation-fixtures.js';
 
 describe('presentPIDCredential / Object.prototype 汚染', () => {
@@ -37,6 +38,7 @@ describe('presentPIDCredential / Object.prototype 汚染', () => {
     await withPollutedPrototypeAsync({ fetchImpl: attackerFetch }, async () =>
       presentPIDCredential(buildRequestURI(), ['family_name'], pidCredential(), {
         signer: holderSigner(),
+        buildWalletAttestation: walletAttestationBuilder(),
         fetchImpl: stub.fetchImpl,
       }),
     );

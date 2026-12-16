@@ -12,16 +12,16 @@ import {
   offerURI,
   RESPONSE_URI,
   requestURI,
-  setupWallet,
   submittedVpToken,
   VALID_PID_CLAIMS,
 } from '../../wallet/__tests__/eudi/eudi-fixtures.js';
+import { setupWalletWithWua } from '../../wallet/__tests__/eudi/wua-fixtures.js';
 
 describe('公開エクスポート: PresentOptions', () => {
   it('PresentOptions がメインバレルから型として名前で書け、presentPID の opts に渡せる', async () => {
     const sdJwt = buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS);
     const stub = createStub(sdJwt);
-    const wallet = await setupWallet({ eudiFetchImpl: stub.fetchImpl });
+    const wallet = await setupWalletWithWua({ eudiFetchImpl: stub.fetchImpl });
     await wallet.receivePID(offerURI());
 
     // `sdk.PresentOptions` が解決できないと（型が公開されていないと）ここで tsc が落ちる。

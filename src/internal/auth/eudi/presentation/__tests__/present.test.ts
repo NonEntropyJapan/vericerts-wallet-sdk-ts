@@ -25,6 +25,7 @@ import {
   presentDeps,
   RESPONSE_URI,
   submittedVpToken,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 /** vp_token に含まれる Disclosure のクレーム名（開示された属性）。 */
@@ -110,6 +111,7 @@ describe('presentPIDCredential', () => {
     try {
       await presentPIDCredential(buildRequestURI(), ['family_name'], pidCredential(), {
         signer,
+        buildWalletAttestation: walletAttestationBuilder(),
         fetchImpl: stub.fetchImpl,
       });
       throw new Error('should throw');

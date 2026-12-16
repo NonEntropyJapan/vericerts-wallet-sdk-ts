@@ -52,13 +52,14 @@ export interface EudiDepsContext {
 }
 
 /**
- * 現行 WUA から `client_assertion` の組み立て関数を作る。
+ * 現行 WUA から `client_assertion`（`<WUA>~<WUA-PoP>`）の組み立て関数を作る。受領の Token Request と提示の
+ * 応答（`wallet_attestation`）で共有する。
  *
  * WUA 未保持の判定は**ここで即座に**行い、通信を 1 回も起こさずに `10101`（再試行可）へ倒す
  * （期限切れも同様に即座へ倒す。`requireActiveWua` の不変条件）。一方 WUA-PoP の生成は返した
  * 関数の中で遅延させる。`aud` は「実際に Token Request を送る Token Endpoint」でなければならず
  * その値が確定するのは受領フロー内部だからである（`internal/auth/eudi/issuance/types.ts` の
- * `buildClientAttestation`）。
+ * `buildClientAttestation`）。提示では、要求を解析して確定する `client_id` / `nonce` が `aud` / `nonce` になる。
  *
  * リプレイを防ぐため、受領フローは AS の Nonce Endpoint から取得した `c_nonce` を
  * 第 2 引数で渡す。Issuer が Nonce Endpoint を告知していなければ、受領フローは `8010` で失敗し、
@@ -176,12 +177,18 @@ export function buildPresentationRequestOptions(ctx: EudiDepsContext): Presentat
  * 署名鍵で同意を記録する関数（`recordTransactionDataConsent`）も載せる。記録先が無ければ載せず、提示フローが
  * `transaction_data` を持つ要求を `10403`（`consent_log_not_configured`）で拒否する。
  *
+ * 提示は常に WUA 必須（fail-closed）。WUA 未保持・期限切れの判定は**ここで即座に**行い、通信を 1 回も
+ * 起こさずに拒否する（`attestationBuilder` と同じ）。
+ *
+ * @param currentWua 現行 WUA（未取得なら `null`）。
  * @param call 呼び出しごとの提示オプション（`redirect_uri` の通知・`dcql_query` への選択・同意済み
  *        `transaction_data`）。指定しなかったメンバはキー自体を生やさない。
- * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）。
+ * @throws アクティブペルソナ未設定の場合（VericertsError、code `2005`）、WUA 未保持（`10101`）・
+ *         期限切れ（`10103`）の場合。
  */
 export async function buildPresentDeps(
   ctx: EudiDepsContext,
+  currentWua: WalletUnitAttestation | null,
   call: PresentCallOptions = {},
 ): Promise<PresentDeps> {
   const { signer } = await resolveActiveHolder(
@@ -204,6 +211,7 @@ export async function buildPresentDeps(
   );
   return {
     signer,
+    buildWalletAttestation: attestationBuilder(signer, currentWua),
     fetchImpl: nonObjectPrototypeProperty<EudiDepsContext['fetchImpl']>(ctx, 'fetchImpl'),
     jarTrust: jarTrustOf(ownProperty<EudiDepsContext['rpTrustAnchors']>(ctx, 'rpTrustAnchors')),
     // 未指定ならキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。`call` は

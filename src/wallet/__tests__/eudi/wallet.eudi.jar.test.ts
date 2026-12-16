@@ -27,11 +27,11 @@ import {
   EAA_VCT,
   offerURI,
   RESPONSE_URI,
-  setupWallet,
   submittedVpToken,
   VALID_PID_CLAIMS,
   VERIFIER_CLIENT_ID,
 } from './eudi-fixtures.js';
+import { setupWalletWithWua } from './wua-fixtures.js';
 
 /** JAR を置く `request_uri`（`client_id` と同一オリジン）。 */
 const JAR_REQUEST_URI = `${VERIFIER_CLIENT_ID}/request/xyz`;
@@ -78,7 +78,7 @@ async function codeAndReasonOf(
 describe('Wallet EUDI: request_uri 参照形式の提示', () => {
   it('rpTrustAnchors を設定すれば presentPID が参照形式を処理する', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS), jarRoute(SIGNED_JAR));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: stub.fetchImpl,
       rpTrustAnchors: VERIFIER.anchors,
     });
@@ -96,7 +96,7 @@ describe('Wallet EUDI: request_uri 参照形式の提示', () => {
   it('rpTrustAnchors 未設定では参照形式を 8030 で拒否し、取得も送信もしない', async () => {
     // 検証の起点が無い状態を「検証済み」に読み替えない（fail-closed）。
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS), jarRoute(SIGNED_JAR));
-    const wallet = await setupWallet({ eudiFetchImpl: stub.fetchImpl });
+    const wallet = await setupWalletWithWua({ eudiFetchImpl: stub.fetchImpl });
     await wallet.receivePID(offerURI());
     const before = stub.calls.length;
 
@@ -120,7 +120,7 @@ describe('Wallet EUDI: request_uri 参照形式の提示', () => {
     });
     try {
       const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS), jarRoute(SIGNED_JAR));
-      const wallet = await setupWallet({ eudiFetchImpl: stub.fetchImpl });
+      const wallet = await setupWalletWithWua({ eudiFetchImpl: stub.fetchImpl });
       await wallet.receivePID(offerURI());
 
       const failure = await codeAndReasonOf(() =>
@@ -136,7 +136,7 @@ describe('Wallet EUDI: request_uri 参照形式の提示', () => {
 
   it('presentEAA も参照形式を処理する', async () => {
     const stub = createStub(buildSdJwtVc(EAA_VCT, EAA_CLAIMS), jarRoute(SIGNED_JAR));
-    const wallet = await setupWallet({
+    const wallet = await setupWalletWithWua({
       eudiFetchImpl: stub.fetchImpl,
       eudiCatalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
       rpTrustAnchors: VERIFIER.anchors,
@@ -151,7 +151,7 @@ describe('Wallet EUDI: request_uri 参照形式の提示', () => {
 
   it('直接形式は rpTrustAnchors 無しでも従来どおり処理される（非回帰）', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-    const wallet = await setupWallet({ eudiFetchImpl: stub.fetchImpl });
+    const wallet = await setupWalletWithWua({ eudiFetchImpl: stub.fetchImpl });
     await wallet.receivePID(offerURI());
     const params = new URLSearchParams({
       response_type: 'vp_token',

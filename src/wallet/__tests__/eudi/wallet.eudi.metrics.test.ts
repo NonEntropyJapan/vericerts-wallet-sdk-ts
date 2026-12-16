@@ -29,6 +29,7 @@ import {
   PROVIDER_JWK,
   PROVIDER_KEY,
   setupWalletWithHolderJwk,
+  setupWalletWithWua,
   WUA_ENDPOINT,
   wuaRoutes,
 } from './wua-fixtures.js';
@@ -72,14 +73,7 @@ describe('EudiFacade.receivePID / presentPID のメトリクス配線', () => {
   it('presentPID で oid4vp_response_duration_seconds{format=sd-jwt} を記録する', async () => {
     const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
     const { metrics, snapshot } = createInMemoryMetrics();
-    const wallet = await createWallet({
-      storage: new MemoryStorage(),
-      eudiFetchImpl: stub.fetchImpl,
-      metrics,
-    });
-    await wallet.importMnemonic(TEST_MNEMONIC);
-    const persona = await wallet.createPersona();
-    await wallet.setActivePersona(persona.id);
+    const wallet = await setupWalletWithWua({ eudiFetchImpl: stub.fetchImpl, metrics });
     await wallet.receivePID(offerURI());
 
     await wallet.presentPID(requestURI(), ['family_name', 'given_name']);

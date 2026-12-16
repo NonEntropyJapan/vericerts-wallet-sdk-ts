@@ -7,14 +7,18 @@
  *
  * | `response_mode`    | POST 本文                                        | 秘匿性                          |
  * | ------------------ | ------------------------------------------------ | ------------------------------- |
- * | `direct_post`      | `vp_token` + `state`（+ `presentation_submission`）| 平文（TLS のみ）                |
+ * | `direct_post`      | `vp_token` + `state`（+ `presentation_submission`、`wallet_attestation`）| 平文（TLS のみ）                |
  * | `direct_post.jwt`  | `response`（JWE Compact 1 個）                    | Verifier 公開鍵で end-to-end 暗号化 |
  *
  * `presentation_submission` の既定構築は `presentation-submission.ts`。
  *
- * `direct_post.jwt` では `vp_token` / `presentation_submission` / `state` を JWE ペイロードに収めて
- * 暗号化するため、フォーム本文には `response` のみを載せる。中間 CORS プロキシ・
- * アクセスログ・TLS 終端に平文 VP が残らないことが目的。
+ * `wallet_attestation`: Wallet Unit Attestation と WUA-PoP を `<WUA>~<WUA-PoP>` の 1 文字列
+ * （受領側の `client_assertion` と同じ `buildClientAttestation` の値。新しい直列化は作らない）で運ぶ
+ * 応答パラメータ（{@link WALLET_ATTESTATION_PARAM}）。`options.walletAttestation` を渡したときだけ載せる。
+ *
+ * `direct_post.jwt` では `vp_token` / `presentation_submission` / `wallet_attestation` / `state` を JWE
+ * ペイロードに収めて暗号化するため、フォーム本文には `response` のみを載せる。中間 CORS プロキシ・
+ * アクセスログ・TLS 終端に平文 VP・WUA が残らないことが目的。
  *
  * セキュリティ上の注意:
  * - HTTP レスポンス本文は、2xx かつ `Content-Type: application/json` のときだけ、小さな上限
@@ -35,6 +39,7 @@
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import type { ClientAttestation } from '../../eudi/wua/index.js';
 import {
   declaresOversizedBody,
   isAllowedContentType,
@@ -42,6 +47,7 @@ import {
 } from '../../http/body-limit.js';
 import { isSafeNavigationUrl } from '../../http/public-https-url.js';
 import type { CorrelationContext } from '../../observability/correlation.js';
+import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../prototype-safety/parse-json.js';
 import { buildEncryptedResponse, resolveResponseEncryption } from '../jwe/index.js';
@@ -54,6 +60,15 @@ import type { VpToken } from './vp-token.js';
 export const RESPONSE_MODE_DIRECT_POST = 'direct_post' as const;
 /** JWE 暗号化応答の `direct_post.jwt` レスポンスモード。 */
 export const RESPONSE_MODE_DIRECT_POST_JWT = 'direct_post.jwt' as const;
+
+/**
+ * WUA と WUA-PoP（`<WUA>~<WUA-PoP>`）を運ぶ応答パラメータ名。
+ *
+ * 受領側の `client_assertion` / `client_assertion_type` は OAuth の Token Request 向けに対で定義されており、
+ * Authorization Response に `client_assertion` だけを置くと、型指定を欠いた client 認証の断片に見える。
+ * 値の形式は同じ（新しい直列化を作らない）まま、Wallet の証明であることが名前で分かる固有名にする。
+ */
+export const WALLET_ATTESTATION_PARAM = 'wallet_attestation' as const;
 
 /** 送信のタイムアウト（ミリ秒）。OID4VCI Token Request と同じ既定 30 秒。 */
 const SUBMIT_TIMEOUT_MS = 30_000;
@@ -79,6 +94,12 @@ export interface SubmitPresentationOptions {
    * DCQL 提示では省略する。
    */
   readonly presentationSubmission?: Readonly<Record<string, unknown>>;
+  /**
+   * 応答へ添付する WUA と WUA-PoP（`buildClientAttestation` の戻り値）。`clientAssertion`
+   * （`<WUA>~<WUA-PoP>`）だけを `wallet_attestation` パラメータで送り、`clientAssertionType` は送らない。
+   * `direct_post.jwt` では JWE ペイロード内にのみ載せる。省略時は添付しない。
+   */
+  readonly walletAttestation?: ClientAttestation;
   /**
    * Wallet が生成した `wallet_nonce`。`direct_post.jwt` で ECDH-ES の `apu`（PartyUInfo）を
    * `SHA-256(wallet_nonce)` として導出するために使う。未指定なら `apu` を省略する。
@@ -114,6 +135,27 @@ function encodeVpTokenParam(vpToken: VpToken): string {
   return typeof vpToken === 'string' ? vpToken : JSON.stringify(vpToken);
 }
 
+/**
+ * `options.walletAttestation` から送る `<WUA>~<WUA-PoP>` 文字列を取り出す（未指定なら `undefined`）。
+ * 自身のプロパティに限って読む（継承値を拾うと汚染値が WUA として Verifier へ送られる）。
+ *
+ * @throws 指定があるが `clientAssertion` が空でない文字列でない場合（VericertsError、code `8035`、
+ *         `context.reason: 'invalid_wallet_attestation'`）。送信前に倒す。
+ */
+function readWalletAttestation(options: SubmitPresentationOptions): string | undefined {
+  const attestation = ownProperty<ClientAttestation>(options, 'walletAttestation');
+  if (attestation === undefined) {
+    return undefined;
+  }
+  const value = ownProperty<unknown>(attestation, 'clientAssertion');
+  if (!isNonBlankString(value)) {
+    throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+      context: { reason: 'invalid_wallet_attestation' },
+    });
+  }
+  return value;
+}
+
 /** 平文 `direct_post` のフォーム本文を組み立てる。 */
 function buildDirectPostBody(
   request: PresentationRequest,
@@ -126,6 +168,10 @@ function buildDirectPostBody(
   const presentationSubmission = resolvePresentationSubmission(request, vpToken, options);
   if (presentationSubmission !== undefined) {
     params.set('presentation_submission', JSON.stringify(presentationSubmission));
+  }
+  const walletAttestation = readWalletAttestation(options);
+  if (walletAttestation !== undefined) {
+    params.set(WALLET_ATTESTATION_PARAM, walletAttestation);
   }
   return params;
 }
@@ -150,6 +196,7 @@ async function buildDirectPostJwtBody(
     : undefined;
   const encryption = resolveResponseEncryption(clientMetadata);
   const presentationSubmission = resolvePresentationSubmission(request, vpToken, options);
+  const walletAttestation = readWalletAttestation(options);
   const walletNonce = Object.hasOwn(options, 'walletNonce') ? options.walletNonce : undefined;
   const response = await buildEncryptedResponse(
     encryption,
@@ -157,6 +204,7 @@ async function buildDirectPostJwtBody(
       vpToken,
       state: request.state,
       ...(presentationSubmission !== undefined ? { presentationSubmission } : {}),
+      ...(walletAttestation !== undefined ? { walletAttestation } : {}),
     },
     request.nonce,
     walletNonce,
@@ -256,9 +304,9 @@ function postForm(
  * 送信形式は Authorization Request の `response_mode` から決定する。呼び出し側が平文 / 暗号化を
  * 選ぶ余地は無く、Verifier が `direct_post.jwt` を要求していれば必ず JWE 暗号化して送る。
  *
- * - `direct_post`: `vp_token` + `state`（+ 任意の `presentation_submission`）を
+ * - `direct_post`: `vp_token` + `state`（+ 任意の `presentation_submission` / `wallet_attestation`）を
  *   `application/x-www-form-urlencoded` で POST する。
- * - `direct_post.jwt`: `{ vp_token, presentation_submission?, state }` を Verifier の
+ * - `direct_post.jwt`: `{ vp_token, presentation_submission?, wallet_attestation?, state }` を Verifier の
  *   `client_metadata` が示す公開鍵で JWE 暗号化し、`response` パラメータ 1 個で POST する。
  *
  * 検証者が応答に含めた `redirect_uri`（OID4VP §8.2）は検証して戻り値で返す（HAIP §5.1 same-device フロー。
@@ -269,13 +317,14 @@ function postForm(
  *                `client_metadata` を含む）。
  * @param vpToken `buildVPToken` が構成した VP Token（文字列 / 文字列配列。`dcql_query` を持つ要求では
  *                Credential Query の `id` をキーとする `DcqlVpToken`）。
- * @param options `presentation_submission` / `wallet_nonce` / `correlationContext`（いずれも任意）。
+ * @param options `presentation_submission` / `walletAttestation` / `wallet_nonce` / `correlationContext`（いずれも任意）。
  * @returns Verifier が返した `redirect_uri`（検証済み。無ければ `{}`）。
  * @throws 未対応 response_mode / 非 https の `response_uri` / リダイレクト応答 / HTTP エラー /
  *         ネットワーク失敗時（VericertsError、code `8035`、再試行可能）、
  *         `redirect_uri` が安全でない場合（code `8035`、`context.reason: 'redirect_uri_unsafe'`、
  *         `retriable: false`。VP は送信済みのため再送しない）、
- *         応答暗号化パラメータを解決できない場合（`8036`）、JWE 構築に失敗した場合（`8037`）。
+ *         応答暗号化パラメータを解決できない場合（`8036`）、JWE 構築に失敗した場合（`8037`）、
+ *         `options.walletAttestation` の `clientAssertion` が空の場合（`8035`、`reason: 'invalid_wallet_attestation'`。送信前）。
  */
 export async function submitPresentation(
   request: PresentationRequest,

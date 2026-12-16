@@ -28,6 +28,7 @@ import {
   RESPONSE_URI,
   type SubmitCall,
   VERIFIER_CLIENT_ID,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 /** JAR を置く `request_uri`（`client_id` と同一オリジン）。 */
@@ -117,6 +118,7 @@ export function jarPresentDeps(
 ): PresentDeps {
   return {
     signer: holderSigner(),
+    buildWalletAttestation: walletAttestationBuilder(),
     fetchImpl,
     jarTrust: trustAnchors === undefined ? undefined : { trustAnchors },
   };
