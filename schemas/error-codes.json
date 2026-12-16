@@ -440,6 +440,16 @@
       ]
     },
     {
+      "code": "2018",
+      "category": "did",
+      "name": "PLC_OPERATION_REJECTED",
+      "description": "did:plc のディレクトリ（plc.directory）が署名済み操作を拒否した（408・429 以外の 4xx。HTTP ステータスは `context.status`。再送しない）",
+      "related_apis": [
+        "submitPlcOperation",
+        "createPlcPersona"
+      ]
+    },
+    {
       "code": "2020",
       "category": "did",
       "name": "DID_CONFIG_MISMATCH",
@@ -1586,7 +1596,7 @@
       "code": "8035",
       "category": "protocol",
       "name": "PRESENTATION_SUBMIT_FAILED",
-      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備で、同じ入力で再試行しても通らないため当該エラーは retriable: false、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
+      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備、missing_raw_credential / missing_holder_key_id / missing_signer / no_stored_credential / signer_requires_credential / signer_credential_mismatch / credential_query_unresolved / credential_query_unknown / no_presentation_input / multiple_not_allowed / transaction_data_unsupported_format / transaction_data_unsupported_in_template / transaction_data_credential_unresolved / transaction_data_credential_ids_unmatched は呼び出し側の入力・依存の不足、または要求と入力の食い違いで、どれも同じ入力で再試行しても通らないため当該エラーは retriable: false、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
       "related_apis": [
         "submitPresentation",
         "presentPID",
@@ -1601,7 +1611,7 @@
       "code": "8036",
       "category": "protocol",
       "name": "VP_RESPONSE_ENCRYPTION_UNSUPPORTED",
-      "description": "`direct_post.jwt` の応答暗号化パラメータを解決できない",
+      "description": "`direct_post.jwt` の応答暗号化パラメータを解決できない（context.reason: client_metadata_missing / client_metadata_jwks_missing / unsupported_response_encryption_alg / encryption_key_not_found / unsupported_response_encryption_enc / invalid_encrypted_response_enc_values / response_encryption_enc_conflict / unsupported_encryption_key / invalid_encryption_key_point）",
       "related_apis": [
         "submitPresentation"
       ]
@@ -1787,7 +1797,7 @@
       "code": "10101",
       "category": "eudi",
       "name": "WUA_FETCH_FAILED",
-      "description": "WUA 取得失敗",
+      "description": "WUA 取得失敗（context.reason: wallet_attestation_unavailable のうち、提示の依存に WUA の組み立て関数が無い場合は設定の不足で、同じ依存では通らないため当該エラーは retriable: false。Wallet が現行 WUA を保持していない場合は WUA を取得すれば通るため retriable: true）",
       "related_apis": [
         "obtainWalletAttestation",
         "obtainWalletUnitAttestation",
@@ -1995,7 +2005,7 @@
       "code": "10403",
       "category": "eudi",
       "name": "TRANSACTION_DATA_CONSENT_LOG_FAILED",
-      "description": "Transaction Data 同意ログの記録失敗",
+      "description": "Transaction Data 同意ログの記録失敗（context.reason: consent_log_not_configured は記録先が渡されていない設定の不足で、同じ依存では通らないため当該エラーは retriable: false）",
       "related_apis": [
         "presentPID",
         "presentEAA"

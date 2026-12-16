@@ -183,7 +183,8 @@ describe('transaction_data の同意ログ記録（送信前・fail-closed）', 
     );
     expectCode(error, ErrorCodes.TRANSACTION_DATA_CONSENT_LOG_FAILED);
     expect(error.context).toEqual({ reason: 'consent_log_not_configured' });
-    expect(error.retriable).toBe(true);
+    // 記録先が渡されていないのは設定の不足。同じ依存では何度送っても通らない。
+    expect(error.retriable).toBe(false);
     expect(stub.calls).toHaveLength(0);
   });
 

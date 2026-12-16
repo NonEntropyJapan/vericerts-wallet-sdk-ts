@@ -86,10 +86,16 @@ import { assertConsentedTransactionData } from '../../transaction-data-binding/b
 import { presentationRequestOptions } from './request-options.js';
 import type { OnVerifierRedirect, PresentDeps } from './types.js';
 
-/** 同意ログの記録失敗（10403、再試行可）。理由は固定識別子のみ（原因の例外・Transaction Data 本文を載せない）。 */
+/**
+ * 同意ログの記録失敗（10403）。理由は固定識別子のみ（原因の例外・Transaction Data 本文を載せない）。
+ *
+ * 記録に失敗した（`consent_log_append_failed`）ときは再試行可（レジストリの既定）。記録先が渡されていない
+ * （`consent_log_not_configured`）のは設定の不足で、同じ依存では何度送っても通らないので `retriable: false`。
+ */
 function consentLogFailure(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.TRANSACTION_DATA_CONSENT_LOG_FAILED, {
     context: { reason },
+    ...(reason === 'consent_log_not_configured' ? { retriable: false } : {}),
   });
 }
 
@@ -129,18 +135,11 @@ async function recordConsentBeforeSubmit(
   }
 }
 
-/** 提示の失敗（8035）。理由は固定識別子のみ。 */
-function presentationFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
-    context: { reason },
-  });
-}
-
 /**
- * 選び方・満たせない要求が原因の失敗（8035、`retriable: false`）。同じ入力で再試行しても通らない
- * （`plan.ts` の `planFailure` と同じ扱い）。
+ * 入力・設定・選び方・満たせない要求が原因の提示の失敗（8035、`retriable: false`）。理由は固定識別子のみ。
+ * 同じ入力で再試行しても通らない（`plan.ts` の `planFailure` と同じ扱い）。
  */
-function selectionFailure(reason: string): VericertsError {
+function presentationFailure(reason: string): VericertsError {
   return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
     context: { reason },
     retriable: false,
@@ -170,7 +169,8 @@ async function sendErrorBestEffort(
  *
  * 関数値の DI なので `nonObjectPrototypeProperty` で読み、呼び出し側が `this` を失わないよう取り出し元へ束縛する。
  *
- * @throws 関数が渡されていない場合（VericertsError、code `10101`、`reason: "wallet_attestation_unavailable"`、再試行可）。
+ * @throws 関数が渡されていない場合（VericertsError、code `10101`、`reason: "wallet_attestation_unavailable"`、
+ *         `retriable: false`。依存の設定不足で、同じ依存では通らない）。
  */
 function requireWalletAttestationBuilder(deps: PresentDeps): PresentDeps['buildWalletAttestation'] {
   const build = nonObjectPrototypeProperty<PresentDeps['buildWalletAttestation']>(
@@ -180,6 +180,7 @@ function requireWalletAttestationBuilder(deps: PresentDeps): PresentDeps['buildW
   if (typeof build !== 'function') {
     throw new VericertsError(ErrorCodes.WUA_FETCH_FAILED, {
       context: { reason: 'wallet_attestation_unavailable' },
+      retriable: false,
     });
   }
   return build.bind(deps);
@@ -270,7 +271,7 @@ function presentationInputs(
   });
   if (dcqlQuery === undefined) {
     if (selection !== undefined && hasSelectionEntries(selection)) {
-      throw selectionFailure('selection_out_of_range');
+      throw presentationFailure('selection_out_of_range');
     }
     return sources.map((source) => toInput(source));
   }
@@ -335,7 +336,7 @@ function unchosenTopLevelClaims(
 /** 選択が中身（Credential Set / 保持クレデンシャルの指定）を持つか。 */
 function hasSelectionEntries(selection: unknown): boolean {
   if (typeof selection !== 'object' || selection === null) {
-    throw selectionFailure('invalid_selection');
+    throw presentationFailure('invalid_selection');
   }
   return (['sets', 'credentials'] as const).some((key) => {
     const value = ownProperty<unknown>(selection, key);
@@ -540,7 +541,7 @@ export async function presentEAACredential(
     (credential) => ownProperty<unknown>(credential, 'vct') === vctFilter,
   );
   if (matched.length === 0) {
-    throw selectionFailure('no_matching_credential');
+    throw presentationFailure('no_matching_credential');
   }
   const sources = matched.map((credential) => ({
     sdJwt: requireRawCredential(credential),

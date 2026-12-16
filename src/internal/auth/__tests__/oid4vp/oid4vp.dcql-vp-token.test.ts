@@ -78,6 +78,8 @@ function expectReason(run: () => unknown, reason: string): void {
     expect(error).toBeInstanceOf(VericertsError);
     expect((error as VericertsError).code).toBe(ErrorCodes.PRESENTATION_SUBMIT_FAILED);
     expect((error as VericertsError).context).toEqual({ reason });
+    // 要求と入力の食い違いが原因で、同じ入力で再試行しても通らない。
+    expect((error as VericertsError).retriable).toBe(false);
     return;
   }
   throw new Error('should throw');
