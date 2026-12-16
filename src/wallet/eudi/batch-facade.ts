@@ -380,6 +380,7 @@ export class BatchFacade {
   ): Promise<{ vct: string; entries: BatchPoolEntry[]; expired: ExpiredEntry[] }> {
     const now = Date.now();
     const expired: ExpiredEntry[] = [];
+    const expiredSlots = new Set<number>();
     // 件数は proof の数と一致済みで、各 VC は未使用の別の鍵へ対応付ける（重複は `batch_cnf_mismatch`）ので、全スロットが埋まる。
     const aligned: (BatchPoolEntry | undefined)[] = generated.map(() => undefined);
     let batchVct = '';
@@ -398,23 +399,17 @@ export class BatchFacade {
         throw batchFailure('batch_credential_exp_missing');
       }
       const slot = this.slotOfBinding(cnfJwk, generated, aligned);
-      const entry: BatchPoolEntry = {
-        id: crypto.randomUUID(),
-        vct,
-        vc: raw,
-        keyHandle: (generated[slot] as BatchKey).handle,
-        used: false,
-        expiresAt: exp * 1000,
-      };
-      aligned[slot] = entry;
+      const keyHandle = (generated[slot] as BatchKey).handle;
+      const expiresAt = exp * 1000;
+      aligned[slot] = { id: crypto.randomUUID(), vct, vc: raw, keyHandle, used: false, expiresAt };
       // 既に失効した VC は、入れた直後にパージ対象になるのでプールへ入れない（D7）。鍵の対応付けは済ませる。
-      if (entry.expiresAt <= now) {
-        expired.push({ index, vc: raw, expiresAt: entry.expiresAt, keyHandle: entry.keyHandle });
+      if (expiresAt <= now) {
+        expiredSlots.add(slot);
+        expired.push({ index, vc: raw, expiresAt, keyHandle });
       }
     }
-    const expiredSet = new Set(expired.map((dropped) => dropped.keyHandle));
     const entries = aligned.filter(
-      (entry): entry is BatchPoolEntry => entry !== undefined && !expiredSet.has(entry.keyHandle),
+      (entry, slot): entry is BatchPoolEntry => entry !== undefined && !expiredSlots.has(slot),
     );
     // 期限内の VC が 1 枚も無い発行は成功にしない。
     if (entries.length === 0) {
