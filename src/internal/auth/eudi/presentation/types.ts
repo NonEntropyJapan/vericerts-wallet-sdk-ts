@@ -20,7 +20,7 @@
  */
 
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
-import type { PIDCredential } from '../../../eudi/pid/index.js';
+import type { EAACredential, PIDCredential } from '../../../eudi/pid/index.js';
 import type { TransactionDataConsentInput } from '../../../eudi/transaction-data/index.js';
 import type { ClientAttestation } from '../../../eudi/wua/index.js';
 import type { DcqlSelection } from '../../dcql/plan.js';
@@ -38,6 +38,14 @@ export interface PresentOptions {
    * 本モジュールの内部関数はいずれも解決済みの Credential を引数で受け取る。
    */
   readonly credential?: PIDCredential;
+  /**
+   * Key Binding JWT の署名鍵の上書き。`credential` の `cnf` 鍵の signer を渡す
+   * （`consumeBatchCredential` が VC とセットで返す短命鍵）。**`credential` と一緒に渡す**:
+   * 省略した保持済み PID の `cnf`（アクティブペルソナ鍵）と別の鍵で署名する取り違えを避けるため、
+   * `credential` なしの `signer` は `8035`（`reason: "signer_requires_credential"`）で拒否する。
+   * 省略時はアクティブペルソナの署名鍵。同意ログ（`transaction_data`）の署名は常にアクティブペルソナ。
+   */
+  readonly signer?: CredentialSigner;
   /**
    * Verifier が `direct_post` の応答で返した `redirect_uri` への遷移を呼び出し側が行うための通知
    * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
@@ -62,6 +70,16 @@ export interface PresentOptions {
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
 export interface PresentEAAOptions {
+  /**
+   * 提示する (Q)EAA Credential。指定すると、保持中の (Q)EAA ではなくこの 1 枚だけを候補にする（`vctFilter` に
+   * 一致しなければ `8035`）。`consumeBatchCredential` が返す VC を渡す用途で、`signer` と一緒に渡す。
+   */
+  readonly credential?: EAACredential;
+  /**
+   * Key Binding JWT の署名鍵の上書き（{@link PresentOptions.signer} と同じ）。**`credential` と一緒に渡す**
+   * （なければ `8035`、`reason: "signer_requires_credential"`）。
+   */
+  readonly signer?: CredentialSigner;
   /**
    * Verifier が `direct_post` の応答で返した `redirect_uri` への遷移を呼び出し側が行うための通知
    * （{@link PresentDeps.onVerifierRedirect} と同じ。HAIP §5.1 same-device フロー）。
@@ -88,7 +106,10 @@ export interface PresentEAAOptions {
 export type PresentCallOptions = Pick<
   PresentDeps,
   'onVerifierRedirect' | 'selection' | 'consentedTransactionData'
->;
+> & {
+  /** KB-JWT の署名鍵の上書き（{@link PresentOptions.signer}）。`PresentDeps.signer` を置き換える。 */
+  readonly signer?: CredentialSigner;
+};
 
 /**
  * Verifier が応答で返した `redirect_uri` を受け取る通知。

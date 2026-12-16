@@ -191,11 +191,14 @@ export async function buildPresentDeps(
   currentWua: WalletUnitAttestation | null,
   call: PresentCallOptions = {},
 ): Promise<PresentDeps> {
-  const { signer } = await resolveActiveHolder(
+  // 同意ログの署名は常にアクティブペルソナ（Dashboard ログの検証鍵は 1 つ）。KB-JWT の署名鍵だけを上書きできる
+  // （Batch の短命鍵。`call.signer` は VC とセットで `consumeBatchCredential` が返したもの）。
+  const { signer: personaSigner } = await resolveActiveHolder(
     ctx.personas,
     ctx.keymanager,
     ownProperty<ActiveSignerOptions>(ctx, 'signing'),
   );
+  const signer = nonObjectPrototypeProperty<CredentialSigner>(call, 'signer') ?? personaSigner;
   const onVerifierRedirect = ownProperty<PresentCallOptions['onVerifierRedirect']>(
     call,
     'onVerifierRedirect',
@@ -222,7 +225,7 @@ export async function buildPresentDeps(
     ...(dashboardLog !== undefined
       ? {
           recordTransactionDataConsent: async (input) => {
-            await recordTransactionDataConsent(dashboardLog, input, signer);
+            await recordTransactionDataConsent(dashboardLog, input, personaSigner);
           },
         }
       : {}),

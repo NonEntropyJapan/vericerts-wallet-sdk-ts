@@ -20,20 +20,16 @@ import { base64urlnopad } from '@scure/base';
 import { base64urlText } from '../../base64url.js';
 import type { CredentialSigner } from '../../credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../errors.js';
-import { type FetchLike, resolveInjectedFetch } from '../../fetch-di.js';
-import { discardBody } from '../../http/body-limit.js';
-import { isPublicHttpsUrl, isRedirectedResponse } from '../../http/public-https-url.js';
+import type { FetchLike } from '../../fetch-di.js';
 import type { CorrelationContext } from '../../observability/correlation.js';
-import { correlationHeaders, readCorrelationContext } from '../../observability/correlation.js';
 import { assertEpochSeconds } from '../../primitives/option-guard.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { DpopProof } from '../dpop/dpop-common.js';
 import { buildCredentialRequestBody } from './credential-wire/request-body.js';
 import type { RequestCredentialResult } from './credential-wire/request-result.js';
+import { sendCredentialRequest } from './credential-wire/send.js';
 import type { DpopProofRebuilder } from './dpop-nonce/index.js';
-import { readDpopRebuilder, sendWithDpopNonceRetry } from './dpop-nonce/index.js';
-import { resolveCredentialAuthHeaders } from './oid4vci-credential-auth.js';
 import { type CredentialResponse, readCredentialResponse } from './oid4vci-credential-response.js';
 
 export type {
@@ -44,9 +40,6 @@ export type {
 // 応答型は公開 API（`exports/auth.ts`）の一部なので、パース層へ移したあとも本モジュールから
 // 引き続き公開する。
 export type { CredentialResponse };
-
-/** VC 受信のための HTTP タイムアウト（ミリ秒）。発行者通信は他メソッドと揃えて 10 秒。 */
-const CREDENTIAL_REQUEST_TIMEOUT_MS = 10_000;
 
 /** JWT Proof のヘッダ `typ`（OID4VCI 1.0 で固定）。 */
 const PROOF_JWT_TYP = 'openid4vci-proof+jwt';
@@ -256,81 +249,25 @@ export function generateProofJWT(
 export async function requestCredential(
   options: RequestCredentialOptions,
 ): Promise<RequestCredentialResult> {
-  const { credentialEndpoint, accessToken, format, credentialDefinition } = options;
-  // `proofJwt` は `attestationProof` と排他の任意メンバなので own 限定で読む（鎖読みだと汚染値が jwt proof に化ける）。
+  const { format, credentialDefinition } = options;
+  // `proofJwt` は純データなので own 限定で読む（鎖読みだと、省略した呼び出しが `Object.prototype.proofJwt` の汚染値を
+  // 署名済み proof として送る）。
   const proofJwt = ownProperty<string>(options, 'proofJwt');
-  // `fetchImpl` は分割代入（＝鎖読み）で取り出さない。汚染下では DI を**省略した**正当な
-  // 呼び出しが攻撃者の関数へ委譲され、Bearer access_token ごと渡ったうえ受領する VC を
-  // 攻撃者が選べる。読み分けとレシーバ束ね直しの根拠は `internal/fetch-di.ts`。
-  const { doFetch, receiver } = resolveInjectedFetch(options);
+  // 送信（HTTPS 検査・DPoP・タイムアウト・リダイレクト拒否）は Batch 受領と共有する（`credential-wire/send.ts`）。
+  const parsed = await sendCredentialRequest(
+    options,
+    () => buildCredentialRequestBody(options, { format, credentialDefinition, proofJwt }),
+    readCredentialResponse,
+  );
 
-  // `Authorization` / `DPoP` ヘッダの決定（own 限定読み・空 proof の拒否・DPoP 束縛トークンの
-  // fail-closed）は `oid4vci-credential-auth.ts` に集約する。
-  const authHeaders = resolveCredentialAuthHeaders(options, accessToken);
-  // 相関 ID も純データなので own 限定で 1 回だけ読む。形が壊れていれば未指定として扱う。
-  const correlationContext = readCorrelationContext(options);
-
-  // access_token（Bearer）を平文で送らないため、HTTPS 以外のエンドポイントは拒否する
-  // （did:web 解決と同じく cleartext での秘匿情報漏えいを防ぐ）。URL として不正な場合も拒否。
-  if (!isPublicHttpsUrl(credentialEndpoint)) {
-    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
+  // `parseCredentialResponse` は 3 キーを（欠落時も）必ず**自身のプロパティ**として定義するため、
+  // 以下の読みは汚染された `Object.prototype` へ到達しない（own 化を repack で無効化しない）。
+  if (parsed.credential !== undefined) {
+    return { status: 'issued', credential: parsed.credential, cNonce: parsed.c_nonce };
   }
-
-  const body = buildCredentialRequestBody(options, { format, credentialDefinition, proofJwt });
-
-  const controller = new AbortController();
-  // 本文の読み出しまでを 1 つのタイムアウトで覆う（`clearTimeout` は本文読了後）。ヘッダだけ先に
-  // 返して本文を引き延ばす Issuer に無限に待たないため（`internal/http/fetch-json.ts` の不変条件）。
-  const timer = setTimeout(() => controller.abort(), CREDENTIAL_REQUEST_TIMEOUT_MS);
-  // 読まずに失敗へ倒す経路でも本文を解放できるよう、`finally` から見える位置で宣言する。
-  let response: Response | undefined;
-  try {
-    try {
-      // `use_dpop_nonce`（RFC 9449 §9）なら nonce 付き proof で 1 回だけ再送。fetch は取り出し元をレシーバに束ねて呼ぶ。
-      response = await sendWithDpopNonceRetry(
-        (dpopProof) =>
-          doFetch.call(receiver, credentialEndpoint, {
-            method: 'POST',
-            headers: {
-              ...authHeaders,
-              ...(dpopProof === undefined ? {} : { DPoP: dpopProof }),
-              'Content-Type': 'application/json',
-              Accept: 'application/json',
-              // 相関 ID を指定したときだけヘッダを送る。
-              ...correlationHeaders(correlationContext),
-            },
-            body,
-            redirect: 'manual', // 3xx に追従して access_token / DPoP を別ホストへ再送しない
-            signal: controller.signal,
-          }),
-        ownProperty<string>(authHeaders, 'DPoP'),
-        readDpopRebuilder(options),
-      );
-    } catch {
-      // ネットワークエラー / タイムアウト（abort）。詳細は秘密を含み得るため正規化する。
-      throw new VericertsError(ErrorCodes.ISSUER_COMMUNICATION_FAILED);
-    }
-    if (!response.ok || isRedirectedResponse(response)) {
-      // HTTP エラー（invalid_proof / invalid_grant / authorization_pending 等）・リダイレクト。
-      throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
-    }
-
-    // 本文読み出しもタイムアウトと例外正規化の内側に置く（`oid4vci-credential-response.ts`）。
-    const parsed = await readCredentialResponse(response);
-
-    // `parseCredentialResponse` は 3 キーを（欠落時も）必ず**自身のプロパティ**として定義するため、
-    // 以下の読みは汚染された `Object.prototype` へ到達しない（own 化を repack で無効化しない）。
-    if (parsed.credential !== undefined) {
-      return { status: 'issued', credential: parsed.credential, cNonce: parsed.c_nonce };
-    }
-    if (parsed.transaction_id !== undefined) {
-      return { status: 'deferred', transactionId: parsed.transaction_id, cNonce: parsed.c_nonce };
-    }
-    // credential も transaction_id も無い応答は VC を取り出せないため失敗扱い。
-    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
-  } finally {
-    clearTimeout(timer);
-    // 本文を読まずに throw した経路が接続を掴んだまま残らないようにする（読了後は no-op）。
-    discardBody(response);
+  if (parsed.transaction_id !== undefined) {
+    return { status: 'deferred', transactionId: parsed.transaction_id, cNonce: parsed.c_nonce };
   }
+  // credential も transaction_id も無い応答は VC を取り出せないため失敗扱い。
+  throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
 }

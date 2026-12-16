@@ -22,7 +22,10 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import { readBodyWithinLimit } from '../../http/body-limit.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { parseJsonWithoutPrototype } from '../../prototype-safety/parse-json.js';
-import { readCredentialsArray } from './credential-wire/response-credentials.js';
+import {
+  readCredentialsArray,
+  readCredentialsList,
+} from './credential-wire/response-credentials.js';
 
 /**
  * Credential Endpoint のレスポンス。即時発行は旧 Draft の `credential` と
@@ -106,6 +109,11 @@ export function parseCredentialResponse(text: string): CredentialResponse {
  *         （VericertsError）。
  */
 export async function readCredentialResponse(response: Response): Promise<CredentialResponse> {
+  return parseCredentialResponse(await readResponseText(response));
+}
+
+/** 応答本文を上限内で読み出す（失敗の正規化は {@link readCredentialResponse} と同じ）。 */
+async function readResponseText(response: Response): Promise<string> {
   let text: string | undefined;
   try {
     text = await readBodyWithinLimit(response);
@@ -117,5 +125,56 @@ export async function readCredentialResponse(response: Response): Promise<Creden
     // 上限超過。本文を取り出せないため応答不正として扱う。
     throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
   }
-  return parseCredentialResponse(text);
+  return text;
+}
+
+/**
+ * Batch 要求（`proofs.jwt` に複数）への Credential Endpoint の応答。
+ *
+ * 1.0 §8.3 の `credentials: [{ credential }, ...]`（1 要素以上）だけを受理する。要素の並びが proof の
+ * 並びに対応する保証は無いため、対応付けは呼び出し側が `cnf.jwk` で検証する。
+ */
+export interface BatchCredentialResponse {
+  /** 発行された VC（JWT / SD-JWT 文字列）。応答の並びのまま。 */
+  readonly credentials: readonly string[];
+  /** 次回 Proof 用に更新された c_nonce。 */
+  readonly c_nonce: string | undefined;
+}
+
+/**
+ * Batch 応答の本文を検証・正規化する。
+ *
+ * @param text レスポンス本文（JSON 文字列）。
+ * @throws JSON でない / object でない / `credentials` が空・不正 / 旧 `credential`・`transaction_id`
+ *         （遅延発行。Batch は未対応）との併存（VericertsError、code `8020`）。
+ */
+export function parseBatchCredentialResponse(text: string): BatchCredentialResponse {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonWithoutPrototype(text);
+  } catch {
+    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED);
+  }
+  if (
+    ownProperty<unknown>(parsed, 'credential') !== undefined ||
+    ownProperty<unknown>(parsed, 'transaction_id') !== undefined
+  ) {
+    throw new VericertsError(ErrorCodes.CREDENTIAL_REQUEST_FAILED, {
+      context: { reason: 'batch_response_not_credentials_array' },
+    });
+  }
+  return {
+    credentials: readCredentialsList(ownProperty<unknown>(parsed, 'credentials')),
+    c_nonce: toStringOrUndefined(ownProperty<unknown>(parsed, 'c_nonce')),
+  };
+}
+
+/** Batch 応答の**本文**を上限内で読み出し、{@link parseBatchCredentialResponse} に渡す。 */
+export async function readBatchCredentialResponse(
+  response: Response,
+): Promise<BatchCredentialResponse> {
+  return parseBatchCredentialResponse(await readResponseText(response));
 }

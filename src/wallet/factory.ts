@@ -30,6 +30,9 @@ import type { Storage } from '../storage/storage.js';
 import { AaFacade } from './aa/facade.js';
 import { receiveCredentialWith } from './credential/index.js';
 import { buildDidResolver, readRpcUrls } from './did/did-resolver.js';
+import { KeyManagerBatchKeys } from './eudi/batch-keys.js';
+import { StorageBatchPool } from './eudi/batch-pool-storage.js';
+import type { BatchKeyProvider, BatchPoolStore } from './eudi/batch-ports.js';
 import { EudiFacade } from './eudi/index.js';
 import { GdprFacade } from './gdpr/index.js';
 import { buildReceivedIssuerTrust, type ReceivedIssuerTrust } from './issuer-trust/index.js';
@@ -190,6 +193,16 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
     signing,
     logger,
   );
+  // Batch Issuance のプールと短命鍵。注入された実装はメソッドを prototype に持つクラスが正当なので
+  // `nonObjectPrototypeProperty`（`Object.prototype` 由来の汚染値だけを未指定として扱う）。
+  const batch = {
+    pool:
+      nonObjectPrototypeProperty<BatchPoolStore>(opts, 'batchPool') ??
+      new StorageBatchPool(storage),
+    keys:
+      nonObjectPrototypeProperty<BatchKeyProvider>(opts, 'batchKeys') ??
+      new KeyManagerBatchKeys(keymanager, storage),
+  };
   const eudi = new EudiFacade(
     personas,
     keymanager,
@@ -205,6 +218,7 @@ export async function createWallet(opts: WalletOptions): Promise<Wallet> {
     signing,
     dashboardLog,
     recordReceived,
+    batch,
   );
   // ウォレット完全復旧。WUA 再発行は上の eudi を再利用し、
   // 発行前のペルソナ確保に personas を使う（新端末復旧ではペルソナが 1 件も無い）。

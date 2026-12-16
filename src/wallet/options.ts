@@ -16,6 +16,7 @@ import type { OnWarning } from '../internal/observability/warning.js';
 import type { QtspServiceCertificate } from '../internal/trust/etsi-tsl/index.js';
 import type { Storage } from '../storage/storage.js';
 import type { DidNodeUrls } from './did/did-node-urls.js';
+import type { BatchKeyProvider, BatchPoolStore } from './eudi/batch-ports.js';
 import type { ExternalKeyProvider } from './setup.js';
 
 /**
@@ -106,6 +107,21 @@ export interface WalletOptions {
    * 受け入れる」状態に化けるのを避けるためである（fail-closed）。
    */
   readonly eudiCatalogue?: AttestationCatalogueSource;
+  /**
+   * Batch Issuance のプール（`requestBatchIssuance` が受領した VC を書き、`consumeBatchCredential` /
+   * `getBatchPoolStatus` / `purgeExpiredBatchCredentials` が読む）の保管先。
+   *
+   * 省略時は `storage` に保存する既定実装。Core SDK は chrome API を直接呼ばないので、Extension は自前の
+   * ストア（`BatchEntryStore`）を {@link BatchPoolStore} で包んで渡す。
+   */
+  readonly batchPool?: BatchPoolStore;
+  /**
+   * Batch Issuance の短命鍵（VC ごとに異なる `cnf` 鍵）の供給元。生成・解決・破棄の 3 操作。
+   *
+   * 省略時は `KeyManager` の HD 導出（P-256、ペルソナ鍵とは別のパス階層。連番を `storage` に永続化）。
+   * WSCD を持つ環境は差し替える。
+   */
+  readonly batchKeys?: BatchKeyProvider;
   /**
    * EUDI の受領・提示経路（OID4VCI の Metadata / Token / Credential と OID4VP の VP Token 送信）で
    * 使う `fetch` の差し替えシーム。省略時はグローバル `fetch`。

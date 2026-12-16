@@ -1771,7 +1771,7 @@
       "code": "10020",
       "category": "eudi",
       "name": "BATCH_EXHAUSTED",
-      "description": "Batch Issuance プールが枯渇（未実装 / 予約。`consumeBatchCredential` 実装時に有効化する）",
+      "description": "Batch Issuance プールが枯渇（未実装 / 予約。枯渇は `10401` を使う。用途が決まるまで予約のまま残す）",
       "related_apis": []
     },
     {
@@ -1974,8 +1974,10 @@
       "code": "10401",
       "category": "eudi",
       "name": "BATCH_POOL_EXHAUSTED",
-      "description": "Batch プール枯渇（未実装 / 予約。`consumeBatchCredential` 実装時に有効化する）",
-      "related_apis": []
+      "description": "Batch プール枯渇（`consumeBatchCredential` で有効な Batch VC が無い）",
+      "related_apis": [
+        "consumeBatchCredential"
+      ]
     },
     {
       "code": "10402",

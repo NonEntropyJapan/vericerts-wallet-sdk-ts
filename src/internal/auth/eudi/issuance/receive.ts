@@ -42,15 +42,15 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type {
   AttestationCatalogueSource,
   EAACredential,
-  PIDClaims,
   PIDCredential,
 } from '../../../eudi/pid/index.js';
-import { PID_VCT, resolveAttestationCatalogue } from '../../../eudi/pid/index.js';
+import { PID_VCT } from '../../../eudi/pid/index.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { FORMAT_SD_JWT_VC_DC } from '../../matcher.js';
 import {
   buildCredentialProof,
+  type CredentialProofPlan,
   planCredentialProof,
   proofTypesOf,
 } from '../../oid4vci/credential-proof.js';
@@ -66,11 +66,10 @@ import { credentialRequestDpop } from '../../oid4vci/oid4vci-credential-dpop.js'
 import { resolveProofNonceAndDpopNonce } from '../../oid4vci/oid4vci-proof-nonce.js';
 import { resolvePreAuthorizedTokenEndpoint } from '../../oid4vci/token/oid4vci-token-endpoint.js';
 import { requestAccessToken } from './access-token.js';
-import { assertPIDSchemaValid, decodeReceivedCredential } from './decode.js';
 import type { ResolvedDeps } from './deps.js';
 import { resolveReceiveDeps } from './deps.js';
-import { assertIssuerAllowed } from './issuer-allow-list.js';
-import { fetchIssuerMetadata } from './metadata.js';
+import { fetchIssuerMetadata, type IssuerEndpoints } from './metadata.js';
+import { parseReceivedEAA, parseReceivedPID } from './received-credential.js';
 import type { IssuerMetadataFetcher } from './signed-metadata.js';
 import type { ReceiveDeps } from './types.js';
 
@@ -112,23 +111,51 @@ function extractPreAuthorizedGrant(offer: CredentialOffer): { code: string; gran
   return { code, grant };
 }
 
+/** `openIssuanceSession` が確立した、Credential Request を送る直前までの状態（手順 1〜5 の結果）。 */
+export interface IssuanceSession {
+  /** 解析済み Credential Offer。 */
+  readonly offer: CredentialOffer;
+  /** Issuer Metadata から解決したエンドポイント組。 */
+  readonly endpoints: IssuerEndpoints;
+  /** Token Response（access_token / token_type）。 */
+  readonly token: Awaited<ReturnType<typeof requestAccessToken>>;
+  /** 通信前に決めた proof の作り方。 */
+  readonly proofPlan: CredentialProofPlan;
+  /** 要求する vct。 */
+  readonly vct: string;
+  /** Issuer Metadata が告知した `vct`（`credential_configurations_supported[id].vct`）。告知が無ければ `undefined`（`vct` は Offer 由来の既定）。 */
+  readonly announcedVct: string | undefined;
+  /** JWT Proof の `nonce`（Issuer が要求しなければ `undefined`）。 */
+  readonly nonce: string | undefined;
+  /** Nonce Endpoint の `DPoP-Nonce`（Credential Endpoint への最初の DPoP proof 用）。 */
+  readonly dpopNonce: string | undefined;
+}
+
 /**
- * Offer URI から SD-JWT VC の生文字列を受領するまでの共通フロー（手順 1〜7）。
+ * Offer URI から Credential Request を送る直前まで（手順 1〜5）を進める。単一受領と Batch 受領が共有する。
+ *
+ * 1 回限りの pre-authorized_code を使う（Token Request）前に拒否したい検査・準備は `beforeToken` に渡す
+ * （非同期可。投げれば pre-authorized_code を使わずに終わる）。
  *
  * @param offerURI Credential Offer URI。
  * @param deps 検証済みの依存。
  * @param selectVct 要求する vct を Offer から決める関数（PID は固定、(Q)EAA は Offer 由来）。
- * @param fetchMetadata Issuer Metadata の取得方法（既定は署名なしのみ。署名付きは `signed-metadata.ts`）。
- * @returns 受領した SD-JWT VC のコンパクト表現。
+ * @param fetchMetadata Issuer Metadata の取得方法。
+ * @param beforeToken Token Request の前に呼ぶ検査。投げれば pre-authorized_code を使わずに終わる。
  * @throws grant 不正（code `3003`）、Metadata 取得失敗（`3004`）、Token Request 失敗（`8010`）、
- *         Credential Request 失敗・deferred 応答（`8020`）の場合（VericertsError）。
+ *         `beforeToken` / proof 計画の拒否（`8020`）の場合（VericertsError）。
  */
-async function receiveRawCredential(
+export async function openIssuanceSession(
   offerURI: string,
   deps: ResolvedDeps,
   selectVct: (offer: CredentialOffer) => string,
   fetchMetadata: IssuerMetadataFetcher,
-): Promise<string> {
+  beforeToken?: (
+    offer: CredentialOffer,
+    endpoints: IssuerEndpoints,
+    plan: CredentialProofPlan,
+  ) => void,
+): Promise<IssuanceSession> {
   // 初弾（`credential_offer_uri` の GET）も後続の `fetchIssuerMetadata` と同じシームへ通す
   // （`wallet/options.ts` の「両受領経路とも `eudiFetchImpl`」契約）。
   const offer = await parseCredentialOffer(offerURI, deps.fetchImpl);
@@ -152,47 +179,82 @@ async function receiveRawCredential(
     deps.keyAttestationProvider,
     deps.finalCredentialRequest,
   );
+  await beforeToken?.(offer, endpoints, proofPlan);
   const token = await requestAccessToken(endpoints, tokenEndpoint, preAuthorizedCode, deps);
   // **EUDI 経路は常に `vct` を送る**（ARF / HAIP が SD-JWT VC を必須にするため従来形へ倒さない。
   // ファサードとの非対称の理由は `resolveCredentialVct` の JSDoc）。
-  const vct = resolveCredentialVct(offer, endpoints) ?? selectVct(offer);
+  const announcedVct = resolveCredentialVct(offer, endpoints);
+  const vct = announcedVct ?? selectVct(offer);
   const { nonce, dpopNonce } = await resolveProofNonceAndDpopNonce(
     token.cNonce,
     endpoints.nonceEndpoint,
     deps.fetchImpl,
   );
-  const proof = await buildCredentialProof(proofPlan, {
-    nonce,
-    audience: offer.credential_issuer,
-    holderDid: deps.holderDid,
-    keyId: deps.keyId,
-    signer: deps.signer,
-  });
-  const result = await requestCredential({
+  return { offer, endpoints, token, proofPlan, vct, announcedVct, nonce, dpopNonce };
+}
+
+/**
+ * Credential Endpoint への送信に共通する入力（宛先・認証・DPoP・`fetch`）を組み立てる。
+ *
+ * **AS が DPoP 束縛トークンを返した場合にだけ** Credential Endpoint 用の proof（`ath` 付き）を載せる。
+ * Nonce Endpoint の `DPoP-Nonce` は最初の proof から載せ、`use_dpop_nonce` の再送は 1 回だけ。
+ * 値が `undefined` のメンバも own プロパティとして載せる（下流の DI 解決が汚染値を掴まないため）。
+ */
+export function credentialTransportOf(session: IssuanceSession, deps: ResolvedDeps) {
+  const { endpoints, token } = session;
+  return {
     credentialEndpoint: endpoints.credentialEndpoint,
     accessToken: token.accessToken,
-    format: FORMAT_SD_JWT_VC_DC,
-    // SD-JWT VC は型を `vct` で伝える。`credentialDefinition` は 1.0 Final 形用に残す。
-    vct,
-    credentialDefinition: { type: [vct] },
-    credentialConfigurationId: deps.finalCredentialRequest
-      ? offer.credential_configuration_ids[0]
-      : undefined,
-    ...proof,
-    // **AS が DPoP 束縛トークンを返した場合にだけ** Credential Endpoint 用の proof（`ath` 付き）を載せる。
-    // Nonce Endpoint の `DPoP-Nonce` は最初の proof から載せ、`use_dpop_nonce` の再送は 1 回だけ。
     dpop: credentialRequestDpop(
       token.tokenType,
       token.accessToken,
       endpoints.credentialEndpoint,
       deps.createDpopProof,
-      dpopNonce,
+      session.dpopNonce,
     ),
     rebuildDpop: dpopProofRebuilder(deps.createDpopProof, endpoints.credentialEndpoint, {
       accessToken: token.accessToken,
     }),
     tokenType: token.tokenType,
     fetchImpl: deps.fetchImpl,
+  };
+}
+
+/**
+ * Offer URI から SD-JWT VC の生文字列を受領するまでの共通フロー（手順 1〜7）。
+ *
+ * @param offerURI Credential Offer URI。
+ * @param deps 検証済みの依存。
+ * @param selectVct 要求する vct を Offer から決める関数（PID は固定、(Q)EAA は Offer 由来）。
+ * @param fetchMetadata Issuer Metadata の取得方法（既定は署名なしのみ。署名付きは `signed-metadata.ts`）。
+ * @returns 受領した SD-JWT VC のコンパクト表現。
+ * @throws grant 不正（code `3003`）、Metadata 取得失敗（`3004`）、Token Request 失敗（`8010`）、
+ *         Credential Request 失敗・deferred 応答（`8020`）の場合（VericertsError）。
+ */
+async function receiveRawCredential(
+  offerURI: string,
+  deps: ResolvedDeps,
+  selectVct: (offer: CredentialOffer) => string,
+  fetchMetadata: IssuerMetadataFetcher,
+): Promise<string> {
+  const session = await openIssuanceSession(offerURI, deps, selectVct, fetchMetadata);
+  const proof = await buildCredentialProof(session.proofPlan, {
+    nonce: session.nonce,
+    audience: session.offer.credential_issuer,
+    holderDid: deps.holderDid,
+    keyId: deps.keyId,
+    signer: deps.signer,
+  });
+  const result = await requestCredential({
+    format: FORMAT_SD_JWT_VC_DC,
+    // SD-JWT VC は型を `vct` で伝える。`credentialDefinition` は 1.0 Final 形用に残す。
+    vct: session.vct,
+    credentialDefinition: { type: [session.vct] },
+    credentialConfigurationId: deps.finalCredentialRequest
+      ? session.offer.credential_configuration_ids[0]
+      : undefined,
+    ...proof,
+    ...credentialTransportOf(session, deps),
   });
   if (result.status === 'deferred') {
     // 遅延発行（Deferred Endpoint ポーリング）は本スコープ未対応。transaction_id は載せない。
@@ -227,18 +289,7 @@ export async function receivePIDCredential(
 ): Promise<PIDCredential> {
   const resolved = resolveReceiveDeps(deps);
   const raw = await receiveRawCredential(offerURI, resolved, () => PID_VCT, fetchMetadata);
-  const decoded = decodeReceivedCredential(raw);
-  const vct = decoded.vct;
-  if (vct !== PID_VCT) {
-    // vct 不一致は「必須属性の欠落」ではなくスキーマ違反（10001）。`decode.ts` の写像と同じ根拠。
-    throw new VericertsError(ErrorCodes.PID_SCHEMA_INVALID, {
-      context: { reason: 'vct_mismatch' },
-    });
-  }
-  // `vct` は上の比較で `typeof PID_VCT` に絞り込まれている（`PIDCredential.vct` はリテラル型）。
-  const pid: PIDCredential = { vct, claims: decoded.claims as PIDClaims, raw };
-  assertPIDSchemaValid(pid);
-  return pid;
+  return parseReceivedPID(raw);
 }
 
 /**
@@ -282,14 +333,5 @@ export async function receiveEAACredential(
     },
     fetchMetadata,
   );
-  const decoded = decodeReceivedCredential(raw);
-  const vct = decoded.vct;
-  if (!isNonBlankString(vct)) {
-    throw credentialFailure('missing_vct');
-  }
-  // Catalogue 未登録は 10003（`resolveAttestationCatalogue` が投げる）。`schemaUrl` による
-  // JSON Schema 検証は別スコープ。
-  const entry = resolveAttestationCatalogue(source, vct);
-  assertIssuerAllowed(entry, decoded.iss);
-  return { vct, claims: decoded.claims, raw };
+  return parseReceivedEAA(raw, source);
 }

@@ -143,6 +143,8 @@ export interface SdJwtVcOverrides {
   readonly kid?: string;
   /** `exp`（Unix 秒）。省略時は載せない。過去の値を渡すと期限切れの VC になる。 */
   readonly exp?: number;
+  /** `cnf.jwk`（Holder 鍵バインド）。省略時は載せない。 */
+  readonly cnfJwk?: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -164,6 +166,7 @@ export function buildSdJwtVcWith(overrides: SdJwtVcOverrides): string {
     vct: overrides.vct,
     iat: 1_767_000_000,
     ...(overrides.exp === undefined ? {} : { exp: overrides.exp }),
+    ...(overrides.cnfJwk === undefined ? {} : { cnf: { jwk: overrides.cnfJwk } }),
     _sd_alg: 'sha-256',
     _sd: disclosures.map((disclosure) => disclosure.digest),
   };
