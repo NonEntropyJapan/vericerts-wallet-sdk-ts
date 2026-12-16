@@ -16,8 +16,9 @@ export const TRUST_EUDI_ERRORS: ErrorRegistryPart = {
   // vct が (Q)EAA Catalogue に未掲載でスキーマ解決不能。カタログ登録が必要なため再試行不可。
   '10003': { category: 'eudi', retriable: false, message: '(Q)EAA Catalogue 未登録' },
   // Wallet Provider Backend からの WUA 取得失敗（応答エラー / ネットワーク）。要因が一時的なため再試行可能。
-  // 例外: `context.reason: "wallet_attestation_unavailable"`（提示の依存に WUA の組み立て関数が無い）は設定の不足で、
-  // 同じ依存では通らないので `retriable: false` で投げる。
+  // 例外: `context.reason: "wallet_attestation_unavailable"` のうち、提示の依存に WUA の組み立て関数が無い場合
+  // （`presentPID` / `presentEAA`）は設定の不足で、同じ依存では通らないので `retriable: false` で投げる。
+  // Wallet が現行 WUA を保持していない場合（同じ reason。WUA を取得すれば通る）は `retriable: true` のまま。
   '10101': { category: 'eudi', retriable: true, message: 'WUA 取得失敗' },
   // WUA の署名・vct・cnf バインド不一致。再取得が必要なため再試行不可。
   '10102': { category: 'eudi', retriable: false, message: 'WUA 検証失敗' },

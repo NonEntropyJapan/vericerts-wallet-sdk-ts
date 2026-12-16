@@ -262,6 +262,14 @@ async function deliver(
       await submitPlcOperation(did, operation, directory);
       return;
     } catch (error) {
+      // 先の送信が失われたように見えて実は届いていた場合、次の送信は「既に有る」として 4xx（2018）で拒否される。
+      // その拒否は届かなかった証拠ではないので、投げずに最後の解決へ進む（載っていれば成功にする）。
+      const rejectedAfterSend =
+        sent && error instanceof VericertsError && error.code === ErrorCodes.PLC_OPERATION_REJECTED;
+      if (rejectedAfterSend) {
+        lastError = error;
+        break;
+      }
       if (!isDeliveryUnknown(error)) {
         throw sent ? publishedError(error, 'plc_submit_unconfirmed', did, index) : error;
       }

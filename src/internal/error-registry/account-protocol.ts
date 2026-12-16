@@ -200,7 +200,11 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // もう一つの例外: `context.reason` が `selection_out_of_range` / `invalid_selection` / `no_matching_credential`
   // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）と、`missing_raw_credential` /
   // `missing_holder_key_id` / `missing_signer` / `no_stored_credential` / `signer_requires_credential` /
-  // `signer_credential_mismatch`（呼び出し側の入力・依存の不足。`presentPID` / `presentEAA`）は、
+  // `signer_credential_mismatch` / `credential_query_unresolved` / `credential_query_unknown` /
+  // `no_presentation_input` / `multiple_not_allowed` / `transaction_data_unsupported_format` /
+  // `transaction_data_unsupported_in_template` / `transaction_data_credential_unresolved` /
+  // `transaction_data_credential_ids_unmatched`（呼び出し側の入力・依存の不足、または要求と入力の食い違い。
+  // `presentPID` / `presentEAA` / `buildVPToken`）は、
   // 同じ入力で再試行しても通らないので同じく `retriable: false` で投げる。
   '8035': {
     category: 'protocol',

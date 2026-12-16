@@ -495,6 +495,25 @@ describe('createPlcPersona', () => {
       }
     });
 
+    it('失われたと見えた送信が実は届いていて、次の送信が 4xx で拒否されても、載っていれば成功する', async () => {
+      // 1 回目: 載ったが応答が失われる。再送前の解決は（まだ読めず）404。2 回目の POST は「既にある」で 400（2018）。
+      const { deps, directory, input } = await setup({
+        posts: ['delivered-then-fail', 'ok'],
+        hideGets: 1,
+      });
+      const { persona } = await createPlcPersonaWith(deps, input, FAST);
+      expect(directory.posts).toHaveLength(2);
+      expect(persona.method).toBe('plc');
+    });
+
+    it('送信が失われていない拒否（最初の送信が 4xx）は、解決せずにそのまま 2018 で止まる', async () => {
+      const { deps, directory, input } = await setup({ posts: ['status400'] });
+      const error = await failure(createPlcPersonaWith(deps, input, FAST));
+      expect(error.code).toBe(ErrorCodes.PLC_OPERATION_REJECTED);
+      expect(error.context).toEqual({ status: 400 });
+      expect(directory.posts).toHaveLength(1);
+    });
+
     it('最後の送信が届いていれば、諦める前の解決で気づいて成功する', async () => {
       const { deps, directory, input } = await setup({
         posts: ['lost', 'lost', 'delivered-then-fail'],

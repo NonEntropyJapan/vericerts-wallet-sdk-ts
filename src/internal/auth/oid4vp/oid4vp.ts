@@ -191,9 +191,12 @@ function buildVPTokenEntry(
   return issuePresentation(vp, signer, opts);
 }
 
-/** 提示の構成失敗（8035）。理由は固定識別子のみ。 */
+/** 提示の構成失敗（8035、`retriable: false`）。要求と入力が原因で、同じ入力では通らない。理由は固定識別子のみ。 */
 function vpTokenFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
 }
 
 /** DCQL の Credential Query の `id` → `multiple`（own 限定）。 */
