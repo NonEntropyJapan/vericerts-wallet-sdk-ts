@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `retriable` of some presentation failures is now `false` (the error codes and `context.reason` values are unchanged). These fail because of the caller's input or dependencies, so sending the same call again cannot succeed: `8035` with `context.reason` `missing_raw_credential`, `missing_holder_key_id`, `missing_signer`, `no_stored_credential`, `signer_requires_credential` and `signer_credential_mismatch`; `10101` with `wallet_attestation_unavailable` (the presentation dependencies have no WUA builder); `10403` with `consent_log_not_configured` (no log to record the consent in). `8035` `selection_out_of_range` / `invalid_selection` / `no_matching_credential` were already `false`. Send failures (`8035` without these reasons), WUA fetch failures and consent log append failures (`consent_log_append_failed`) stay `retriable: true`. Callers that retried on `error.retriable` no longer retry these.
+
 ### Added
 
 - Error code `2018` `PLC_OPERATION_REJECTED` (category `did`, `retriable: false`): plc.directory rejected a did:plc operation with an HTTP 4xx other than 408 and 429 (bad signature, bad shape, wrong `prev`, ...). `context.status` carries the HTTP status only, never the response body. `submitPlcOperation`, `createPlcPersona` and the other callers of the directory POST now fail with `2018` for such a response and send the operation once; before, every non-2xx was `2003` (`context.reason: 'plc_submit_failed'`) and `createPlcPersona` re-sent a rejected operation up to its attempt limit. 5xx, 408, 429 and network errors still re-send as before and end as `2003` (`plc_submit_failed`, or `plc_submit_unconfirmed` from `createPlcPersona`).

@@ -146,8 +146,12 @@ function assertSignerBindsCredential(
   if (signer === undefined) {
     return;
   }
+  // 渡された入力（signer と credential の組）が原因なので、同じ入力で再試行しても通らない。
   const reject = (reason: string): VericertsError =>
-    new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+    new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+      context: { reason },
+      retriable: false,
+    });
   if (credential === undefined) {
     throw reject('signer_requires_credential');
   }
@@ -376,6 +380,7 @@ export class EudiFacade {
       // 提示対象が特定できない状態で推測しない。理由は固定識別子のみ。
       throw new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
         context: { reason: 'no_stored_credential' },
+        retriable: false,
       });
     }
     return withOid4vpResponseMetrics(this.metrics, async () =>

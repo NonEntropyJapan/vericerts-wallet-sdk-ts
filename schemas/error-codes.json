@@ -1596,7 +1596,7 @@
       "code": "8035",
       "category": "protocol",
       "name": "PRESENTATION_SUBMIT_FAILED",
-      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備で、同じ入力で再試行しても通らないため当該エラーは retriable: false、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
+      "description": "direct_post 送信失敗 / 未対応 response_mode / VP Token 構築・提示対象の不備（context.reason: selection_out_of_range / invalid_selection / no_matching_credential は提示計画・選択の不備、missing_raw_credential / missing_holder_key_id / missing_signer / no_stored_credential / signer_requires_credential / signer_credential_mismatch は呼び出し側の入力・依存の不足で、どれも同じ入力で再試行しても通らないため当該エラーは retriable: false、redirect_uri_unsafe は送信後に受けた redirect_uri が安全でない場合で、送信済みのため当該エラーは retriable: false）",
       "related_apis": [
         "submitPresentation",
         "presentPID",
@@ -1797,7 +1797,7 @@
       "code": "10101",
       "category": "eudi",
       "name": "WUA_FETCH_FAILED",
-      "description": "WUA 取得失敗",
+      "description": "WUA 取得失敗（context.reason: wallet_attestation_unavailable は提示の依存に WUA の組み立て関数が無い設定の不足で、同じ依存では通らないため当該エラーは retriable: false）",
       "related_apis": [
         "obtainWalletAttestation",
         "obtainWalletUnitAttestation",
@@ -2005,7 +2005,7 @@
       "code": "10403",
       "category": "eudi",
       "name": "TRANSACTION_DATA_CONSENT_LOG_FAILED",
-      "description": "Transaction Data 同意ログの記録失敗",
+      "description": "Transaction Data 同意ログの記録失敗（context.reason: consent_log_not_configured は記録先が渡されていない設定の不足で、同じ依存では通らないため当該エラーは retriable: false）",
       "related_apis": [
         "presentPID",
         "presentEAA"

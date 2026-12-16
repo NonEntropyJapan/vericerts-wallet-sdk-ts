@@ -198,8 +198,10 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // 再送しても nonce 消費済みで同じ応答が返るだけなので、投げる側が `retriable: false`（`VericertsErrorOptions`
   // のインスタンス単位の上書き）を渡す。呼び出し側は再試行せず `redirect_uri` に遷移しない。
   // もう一つの例外: `context.reason` が `selection_out_of_range` / `invalid_selection` / `no_matching_credential`
-  // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）は、同じ入力で再試行しても通らないので
-  // 同じく `retriable: false` で投げる。
+  // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）と、`missing_raw_credential` /
+  // `missing_holder_key_id` / `missing_signer` / `no_stored_credential` / `signer_requires_credential` /
+  // `signer_credential_mismatch`（呼び出し側の入力・依存の不足。`presentPID` / `presentEAA`）は、
+  // 同じ入力で再試行しても通らないので同じく `retriable: false` で投げる。
   '8035': {
     category: 'protocol',
     retriable: true,
