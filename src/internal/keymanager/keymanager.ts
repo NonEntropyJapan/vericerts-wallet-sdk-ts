@@ -21,7 +21,12 @@ import type { CredentialSigningKey } from './credential-signer.js';
 import { mnemonicToSeed } from './hd.js';
 import { DEFAULT_KDF, type KdfParams } from './kdf.js';
 import { canonicalizeKdfParams } from './kdf-policy.js';
-import { deriveAndRegister, deriveAndRegisterP256, zeroizeRegistry } from './key-registry.js';
+import {
+  deriveAndRegister,
+  deriveAndRegisterP256,
+  discardRegisteredKeyAtPath,
+  zeroizeRegistry,
+} from './key-registry.js';
 import { credentialSignerFor, signDigestFor, signerFor } from './live-signers.js';
 import type { MnemonicLanguage, WordCount } from './mnemonic.js';
 import { assertValidMnemonic, generateMnemonic as generateMnemonicFn } from './mnemonic.js';
@@ -235,6 +240,19 @@ export class KeyManager {
    */
   async deriveP256Key(path: string): Promise<P256KeyPair> {
     return deriveAndRegisterP256(this.keys, this.masterSeed, path);
+  }
+
+  /**
+   * 導出パスが `path` の登録済みの鍵の秘密鍵をメモリから消去し、レジストリから外す（短命鍵の破棄用。冪等。seed 不要）。
+   *
+   * 以降、その鍵の署名器は `1004` で失効する。**メモリ上の消去だけ**で、seed を持つ者は同じパスから再導出できる
+   * （同じパスを `deriveKey` / `deriveP256Key` すれば鍵が戻る）。再導出されたくない鍵は、呼び出し側がパスを再利用しない
+   * （`wallet/eudi/batch-keys.ts` は連番を進め、戻さない）。
+   *
+   * @param path 破棄する鍵の導出パス（`deriveKey` / `deriveP256Key` が返した鍵ペアの `derivationPath`）。
+   */
+  discardKeyAtPath(path: string): void {
+    discardRegisteredKeyAtPath(this.keys, path);
   }
 
   /**

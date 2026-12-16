@@ -12,7 +12,6 @@ import { base64urlnopad } from '@scure/base';
 import { VericertsError } from '../../../internal/errors.js';
 import { PID_VCT } from '../../../internal/eudi/pid/index.js';
 import { MemoryStorage } from '../../../storage/storage.js';
-import { createWallet } from '../../factory.js';
 import type { Wallet } from '../../types.js';
 import {
   buildSdJwtVc,
@@ -22,10 +21,10 @@ import {
   requestURI,
   type StubFetch,
   submittedVpToken,
-  TEST_MNEMONIC,
   VALID_PID_CLAIMS,
   VERIFIER_CLIENT_ID,
 } from './eudi-fixtures.js';
+import { setupWalletWithWua } from './wua-fixtures.js';
 
 const NONCE = 'n-0S6_WzA2Mj-0123456789';
 const PAYMENT = base64urlnopad.encode(
@@ -60,10 +59,7 @@ async function setup(): Promise<{
 }> {
   const storage = new FlakyStorage();
   const stub = createStub(buildSdJwtVc(PID_VCT, VALID_PID_CLAIMS));
-  const wallet = await createWallet({ storage, eudiFetchImpl: stub.fetchImpl });
-  await wallet.importMnemonic(TEST_MNEMONIC);
-  const persona = await wallet.createPersona();
-  await wallet.setActivePersona(persona.id);
+  const wallet = await setupWalletWithWua({ storage, eudiFetchImpl: stub.fetchImpl });
   await wallet.receivePID(offerURI());
   return { wallet, storage, calls: stub.calls };
 }

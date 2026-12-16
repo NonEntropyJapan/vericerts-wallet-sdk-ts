@@ -33,10 +33,14 @@ import {
   setupWallet,
   VALID_PID_CLAIMS,
 } from './eudi-fixtures.js';
+import { setupWalletWithWua } from './wua-fixtures.js';
 
-/** Catalogue を設定した Wallet（(Q)EAA を受領できる状態）を用意する。 */
+/**
+ * Catalogue を設定した Wallet（(Q)EAA を受領できる状態）を用意する。
+ * 提示は WUA 必須なので、現行 WUA も保持させる（提示が WUA の不在で先に落ちて、検証対象の失敗を隠さないため）。
+ */
 function eaaWallet(sdJwt: string): ReturnType<typeof setupWallet> {
-  return setupWallet({
+  return setupWalletWithWua({
     eudiFetchImpl: createStub(sdJwt).fetchImpl,
     eudiCatalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
   });

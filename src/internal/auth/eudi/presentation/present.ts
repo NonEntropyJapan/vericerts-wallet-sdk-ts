@@ -18,9 +18,12 @@
  * 選定だけである。したがって「要求解析 → VP Token 構成 → 送信 → 提示記録の生成」を単一の
  * ヘルパーへ括り、分岐は選定部分に閉じ込める。
  *
+ * 0. WUA の組み立て関数（`deps.buildWalletAttestation`）があることを、**通信より前に**確かめる。提示は常に WUA 必須で、
+ *    無ければ無添付で続けず `10101` で拒否する。
  * 1. Authorization Request をパースする（`parsePresentationRequest`。直接形式と `request_uri`
  *    参照形式（JAR）の両方を 1 本で扱う。参照形式は取得 + JAR の署名検証を経由する）。
- * 2. `buildVPToken` で選択的開示と Key Binding JWT を構成する。`nonce` / `aud` は要求から
+ * 2. 要求の `client_id` / `nonce` を `aud` / `nonce` として WUA と WUA-PoP を組み立てる（`cnf.jwk` が `signer` と
+ *    不一致なら `10104`。署名・送信の前に止まる）。`buildVPToken` で選択的開示と Key Binding JWT を構成する。`nonce` / `aud` は要求から
  *    バインドされるため、本モジュールがリプレイ防止値を扱うことはない。`dcql_query` を持つ要求は、取り直した
  *    要求に対する提示計画（`planDcqlPresentation`）と呼び出し側の選択（`deps.selection`。無ければ既定）から
  *    提示する保持クレデンシャルを決め、DCQL 形の `vp_token`（Credential Query の `id` をキーとするオブジェクト）
@@ -28,7 +31,8 @@
  * 3. 要求が `transaction_data` を持つときは、同意（`deps.consentedTransactionData`）を `deps.recordTransactionDataConsent`
  *    で Dashboard ログへ記録する。**送信の前**に行い、記録先が無い・記録に失敗したら `10403` で拒否して送らない
  *    （fail-closed）。KB-JWT を作れない提示（`cnf` 不一致など）には同意エントリを残さないため、`buildVPToken` の後に置く。
- * 4. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。
+ * 4. `submitPresentation` で Verifier へ送信する（HTTPS 必須・3xx 不追従は送信側の責務）。WUA は
+ *    `wallet_attestation` として載せる（`direct_post.jwt` では JWE ペイロード内のみ）。
  * 5. Verifier が応答で返した `redirect_uri`（検証済みの値だけ）があれば、注入された `onVerifierRedirect` へ
  *    渡す（HAIP §5.1 same-device フロー。SDK はナビゲーションを持たない。未注入でも提示は成功する）。
  * 6. 送信した vp_token を `VerifiablePresentation` として返す（提示記録）。
@@ -159,6 +163,26 @@ async function sendErrorBestEffort(
   } catch {
     // 送信できなくても、利用者へ返す失敗は元の失敗のまま。
   }
+}
+
+/**
+ * 提示へ WUA を添付する関数を取り出す。提示は常に WUA 必須なので、無ければ無添付で続けず拒否する。
+ *
+ * 関数値の DI なので `nonObjectPrototypeProperty` で読み、呼び出し側が `this` を失わないよう取り出し元へ束縛する。
+ *
+ * @throws 関数が渡されていない場合（VericertsError、code `10101`、`reason: "wallet_attestation_unavailable"`、再試行可）。
+ */
+function requireWalletAttestationBuilder(deps: PresentDeps): PresentDeps['buildWalletAttestation'] {
+  const build = nonObjectPrototypeProperty<PresentDeps['buildWalletAttestation']>(
+    deps,
+    'buildWalletAttestation',
+  );
+  if (typeof build !== 'function') {
+    throw new VericertsError(ErrorCodes.WUA_FETCH_FAILED, {
+      context: { reason: 'wallet_attestation_unavailable' },
+    });
+  }
+  return build.bind(deps);
 }
 
 /** 1 クレデンシャル分の提示対象（生 SD-JWT と開示するクレーム名）。 */
@@ -331,8 +355,10 @@ function hasSelectionEntries(selection: unknown): boolean {
  *         `access_denied` を返してから投げる）、
  *         signer 欠落・送信失敗・`dcql_query` を満たせない / 範囲外の選択（署名・送信の前）・
  *         安全でない `redirect_uri`（`8035`。後者は送信済み）、応答暗号化パラメータ解決失敗（`8036`）/
- *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）の
- *         場合（VericertsError）。
+ *         JWE 構築失敗（`8037`）、同意照合の失敗（`10402`）、同意ログの記録先なし・記録失敗（`10403`。送信前）、
+ *         WUA の組み立て関数が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が署名鍵と不一致、または PoP の入力（`cnf.jwk` /
+ *         `aud` / `nonce` / WUA の `sub`）を取れない場合（`10104`。署名・送信の前）の場合（VericertsError）。WUA-PoP の署名演算の
+ *         失敗は `1020`（同じく署名・送信の前）。
  */
 async function presentSources(
   requestURI: string,
@@ -343,6 +369,7 @@ async function presentSources(
   if (typeof signer !== 'object' || signer === null) {
     throw presentationFailure('missing_signer');
   }
+  const buildWalletAttestation = requireWalletAttestationBuilder(deps);
   const holder = deriveHolder(signer);
   const requestOptions = presentationRequestOptions(deps);
   const fetchImpl = ownProperty<SubmitFetchLike>(requestOptions, 'fetchImpl');
@@ -391,6 +418,12 @@ async function presentSources(
       context: { reason: 'transaction_data_consent_required' },
     });
   }
+  // WUA-PoP は Verifier 向け（`aud` = 要求の `client_id`、`nonce` = 要求の `nonce`）。KB-JWT の署名より前に作り、
+  // `cnf.jwk` 不一致などで作れないときは（`10104`）署名も送信もしない。
+  const walletAttestation = buildWalletAttestation(
+    ownProperty<string>(request, 'clientId') as string,
+    ownProperty<string>(request, 'nonce') as string,
+  );
   let vpToken: ReturnType<typeof buildVPToken>;
   try {
     vpToken = buildVPToken(request, presentationInputs(request, sources, signer, deps));
@@ -406,7 +439,7 @@ async function presentSources(
   await recordConsentBeforeSubmit(request, deps);
   // `fetchImpl` は値が undefined でも own プロパティとして載せる（下流の DI 解決が
   // このリテラルのプロトタイプ鎖を辿って汚染値を掴まないようにするため）。
-  const submitted = await submitPresentation(request, vpToken, { fetchImpl });
+  const submitted = await submitPresentation(request, vpToken, { fetchImpl, walletAttestation });
   // `redirect_uri` は own 限定で読む（結果は素のオブジェクトで、継承値を掴むと汚染値へ遷移させられる）。
   // 通知は関数値の DI なので `nonObjectPrototypeProperty` で読み、取り出し元をレシーバとして呼ぶ。
   const redirectUri = ownProperty<string>(submitted, 'redirectUri');
@@ -439,8 +472,9 @@ async function presentSources(
  * @param deps 署名鍵と送信シーム。
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。`request_uri` 参照形式では取得失敗・署名検証失敗・
- *         `deps.jarTrust` 未指定を含む）、`raw` 欠落・signer 欠落・送信失敗（`8035`）の場合
- *         （VericertsError）。
+ *         `deps.jarTrust` 未指定を含む）、`raw` 欠落・signer 欠落・送信失敗（`8035`）、
+ *         `deps.buildWalletAttestation` が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が署名鍵と不一致の場合
+ *         （`10104`。署名・送信の前）の場合（VericertsError）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
@@ -489,7 +523,8 @@ function allClaimNames(credential: EAACredential): readonly string[] {
  * @returns 送信した vp_token を保持する `VerifiablePresentation`。
  * @throws 要求解析失敗（code `8030`。`request_uri` 参照形式では取得失敗・署名検証失敗・
  *         `deps.jarTrust` 未指定を含む）、該当 Credential なし・`raw` 欠落・signer 欠落・
- *         送信失敗（`8035`）の場合（VericertsError）。
+ *         送信失敗（`8035`）、`deps.buildWalletAttestation` が無い場合（`10101`。通信前）、WUA の `cnf.jwk` が
+ *         署名鍵と不一致の場合（`10104`。署名・送信の前）の場合（VericertsError）。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */

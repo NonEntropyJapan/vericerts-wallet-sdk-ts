@@ -22,6 +22,7 @@ import {
   RESPONSE_URI,
   submittedVpToken,
   VERIFIER_CLIENT_ID,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 const NONCE = 'n-0S6_WzA2Mj-0123456789';
@@ -102,7 +103,12 @@ function depsWith(
   fetchImpl: PresentDeps['fetchImpl'],
   extra: Partial<PresentDeps> & { consentedTransactionData?: readonly string[] },
 ): PresentDeps {
-  return { signer: holderSigner(), fetchImpl, ...extra };
+  return {
+    signer: holderSigner(),
+    buildWalletAttestation: walletAttestationBuilder(),
+    fetchImpl,
+    ...extra,
+  };
 }
 
 describe('transaction_data の同意ログ記録（送信前・fail-closed）', () => {
@@ -152,6 +158,7 @@ describe('transaction_data の同意ログ記録（送信前・fail-closed）', 
     const stub = createSubmitStub();
     await presentEAACredential(requestURI([PAYMENT]), EAA_VCT, [eaaCredential()], {
       signer: holderSigner(),
+      buildWalletAttestation: walletAttestationBuilder(),
       fetchImpl: (url, init) => {
         events.push('submit');
         return stub.fetchImpl(url, init);

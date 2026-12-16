@@ -23,6 +23,9 @@ const FEDERATION_TRUST_ANCHOR: NonNullable<JarTrustOptions['federationTrustAncho
 function deps(jarTrust: PresentDeps['jarTrust']): PresentDeps {
   return {
     signer: { publicKeyJwk: {} } as unknown as PresentDeps['signer'],
+    buildWalletAttestation: () => {
+      throw new Error('not used: presentationRequestOptions は WUA を組み立てない');
+    },
     jarTrust,
   };
 }

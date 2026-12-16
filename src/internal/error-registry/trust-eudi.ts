@@ -27,6 +27,8 @@ export const TRUST_EUDI_ERRORS: ErrorRegistryPart = {
   '10402': { category: 'eudi', retriable: false, message: 'Transaction Data ハッシュ不一致' },
   // 同意済み transaction_data の同意ログ（Dashboard ログ）を記録できず、提示を送らずに拒否（fail-closed）。一時的な storage 障害は再試行で直り得るため再試行可能。
   '10403': { category: 'eudi', retriable: true, message: 'Transaction Data 同意ログの記録失敗' },
+  // consumeBatchCredential で有効な（未使用かつ未期限切れの）Batch VC が無い。補充（requestBatchIssuance）が必要なため再試行不可。10020 は予約のまま使わない。
+  '10401': { category: 'eudi', retriable: false, message: 'Batch プール枯渇' },
   // Pseudonym（10010 バインド不一致 / 10201 RP 識別子不正 / 10202 HKDF 鍵派生失敗）。いずれも再派生・入力確認が必要なため再試行不可。
   '10010': { category: 'eudi', retriable: false, message: 'Pseudonym Attestation バインド不一致' },
   '10201': { category: 'eudi', retriable: false, message: 'RP 識別子不正' },

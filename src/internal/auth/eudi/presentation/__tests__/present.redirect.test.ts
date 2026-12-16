@@ -21,6 +21,7 @@ import {
   holderSigner,
   pidCredential,
   presentDeps,
+  walletAttestationBuilder,
 } from './presentation-fixtures.js';
 
 const REDIRECT = 'https://verifier.example.com/done?session=abc';
@@ -137,6 +138,7 @@ describe('presentPIDCredential: onVerifierRedirect', () => {
     const { fetchImpl } = respondingFetch({ redirect_uri: REDIRECT });
     class Host {
       readonly signer = holderSigner();
+      readonly buildWalletAttestation = walletAttestationBuilder();
       readonly fetchImpl = fetchImpl;
       readonly seen: string[] = [];
       onVerifierRedirect(uri: string): void {

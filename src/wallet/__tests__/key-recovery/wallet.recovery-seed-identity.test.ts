@@ -236,12 +236,18 @@ describe('seed 差し替えで EudiFacade のメモリ保持 Credential を破�
   });
 
   it.each(seedReplacements)('%s: 旧 (Q)EAA を提示しない', async (_name, replace) => {
-    const stub = createStub(buildSdJwtVc(EAA_VCT, EAA_CLAIMS));
+    const now = nowSeconds();
+    const jwt = makeWuaJwt(PROVIDER_KEY, { iat: now - 60, exp: now + 3_600 });
+    const stub = createStub(
+      buildSdJwtVc(EAA_VCT, EAA_CLAIMS),
+      wuaRoutes(() => jwt),
+    );
     const wallet = await createWallet({
       storage: new MemoryStorage(),
       kdf: MIN_ARGON2ID,
       eudiFetchImpl: stub.fetchImpl,
       eudiCatalogue: createRecordCatalogueSource({ [EAA_VCT]: CATALOGUE_ENTRY }),
+      walletProviderJwk: PROVIDER_JWK,
     });
     await wallet.importMnemonic(MNEMONIC_A);
     const persona = await wallet.createPersona({ index: 0 });
@@ -251,6 +257,8 @@ describe('seed 差し替えで EudiFacade のメモリ保持 Credential を破�
     await replace(wallet);
     // 掃除でアクティブペルソナも消えるため、提示依存の解決（2005）に阻まれないよう作り直す。
     await wallet.setActivePersona((await wallet.createPersona({ index: 0 })).id);
+    // 提示は WUA 必須（掃除で WUA も消える）。WUA の不在（10101）に阻まれず「旧 EAA が無い」ことを見るため取り直す。
+    await wallet.obtainWalletAttestation(WUA_ENDPOINT);
 
     expect(await codeOf(() => wallet.presentEAA(requestURI(), EAA_VCT))).toBe('8035');
   });

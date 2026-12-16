@@ -25,6 +25,15 @@ import type {
   PIDReceiveOptions,
 } from '../../internal/eudi/pid/index.js';
 import type { WalletUnitAttestation, WuaPopOptions } from '../../internal/eudi/wua/index.js';
+import type {
+  BatchIssuanceOptions,
+  BatchIssuanceResult,
+  BatchPoolStatus,
+  BatchPoolStatusOptions,
+  BatchPurgeResult,
+  ConsumeBatchOptions,
+  ConsumedBatchCredential,
+} from './batch-ports.js';
 
 /**
  * PID と (Q)EAA の受領・提示、および Wallet Unit Attestation の取得・利用を扱う。
@@ -79,7 +88,7 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param disclosedClaims 開示する PID 属性名（同意取得済みの範囲）。
-   * @param opts 提示する PID Credential を明示する場合に `credential` で指定する。要求が `transaction_data` を持つ場合は、
+   * @param opts 提示する PID Credential を明示する場合に `credential` で指定する（`consumeBatchCredential` が返した VC は、その `signer` を `signer` に一緒に渡す。`signer` だけの指定は `8035`）。要求が `transaction_data` を持つ場合は、
    *        同意画面で承認した値を `consentedTransactionData` に渡す（無ければ `10402`）。渡すと、署名後・送信前に同意を
    *        Dashboard ログへ署名付きで記録し、記録できなければ送らずに `10403`。同意 UI は呼び出し側の責務。same-device フローでは
    *        `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）への遷移を行う関数を渡す
@@ -162,7 +171,8 @@ export interface EudiApi {
    *
    * @param requestURI OID4VP Authorization Request URI。
    * @param vctFilter 提示対象の VC Type URI。
-   * @param opts 要求が `transaction_data` を持つ場合は、同意画面で承認した値を `consentedTransactionData` に渡す
+   * @param opts `credential` を渡すと保持中の (Q)EAA ではなくその 1 枚だけを提示候補にする（`consumeBatchCredential` が返した VC は
+   *        `signer` と一緒に渡す。`signer` だけの指定は `8035`）。要求が `transaction_data` を持つ場合は、同意画面で承認した値を `consentedTransactionData` に渡す
    *        （`presentPID` と同じ。無ければ `10402`、記録できなければ送らずに `10403`）。
    *        same-device フローでは `onVerifierRedirect` に、Verifier が応答で返した `redirect_uri`（検証済み）
    *        への遷移を行う関数を渡す（SDK はナビゲーションを持たない。未指定でも提示は成功する）。`dcql_query` の
@@ -243,4 +253,75 @@ export interface EudiApi {
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */
   refreshWalletAttestation(refreshedJwt: string): WalletUnitAttestation;
+  /**
+   * Credential Offer から短命 VC を **1 つの OID4VCI セッションで複数枚**発行し、Batch プールへ追加する。
+   *
+   * VC は 1 枚ごとに異なる短命鍵（`cnf.jwk`）にバインドされ、提示のたびに 1 枚だけ消費する（`consumeBatchCredential`。
+   * ARF の Unlinkability）。Pre-Authorized Code Flow のみ。送り方は `credentialRequestVersion` の切替と同じ
+   * （旧 Draft 形 `vct` + `proofs.jwt` / 1.0 形 `credential_configuration_id` + `proofs.jwt`）。
+   *
+   * **全か無か**: Issuer が Batch 非対応（`batch_credential_issuance.batch_size` なし）・上限超過・応答の件数不一致・
+   * いずれかの VC の Issuer 署名 / PID Rulebook / Catalogue / `cnf.jwk`（送った proof の鍵との対応）の検査失敗なら、
+   * プールへ何も入れず、生成した短命鍵を破棄して失敗にする。**単一発行へは縮退しない**。
+   * 例外は受領時の**期限切れ**だけ（D7）: 上の検査がすべて通ったうえで、すでに期限切れの VC があれば、その VC だけを
+   * プールへ入れず（対応する短命鍵は破棄）、期限内の VC を追加する。外した枚数と VC は結果の `expiredCount` / `expired`
+   * で返す。**全件が期限切れなら** `8020`（`context.reason: batch_credential_expired`）で失敗にする。
+   * 各 VC は `receivePID` / `receiveEAA` と同じ検査を受ける（受領した VC の `vct` が PID なら PID、それ以外は (Q)EAA として）。
+   * 受領した VC は `exp` を持たなければならない（短命 VC。プールの期限管理に使う）。短命鍵は Issuer が Batch を送れると分かってから
+   * （Token Request の前に）作るので、非対応・上限超過のときは鍵を作らない。
+   *
+   * @param offerURI `openid-credential-offer://` 形式の Credential Offer URI。
+   * @param opts 発行個数 `count`（2 以上。既定は `min(10, Issuer の batch_size)`）・`credentialRequestVersion`・`verifyReceived` など
+   *        （`BatchIssuanceOptions`）。
+   * @returns 追加した VC の `vct` と個数（`count`）、期限切れで外した枚数（`expiredCount`）と外した VC（`expired`:
+   *          応答の位置 `index`・`vc`・`expiresAt`）。
+   * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、
+   *         Issuer 署名不一致（`3010`）、Token Request 失敗（`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・
+   *         `cnf.jwk` 不一致・`exp` 欠落・全件が失効済み（`batch_credential_expired`）・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、
+   *         PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
+   *
+   * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
+   */
+  requestBatchIssuance(offerURI: string, opts?: BatchIssuanceOptions): Promise<BatchIssuanceResult>;
+  /**
+   * Batch プールから `vct` の VC を 1 枚消費し、**VC とその `cnf` 鍵の signer をセットで**返す。
+   *
+   * 最も早く期限が来る未使用の VC を選び、消費済みとして記録する（復元・signer 解決に失敗した VC は消費せず次の候補へ進む）。`presentPID` / `presentEAA` には
+   * `{ credential, signer }` をそのまま渡す。**消費済みの VC は提示に失敗しても戻らない**（同一 VC を複数 RP へ見せない）。
+   *
+   * @param vct 消費する VC Type（PID は `urn:eudi:pid:1`）。
+   * @param opts 消費先 RP の識別子 `rp`（監査用。省略可）・`minValidityMs`（残り有効期間がこれ未満の VC を選ばない）。
+   * @throws 有効な（未使用かつ未期限切れの）VC が無い場合（VericertsError、code `10401`。補充は新しい Offer で `requestBatchIssuance`。
+   *         `10020` は予約のまま使わない）、全候補で短命鍵を解決できない・VC を復元できない場合（最後の失敗）、`vct` / `rp` が
+   *         文字列でない場合（`8020`、`invalid_batch_argument`）。
+   *
+   * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
+   */
+  consumeBatchCredential(vct: string, opts?: ConsumeBatchOptions): Promise<ConsumedBatchCredential>;
+  /**
+   * `vct` のプールの残量（有効な未使用 VC の数）と補充の判定（`shouldRefill` / `requestCount` / `depleted` /
+   * バックオフの残り時間）を返す。
+   *
+   * SDK は判定を返すだけで、補充は起動しない（`refresh_token` 経路が無いので、補充は新しい Credential Offer で
+   * `requestBatchIssuance` を呼ぶ。起動は呼び出し側）。バックオフの材料（連続失敗回数・前回試行時刻）は SDK が持たないので
+   * `opts` で渡す。
+   *
+   * @param vct 対象の VC Type。
+   * @param opts `consecutiveFailures` / `lastAttemptAt` / `config`。
+   * @throws `vct` が文字列でない場合・保管先の `list` が配列を返さない場合（code `8020`、`invalid_batch_argument` /
+   *         `invalid_batch_pool`）。破損したレコードは読み飛ばす。
+   *
+   * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
+   */
+  getBatchPoolStatus(vct: string, opts?: BatchPoolStatusOptions): Promise<BatchPoolStatus>;
+  /**
+   * 期限切れ（`exp` を過ぎた）VC を全 VC Type のプールから削除し、その短命鍵を破棄する。
+   *
+   * 鍵を破棄できなかった VC はプールに残す（次回のパージで再試行できる）。破棄できた分を削除してから、最初の失敗を投げる。
+   *
+   * @returns 削除した件数。
+   *
+   * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
+   */
+  purgeExpiredBatchCredentials(): Promise<BatchPurgeResult>;
 }

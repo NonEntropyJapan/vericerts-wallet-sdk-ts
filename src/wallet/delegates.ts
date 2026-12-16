@@ -119,4 +119,12 @@ export abstract class WalletFacadeDelegates {
     this.eudi.buildWuaProofOfPossession(opts);
   readonly refreshWalletAttestation: Wallet['refreshWalletAttestation'] = (refreshedJwt) =>
     this.eudi.refreshWalletAttestation(refreshedJwt);
+  readonly requestBatchIssuance: Wallet['requestBatchIssuance'] = (offerURI, opts) =>
+    this.eudi.requestBatchIssuance(offerURI, opts);
+  readonly consumeBatchCredential: Wallet['consumeBatchCredential'] = (vct, opts) =>
+    this.eudi.consumeBatchCredential(vct, opts);
+  readonly getBatchPoolStatus: Wallet['getBatchPoolStatus'] = (vct, opts) =>
+    this.eudi.getBatchPoolStatus(vct, opts);
+  readonly purgeExpiredBatchCredentials: Wallet['purgeExpiredBatchCredentials'] = () =>
+    this.eudi.purgeExpiredBatchCredentials();
 }
