@@ -90,6 +90,8 @@ test('a blocked plan cannot skip normal validation or supply release evidence', 
     );
   }
   expect(jobs['ci-bun'].needs).toEqual(['verify', 'ci-bun-build']);
+  expect(jobs['ci-node-24-7-interop'].needs).toEqual(['verify', 'ci-bun-build']);
+  expect(jobs['ci-node-24-7-interop'].if).toBe(jobs['ci-bun'].if);
   expect(jobs['ci-bun'].if).toBe(
     expression(
       "!cancelled() && needs.verify.result == 'success' && needs.ci-bun-build.result == 'success'",
@@ -106,6 +108,7 @@ test('a blocked plan cannot skip normal validation or supply release evidence', 
     'ci-bun-build',
     'ci-node-20-lts',
     'ci-node-22',
+    'ci-node-24-7-interop',
   ]);
   for (const job of ['ci-bun', 'continuous-artifact']) {
     expect(jobs[job].env?.SDK_CONTINUOUS_PLAN).toBe(

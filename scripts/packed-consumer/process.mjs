@@ -80,7 +80,6 @@ export function run(command, args, cwd, extraEnv = {}, { timeout = 600_000 } = {
 export const installArgs = [
   'install',
   '--ignore-scripts',
-  '--legacy-peer-deps',
   '--no-audit',
   '--no-fund',
   '--workspaces=false',

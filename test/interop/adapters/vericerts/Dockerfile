@@ -5,7 +5,7 @@ COPY package.json ./
 COPY artifact ./artifact
 COPY test/interop/install-live-artifact.mjs ./test/interop/install-live-artifact.mjs
 # ethers is an optional peer of the SDK; the ESM main and ./identity entries need it, so install the range the tarball declares.
-RUN artifact="$(node test/interop/install-live-artifact.mjs)" && ethers="ethers@$(tar -xzOf "$artifact" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).peerDependencies.ethers')" && npm install --ignore-scripts --legacy-peer-deps --no-audit --no-fund --workspaces=false "$artifact" "$ethers"
+RUN artifact="$(node test/interop/install-live-artifact.mjs)" && ethers="ethers@$(tar -xzOf "$artifact" package/package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).peerDependencies.ethers')" && npm install --ignore-scripts --no-audit --no-fund --workspaces=false "$artifact" "$ethers"
 
 FROM oven/bun:1-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4
 WORKDIR /app

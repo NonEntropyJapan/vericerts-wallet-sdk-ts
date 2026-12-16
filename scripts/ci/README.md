@@ -143,13 +143,16 @@ a test file.
 ## Workflow template
 
 `.github/workflows/ci.yml` is the portable SDK-root CI template. It uses hosted
-runners and read-only permissions. Its five SDK jobs feed a candidate aggregate;
+runners and read-only permissions. Its six SDK jobs feed a candidate aggregate;
 other repositories' build jobs are not prerequisites. After the projected SDK
 install, `node scripts/ci/prepared.mjs browser` installs Chromium using the SDK's
 locked browser fixture and records `PLAYWRIGHT_BROWSERS_PATH` for the CI producer.
 The producer checks one tarball sequentially with Node 24, Bun, both browser peer
 modes, Node 20.19.0 and Node 22, then runs the guarded npm publish dry-run. Dedicated
-Node jobs additionally preserve the source type/build/dist contracts.
+Node jobs additionally preserve the source type/build/dist contracts. The
+`SDK (Node 24.7.0 Package Interop)` job repeats the source suite and the package
+Interop on that exact Node (an older 24.x inside the `engines` range that reports
+no `classname` for Node test results) and is part of the candidate gate.
 
 The candidate's schema v2 receipt requires `committed-projection` origin and
 records `publicRevision: null`. Workflow uploads retain validation artifacts in
@@ -245,7 +248,7 @@ If planning fails or produces no complete plan, the ordinary checks use the
 unprojected source and the continuous receipt, artifact and readback are skipped.
 The continuous audit and archive live in a separate job. Their failure is
 retained on the workflow and does not change the ordinary candidate job.
-For a failed branch run, SDK Artifact Check requires all seven ordinary
+For a failed branch run, SDK Artifact Check requires all eight ordinary
 jobs and the ordinary aggregate/receipt/upload steps to have succeeded in
 the same completed attempt. It reports the actual failed release jobs, and
 matches the ordinary archive to that upload and to the tarball receipt.

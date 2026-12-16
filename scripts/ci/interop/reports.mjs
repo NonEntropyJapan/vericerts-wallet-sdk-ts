@@ -87,12 +87,36 @@ function assertNodeSummary(data, totals, source) {
   }
 }
 
+// Node before 24.24 (for example 24.7.0) omits `classname` from test:pass. Node reports
+// a result after all its children, so the nearest later result one level up is the parent.
+// Ancestor names joined with '.' are the `classname` newer Nodes report ('' at top level),
+// which keeps the case key identical on every Node. Without the parents the key cannot be
+// built, and an empty string would not be a real identity, so fail with the cause.
+function fillMissingClassnames(results) {
+  const parentByFile = new Map();
+  for (let i = results.length - 1; i >= 0; i--) {
+    const { file, name, nesting, row } = results[i];
+    const nearest = parentByFile.get(file) ?? [];
+    if (row && row.classname === undefined) {
+      const ancestors = Array.from({ length: nesting }, (_, level) => nearest[level]);
+      assert.ok(
+        ancestors.every((ancestor) => ancestor !== undefined),
+        `Cannot build the Interop classname of "${name}" in ${file}: Node ${process.versions.node} reported no classname and the parent suite result is missing`,
+      );
+      row.classname = ancestors.join('.');
+    }
+    nearest[nesting] = name;
+    parentByFile.set(file, nearest);
+  }
+}
+
 function readNodeReport(events, tap, normalizeFile, targets) {
   const lines = events.split(/\r?\n/);
   assert.ok(lines.pop() === '' && lines.length > 0, 'Incomplete Node JSONL event stream');
   const perFile = new Map(targets.map((file) => [file, { tests: 0, suites: 0, topLevel: 0 }]));
   const summaries = new Map();
   const cases = [];
+  const results = [];
   let global;
 
   for (const line of lines) {
@@ -122,23 +146,27 @@ function readNodeReport(events, tap, normalizeFile, targets) {
     assert.ok(!summaries.has(file), `Node JSONL result after file summary: ${file}`);
     const totals = perFile.get(file);
     if (nesting === 0) totals.topLevel++;
+    let row;
     if (details?.type === 'suite') {
       totals.suites++;
     } else {
       assert.equal(details?.type, 'test', `Unknown Node JSONL result type: ${name}`);
       totals.tests++;
-      cases.push({
+      row = {
         file,
-        classname: data.classname ?? details.classname ?? '',
+        classname: data.classname ?? details.classname,
         name,
         runtime: 'node',
         status: 'passed',
         ...(Number.isSafeInteger(sourceLine) && sourceLine > 0 ? { sourceLine } : {}),
-      });
+      };
+      cases.push(row);
     }
+    results.push({ file, name, nesting, row });
   }
 
   assert.ok(global, 'Missing global Node JSONL summary');
+  fillMissingClassnames(results);
   requireExpectedFiles(targets, summaries.keys());
   const totals = { tests: 0, suites: 0, topLevel: 0 };
   for (const [file, counts] of perFile) {

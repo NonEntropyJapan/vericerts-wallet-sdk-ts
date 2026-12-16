@@ -50,15 +50,7 @@ test('Chromium preparation uses the locked fixture CLI and exports its fresh wor
     });
 
     expect(calls).toEqual([
-      [
-        'npm',
-        'ci',
-        '--ignore-scripts',
-        '--legacy-peer-deps',
-        '--no-audit',
-        '--no-fund',
-        '--workspaces=false',
-      ],
+      ['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--workspaces=false'],
       [process.execPath, cli, 'install', 'chromium'],
     ]);
     expect(browserCache).toBe(browsers);

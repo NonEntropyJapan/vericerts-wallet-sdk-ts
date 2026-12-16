@@ -144,6 +144,7 @@ test('only independently successful ordinary evidence is readable from a release
     'SDK (Bun build)',
     'SDK (Node 20 LTS)',
     'SDK (Node 22)',
+    'SDK (Node 24.7.0 Package Interop)',
     'SDK (validated candidate)',
   ];
   const release = [

@@ -31,18 +31,7 @@ export function checkBrowser(root, tarball, pkg, tooling) {
   ]) {
     copyFileSync(join(fixture, file), join(consumer, file));
   }
-  run(
-    'npm',
-    [
-      'ci',
-      '--ignore-scripts',
-      '--legacy-peer-deps',
-      '--no-audit',
-      '--no-fund',
-      '--workspaces=false',
-    ],
-    consumer,
-  );
+  run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund', '--workspaces=false'], consumer);
   // The browser bundle resolves `ethers` (optional peer) from the consumer.
   const ethers = `ethers@${pkg.peerDependencies.ethers}`;
   run('npm', [...installArgs, '--no-save', tarball, ethers], consumer);
