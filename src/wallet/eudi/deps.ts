@@ -191,8 +191,9 @@ export async function buildPresentDeps(
   currentWua: WalletUnitAttestation | null,
   call: PresentCallOptions = {},
 ): Promise<PresentDeps> {
-  // 同意ログの署名は常にアクティブペルソナ（Dashboard ログの検証鍵は 1 つ）。KB-JWT の署名鍵だけを上書きできる
-  // （Batch の短命鍵。`call.signer` は VC とセットで `consumeBatchCredential` が返したもの）。
+  // 同意ログと WUA-PoP の署名は常にアクティブペルソナ（Dashboard ログの検証鍵は 1 つ。WUA の `cnf.jwk` もペルソナの
+  // 署名鍵にバインドされる）。KB-JWT の署名鍵だけを上書きできる（Batch の短命鍵。`call.signer` は VC とセットで
+  // `consumeBatchCredential` が返したもの）。短命鍵で WUA-PoP を作ると `cnf.jwk` 不一致（`10104`）で必ず拒否される。
   const { signer: personaSigner } = await resolveActiveHolder(
     ctx.personas,
     ctx.keymanager,
@@ -214,7 +215,7 @@ export async function buildPresentDeps(
   );
   return {
     signer,
-    buildWalletAttestation: attestationBuilder(signer, currentWua),
+    buildWalletAttestation: attestationBuilder(personaSigner, currentWua),
     fetchImpl: nonObjectPrototypeProperty<EudiDepsContext['fetchImpl']>(ctx, 'fetchImpl'),
     jarTrust: jarTrustOf(ownProperty<EudiDepsContext['rpTrustAnchors']>(ctx, 'rpTrustAnchors')),
     // 未指定ならキー自体を生やさない（`undefined` を載せると継承値との区別が消える）。`call` は

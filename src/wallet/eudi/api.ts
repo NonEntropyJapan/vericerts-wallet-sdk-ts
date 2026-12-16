@@ -303,7 +303,8 @@ export interface EudiApi {
    *
    * @param vct 対象の VC Type。
    * @param opts `consecutiveFailures` / `lastAttemptAt` / `config`。
-   * @throws プールの保管先のレコードが破損している場合（code `6005`）。
+   * @throws `vct` が文字列でない場合・保管先の `list` が配列を返さない場合（code `8020`、`invalid_batch_argument` /
+   *         `invalid_batch_pool`）。破損したレコードは読み飛ばす。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */

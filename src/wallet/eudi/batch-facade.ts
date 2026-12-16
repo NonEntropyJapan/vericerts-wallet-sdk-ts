@@ -197,7 +197,7 @@ export class BatchFacade {
    * @throws 有効な VC が無い（枯渇。`10401`）、候補が全て復元・signer 解決に失敗した（最後の失敗）、
    *         `vct` / `rp` が文字列でない（`8020`、`invalid_batch_argument`）場合。
    */
-  consumeBatchCredential(
+  async consumeBatchCredential(
     vct: string,
     opts?: ConsumeBatchOptions,
   ): Promise<ConsumedBatchCredential> {

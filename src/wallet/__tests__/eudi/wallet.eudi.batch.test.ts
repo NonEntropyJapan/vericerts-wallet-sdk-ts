@@ -49,6 +49,7 @@ import {
   TOKEN_URL,
   VALID_PID_CLAIMS,
 } from './eudi-fixtures.js';
+import { setupWalletWithWua } from './wua-fixtures.js';
 
 /** 鍵供給元・プールを包み、生成・破棄を記録する（既定実装へ委譲）。 */
 class SpyKeys implements BatchKeyProvider {
@@ -93,10 +94,8 @@ interface Harness extends DefaultHarness {
 async function harness(stubOptions: BatchStubOptions = {}): Promise<DefaultHarness> {
   const storage = new MemoryStorage();
   const stub = createBatchStub(stubOptions);
-  const wallet = await createWallet({ storage, eudiFetchImpl: stub.fetchImpl });
-  await wallet.importMnemonic(TEST_MNEMONIC);
-  const persona = await wallet.createPersona();
-  await wallet.setActivePersona(persona.id);
+  // 提示は WUA 必須（#20）。WUA を保持した Wallet にして、既定のプール・鍵供給元で提示まで通す。
+  const wallet = await setupWalletWithWua({ storage, eudiFetchImpl: stub.fetchImpl });
   return { wallet, stub, pool: new StorageBatchPool(storage) };
 }
 
@@ -120,16 +119,13 @@ async function injected(
   await keymanager.importMnemonic(TEST_MNEMONIC);
   const keys = new SpyKeys(new KeyManagerBatchKeys(keymanager, storage));
   const pool = new StorageBatchPool(storage);
-  const wallet = await createWallet({
+  const wallet = await setupWalletWithWua({
     storage,
     eudiFetchImpl: stub.fetchImpl,
     batchPool: overrides.wrapPool === undefined ? pool : overrides.wrapPool(pool),
     batchKeys: overrides.wrapKeys === undefined ? keys : overrides.wrapKeys(keys),
     ...(overrides.catalogue === undefined ? {} : { eudiCatalogue: overrides.catalogue }),
   });
-  await wallet.importMnemonic(TEST_MNEMONIC);
-  const persona = await wallet.createPersona();
-  await wallet.setActivePersona(persona.id);
   return { wallet, stub, pool, keys };
 }
 
@@ -668,6 +664,15 @@ describe('consume / status / purge: 注入されたプール・鍵供給元の�
     }
     expect((await pool.list()).every((entry) => !entry.used)).toBe(true);
     expect((await wallet.getBatchPoolStatus(PID_VCT)).available).toBe(2);
+  });
+
+  it('引数不正でも consumeBatchCredential は同期に投げず、reject された Promise を返す', async () => {
+    const { wallet } = await injected();
+
+    const pending = wallet.consumeBatchCredential(5 as unknown as string);
+
+    expect(pending).toBeInstanceOf(Promise);
+    await expect(pending).rejects.toMatchObject({ code: '8020' });
   });
 
   it('壊れたレコードが混ざっても、他の VC の消費・状態・パージは動く', async () => {
