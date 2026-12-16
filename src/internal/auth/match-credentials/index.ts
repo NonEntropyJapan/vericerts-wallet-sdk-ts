@@ -25,6 +25,19 @@ import type { PresentationRequest } from '../request.js';
  * 伴う）を VP の `audience` / `nonce` 抽出にも使うため、解析済みの `request` を受け取る本関数へ分離
  * することで要求解析を 1 回に抑える（2 回解析すると通信・暗号検証が二重に走る）。
  *
+ * **`trusted_authorities`（`aki`）を含む要件には、どの保有 VC も一致しない（一致なし）。** `aki` の値は保持 VC の
+ * 原本（コンパクト JWS / SD-JWT の Issuer-signed JWT）の JOSE ヘッダ `x5c` から取り出すが、本関数の
+ * `heldCredentials`（`VerifiableCredential[]`）は原本を持たない。そのため `toQueryableFromVc` へ `raw` を渡せず、
+ * `QueryableCredential.authorityKeyIds` が空になって、`aki` 条件には一致しない（条件を黙って無視して通さない。
+ * fail-closed）。公開シグネチャは変えず、原本つきの入力を受ける API も足さない。原本を渡して `aki` を評価するには、
+ * 呼び出し側が `toQueryableFromVc(vc, format, raw)` で正規化し、`findMatchingCredentialIndexes` /
+ * `planDcqlPresentation` へ直接渡す。`trusted_authorities` を持たない要件・クエリの挙動は変わらない。
+ * 「一致なし」はエラーではなく候補なしで、`8030` にならない。`trusted_authorities` の形式不正は
+ * `8030`（`context.reason: invalid_trusted_authorities`）、`aki` 以外の type は `8030`
+ * （`context.reason: unsupported_dcql_member`）で拒否する（解析は `dcql-parse.ts`）。
+ * 提示時に `x5c` の証明書チェーンは再検証しない。発行者の信頼判定は受領時（`wallet/issuer-trust/`）で完了している
+ * 前提で、AKI は一致判定の絞り込みにだけ使う。
+ *
  * @param request 解析済みの Presentation Request。
  * @param heldCredentials マッチ対象の保有 VC。呼び出し側が処理制限中（`processingRestricted`）の VC を
  *                        除外済みであること。
@@ -84,6 +97,9 @@ export async function matchCredentialsAgainstRequest(
 
 /**
  * Presentation Request に合致する VC 候補を返す。
+ *
+ * `trusted_authorities`（`aki`）を含む要件には、`heldCredentials` が原本（`x5c` を持つコンパクト JWS）を
+ * 持たないため、どの保有 VC も一致しない（候補なし。`8030` ではない）。詳細は `matchCredentialsAgainstRequest`。
  *
  * @param requestURI OID4VP Authorization Request URI（直接形式・`request_uri` 参照形式のどちらでもよい）。
  * @param heldCredentials マッチ対象の保有 VC。呼び出し側が処理制限中（`processingRestricted`）の VC を
