@@ -1611,7 +1611,7 @@
       "code": "8036",
       "category": "protocol",
       "name": "VP_RESPONSE_ENCRYPTION_UNSUPPORTED",
-      "description": "`direct_post.jwt` の応答暗号化パラメータを解決できない",
+      "description": "`direct_post.jwt` の応答暗号化パラメータを解決できない（context.reason: client_metadata_missing / client_metadata_jwks_missing / unsupported_response_encryption_alg / encryption_key_not_found / unsupported_response_encryption_enc / invalid_encrypted_response_enc_values / response_encryption_enc_conflict / unsupported_encryption_key / invalid_encryption_key_point）",
       "related_apis": [
         "submitPresentation"
       ]

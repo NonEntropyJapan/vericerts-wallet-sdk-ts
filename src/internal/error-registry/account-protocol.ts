@@ -209,6 +209,10 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   },
   // `direct_post.jwt` の応答暗号化パラメータを解決できない（client_metadata 欠落・未対応 JWE alg/enc・
   // use:"enc" 鍵が無い）。Verifier 側メタデータの是正が必要なため再試行不可。
+  // `context.reason`: `client_metadata_missing` / `client_metadata_jwks_missing` /
+  // `unsupported_response_encryption_alg` / `encryption_key_not_found` / `unsupported_response_encryption_enc` /
+  // `invalid_encrypted_response_enc_values` / `response_encryption_enc_conflict` /
+  // `unsupported_encryption_key` / `invalid_encryption_key_point`（各説明は `ErrorCodes` の同コードのコメント）。
   '8036': {
     category: 'protocol',
     retriable: false,
