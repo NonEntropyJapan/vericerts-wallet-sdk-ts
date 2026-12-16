@@ -440,6 +440,16 @@
       ]
     },
     {
+      "code": "2018",
+      "category": "did",
+      "name": "PLC_OPERATION_REJECTED",
+      "description": "did:plc のディレクトリ（plc.directory）が署名済み操作を拒否した（408・429 以外の 4xx。HTTP ステータスは `context.status`。再送しない）",
+      "related_apis": [
+        "submitPlcOperation",
+        "createPlcPersona"
+      ]
+    },
+    {
       "code": "2020",
       "category": "did",
       "name": "DID_CONFIG_MISMATCH",

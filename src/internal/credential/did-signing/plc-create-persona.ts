@@ -9,7 +9,8 @@
  *    `rotationKeys` に含まれていれば拒否。genesis の状態データを検査する（GDPR Art.9 キー・サイズ）。
  * 4. 利用者の明示承認（署名前に 1 回）。
  * 5. 署名（`PlcSigner`）。署名済み operation はメモリに保持し、**再署名しない**。
- * 6. 公開。送達状態が不明な失敗（ネットワーク失敗・タイムアウト・非 2xx）は、同じ operation を上限付きで再送する。
+ * 6. 公開。送達状態が不明な失敗（ネットワーク失敗・タイムアウト・5xx・408・429）は、同じ operation を上限付きで再送する。
+ *    ディレクトリが 408・429 以外の 4xx で拒否した場合（`2018`）は再送しない。
  *    再送の前に DID を解決し、既に載っていれば再送せずに次へ進む。
  * 7. 事後検証: 再解決した DID Document の `<did>#vericerts` が追加した鍵で、`authentication` / `assertionMethod` の双方に
  *    載ること。監査ログ（`verifyAuditLog`）の tip の `rotationKeys` が入力と、`verificationMethods` が `{ vericerts }`
@@ -410,7 +411,8 @@ export async function createPlcPersonaWith(
  *
  * @returns 保存したペルソナと、公開した DID・`kid`・署名済み genesis。
  * @throws 入力不正・署名鍵が `rotationKeys` にない・wallet 認証鍵が `rotationKeys` にある・サイズ超過（code `2001`）、
- *         seed 未設定（`1041`）、同じ導出パスのペルソナがある・同時に別の作成が進行中（`2008`、`context.reason`:
+ *         seed 未設定（`1041`）、ディレクトリが操作を拒否した（`2018`、`context.status`。再送しない）、
+ *         同じ導出パスのペルソナがある・同時に別の作成が進行中（`2008`、`context.reason`:
  *         `plc_wallet_key_in_use` / `plc_creation_in_progress`）、承認されなかった（`2006`、`plc_approval_denied`）、
  *         GDPR Art.9 属性を含む（`10601`）、署名が不正・事後検証の不一致（`2010`）、取得・公開の失敗（`2003`）、
  *         保存・照合の失敗（`2017` ほか）。公開した可能性がある失敗（`context.reason`: `plc_submit_unconfirmed` /

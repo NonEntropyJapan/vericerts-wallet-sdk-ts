@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Error code `2018` `PLC_OPERATION_REJECTED` (category `did`, `retriable: false`): plc.directory rejected a did:plc operation with an HTTP 4xx other than 408 and 429 (bad signature, bad shape, wrong `prev`, ...). `context.status` carries the HTTP status only, never the response body. `submitPlcOperation`, `createPlcPersona` and the other callers of the directory POST now fail with `2018` for such a response and send the operation once; before, every non-2xx was `2003` (`context.reason: 'plc_submit_failed'`) and `createPlcPersona` re-sent a rejected operation up to its attempt limit. 5xx, 408, 429 and network errors still re-send as before and end as `2003` (`plc_submit_failed`, or `plc_submit_unconfirmed` from `createPlcPersona`).
+
 ## 0.2.0 - 2026-12-14
 
 ### Added
