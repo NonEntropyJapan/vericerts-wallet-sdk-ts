@@ -962,6 +962,24 @@ describe('consume / status / purge: 注入されたプール・鍵供給元の�
   });
 });
 
+describe('presentPID: 保持した PID が無いとき', () => {
+  it('8035(no_stored_credential) は retriable: false。送信しない', async () => {
+    const { wallet, stub } = await injected();
+
+    const error = await wallet.presentPID(requestURI(), ['family_name']).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toMatchObject({
+      code: '8035',
+      context: { reason: 'no_stored_credential' },
+      retriable: false,
+    });
+    expect(stub.calls).toHaveLength(0);
+  });
+});
+
 describe('presentPID: signer は credential の cnf 鍵でなければならない', () => {
   it('別の VC の signer を渡すと 8035(signer_credential_mismatch)。署名・送信しない', async () => {
     const { wallet, stub } = await injected();
@@ -978,6 +996,13 @@ describe('presentPID: signer は credential の cnf 鍵でなければならな�
         }),
       ),
     ).toEqual({ code: '8035', reason: 'signer_credential_mismatch' });
+    // 渡した入力（signer と credential の組）が原因なので、同じ入力で再試行しても通らない。
+    await expect(
+      wallet.presentPID(requestURI(), ['family_name'], {
+        credential: a.credential as PIDCredential,
+        signer: b.signer,
+      }),
+    ).rejects.toMatchObject({ retriable: false });
     expect(stub.calls).toHaveLength(before);
   });
 });

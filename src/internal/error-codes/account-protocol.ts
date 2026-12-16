@@ -66,7 +66,22 @@ export const ACCOUNT_PROTOCOL_ERROR_CODES = {
   OID4VP_PAR_REQUEST_FAILED: '8031',
   /** VP Token の direct_post 送信失敗 / 未対応 response_mode（8035）。 */
   PRESENTATION_SUBMIT_FAILED: '8035',
-  /** `direct_post.jwt` 応答暗号化: パラメータ解決不能（client_metadata / alg / enc 鍵）8036、JWE 構築失敗 8037。 */
+  /**
+   * `direct_post.jwt` 応答暗号化: パラメータ解決不能 8036、JWE 構築失敗 8037。
+   *
+   * 8036 の `context.reason`（固定識別子）:
+   * - `client_metadata_missing`: `client_metadata` が無い。
+   * - `client_metadata_jwks_missing`: `client_metadata.jwks.keys` が無い・配列でない。
+   * - `unsupported_response_encryption_alg`: `authorization_encrypted_response_alg` が未対応・不正、または
+   *   新名のみの要求で `alg`（own）が未対応の鍵しか無い。旧名・新名どちらも無い要求もここ。
+   * - `encryption_key_not_found`: 旧名の `alg` に使える `use: "enc"` の鍵が `jwks` に無い。
+   * - `unsupported_response_encryption_enc`: `enc` が未対応・不正（旧名 `authorization_encrypted_response_enc` が
+   *   未対応、または `encrypted_response_enc_values_supported` に対応する値が無い）。
+   * - `invalid_encrypted_response_enc_values`: `encrypted_response_enc_values_supported` が非空の文字列配列でない。
+   * - `response_encryption_enc_conflict`: 旧名の `enc` が `encrypted_response_enc_values_supported` に含まれない。
+   * - `unsupported_encryption_key`: 受信者の JWK の形式が不正（`kty` / `crv` / 座標長）。
+   * - `invalid_encryption_key_point`: 受信者の JWK の点が曲線上にない。
+   */
   VP_RESPONSE_ENCRYPTION_UNSUPPORTED: '8036',
   VP_RESPONSE_ENCRYPTION_FAILED: '8037',
   /** SIWE（EIP-4361）メッセージのパース / 検証失敗（必須欠落 / version≠"1" / nonce 形式 / 期限 / domain 不一致、8041）。 */

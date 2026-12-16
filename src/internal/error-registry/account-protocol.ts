@@ -198,8 +198,14 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   // 再送しても nonce 消費済みで同じ応答が返るだけなので、投げる側が `retriable: false`（`VericertsErrorOptions`
   // のインスタンス単位の上書き）を渡す。呼び出し側は再試行せず `redirect_uri` に遷移しない。
   // もう一つの例外: `context.reason` が `selection_out_of_range` / `invalid_selection` / `no_matching_credential`
-  // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）は、同じ入力で再試行しても通らないので
-  // 同じく `retriable: false` で投げる。
+  // （提示計画・選択の不備。`planDcqlPresentation` / `resolveDcqlSelection`）と、`missing_raw_credential` /
+  // `missing_holder_key_id` / `missing_signer` / `no_stored_credential` / `signer_requires_credential` /
+  // `signer_credential_mismatch` / `credential_query_unresolved` / `credential_query_unknown` /
+  // `no_presentation_input` / `multiple_not_allowed` / `transaction_data_unsupported_format` /
+  // `transaction_data_unsupported_in_template` / `transaction_data_credential_unresolved` /
+  // `transaction_data_credential_ids_unmatched`（呼び出し側の入力・依存の不足、または要求と入力の食い違い。
+  // `presentPID` / `presentEAA` / `buildVPToken`）は、
+  // 同じ入力で再試行しても通らないので同じく `retriable: false` で投げる。
   '8035': {
     category: 'protocol',
     retriable: true,
@@ -207,6 +213,10 @@ export const ACCOUNT_PROTOCOL_ERRORS: ErrorRegistryPart = {
   },
   // `direct_post.jwt` の応答暗号化パラメータを解決できない（client_metadata 欠落・未対応 JWE alg/enc・
   // use:"enc" 鍵が無い）。Verifier 側メタデータの是正が必要なため再試行不可。
+  // `context.reason`: `client_metadata_missing` / `client_metadata_jwks_missing` /
+  // `unsupported_response_encryption_alg` / `encryption_key_not_found` / `unsupported_response_encryption_enc` /
+  // `invalid_encrypted_response_enc_values` / `response_encryption_enc_conflict` /
+  // `unsupported_encryption_key` / `invalid_encryption_key_point`（各説明は `ErrorCodes` の同コードのコメント）。
   '8036': {
     category: 'protocol',
     retriable: false,

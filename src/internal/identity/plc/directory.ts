@@ -84,8 +84,9 @@ export async function getDirectoryJson(
  * @param url 公開先（`directoryBase` + `/<did>`）。
  * @param body 検証済みの署名済み操作の JSON 本文（再シリアライズせず送る）。
  * @param fetchFn fetch 実装（未指定ならグローバル `fetch`）。
- * @throws ネットワーク失敗・タイムアウト・非 2xx・リダイレクト（code `2003`、`context.reason: 'plc_submit_failed'`
- *         / リダイレクトは `insecure_directory_url`）。
+ * @throws ディレクトリが 408・429 以外の 4xx で拒否した（code `2018`、`context.status` に HTTP ステータス。本文は載せない）。
+ *         ネットワーク失敗・タイムアウト・5xx・408・429・その他の非 2xx（code `2003`、`context.reason: 'plc_submit_failed'`）。
+ *         リダイレクトは `2003`（`insecure_directory_url`）。
  */
 export async function postDirectoryOperation(
   url: string,
@@ -109,6 +110,17 @@ export async function postDirectoryOperation(
     }
     if (isRedirectedPostResponse(url, response)) {
       throw notFound('insecure_directory_url');
+    }
+    // 408・429 以外の 4xx は、ディレクトリがはっきり拒否したもの。送り直しても通らないので、届いたか不明な失敗とは分ける。
+    if (
+      response.status >= 400 &&
+      response.status < 500 &&
+      response.status !== 408 &&
+      response.status !== 429
+    ) {
+      throw new VericertsError(ErrorCodes.PLC_OPERATION_REJECTED, {
+        context: { status: response.status },
+      });
     }
     if (!response.ok) {
       throw notFound('plc_submit_failed');

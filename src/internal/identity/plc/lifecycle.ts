@@ -196,7 +196,8 @@ export async function deactivateDidPlc(options: {
  * @param options.directoryUrl ディレクトリ（既定 `https://plc.directory`。`https:` のみ）。
  * @param options.fetchFn fetch 実装（既定はグローバル `fetch`）。
  * @throws `did` / 操作の不正・ジェネシスの DID 不一致（code `2001`）、GDPR Art.9 属性を含む（code `10601`）、
- *         宛先が不正・送信失敗・非 2xx・リダイレクト（code `2003`）。
+ *         宛先が不正・送信失敗・5xx・408・429・リダイレクト（code `2003`）、
+ *         ディレクトリが 408・429 以外の 4xx で拒否した（code `2018`。再送しない）。
  */
 export async function submitPlcOperation(
   did: string,

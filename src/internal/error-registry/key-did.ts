@@ -65,6 +65,12 @@ export const KEY_DID_ERRORS: ErrorRegistryPart = {
     retriable: false,
     message: '保持している鍵が DID Document の検証メソッドと一致しません',
   },
+  // plc.directory が操作を 408・429 以外の 4xx で拒否した（署名・形・prev の不正など）。送り直しても通らないため再試行不可。
+  '2018': {
+    category: 'did',
+    retriable: false,
+    message: 'did:plc のディレクトリが操作を拒否しました',
+  },
   // controller 連鎖に閉路があり所有者を確定できない（設定ミスのため再試行不可）。
   '2030': { category: 'did', retriable: false, message: 'controller の循環参照を検出しました' },
 };

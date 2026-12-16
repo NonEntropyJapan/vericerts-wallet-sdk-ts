@@ -33,7 +33,7 @@ import {
 import { signMessageJws, verifyMessageJws } from '../sign-message.js';
 import { newWorld, TEST_MNEMONIC } from './fixtures.js';
 
-type PostMode = 'ok' | 'lost' | 'delivered-then-fail' | 'status500';
+type PostMode = 'ok' | 'lost' | 'delivered-then-fail' | `status${number}`;
 
 interface CreationDirectoryOptions {
   /** POST ごとの振る舞い（足りない分は `ok`）。 */
@@ -72,8 +72,8 @@ function creationDirectory(options: CreationDirectoryOptions, rotation: TestKey)
       if (mode === 'lost') {
         throw new TypeError('network');
       }
-      if (mode === 'status500') {
-        return new Response('', { status: 500 });
+      if (mode.startsWith('status')) {
+        return new Response('', { status: Number(mode.slice('status'.length)) });
       }
       if (logs.has(did)) {
         return new Response('', { status: 400 });
@@ -468,6 +468,50 @@ describe('createPlcPersona', () => {
         expect(calls.sign).toBe(1);
         expect(await world.personas.listPersonas()).toEqual([]);
       }
+    });
+
+    it('ディレクトリが 4xx で拒否したら再送せず 2018 で止まり、保存しない（署名は 1 回）', async () => {
+      for (const status of [400, 401, 404, 409] as const) {
+        const { deps, directory, input, world, calls } = await setup({
+          posts: [`status${status}`, 'ok', 'ok'],
+        });
+        const error = await failure(createPlcPersonaWith(deps, input, FAST));
+        expect(error.code).toBe(ErrorCodes.PLC_OPERATION_REJECTED);
+        expect(error.context).toMatchObject({ status });
+        expect(directory.posts).toHaveLength(1);
+        expect(calls.sign).toBe(1);
+        expect(await world.personas.listPersonas()).toEqual([]);
+      }
+    });
+
+    it('408・429・503 は 5xx と同じく再送し、上限まで届かなければ plc_submit_unconfirmed', async () => {
+      for (const status of [408, 429, 503] as const) {
+        const mode = `status${status}` as const;
+        const { deps, directory, input } = await setup({ posts: [mode, mode, mode, mode, mode] });
+        const error = await failure(createPlcPersonaWith(deps, input, FAST));
+        expect(error.code).toBe(ErrorCodes.DID_NOT_FOUND);
+        expect(error.context).toMatchObject({ reason: 'plc_submit_unconfirmed', index: 0 });
+        expect(directory.posts).toHaveLength(FAST.submitAttempts);
+      }
+    });
+
+    it('失われたと見えた送信が実は届いていて、次の送信が 4xx で拒否されても、載っていれば成功する', async () => {
+      // 1 回目: 載ったが応答が失われる。再送前の解決は（まだ読めず）404。2 回目の POST は「既にある」で 400（2018）。
+      const { deps, directory, input } = await setup({
+        posts: ['delivered-then-fail', 'ok'],
+        hideGets: 1,
+      });
+      const { persona } = await createPlcPersonaWith(deps, input, FAST);
+      expect(directory.posts).toHaveLength(2);
+      expect(persona.method).toBe('plc');
+    });
+
+    it('送信が失われていない拒否（最初の送信が 4xx）は、解決せずにそのまま 2018 で止まる', async () => {
+      const { deps, directory, input } = await setup({ posts: ['status400'] });
+      const error = await failure(createPlcPersonaWith(deps, input, FAST));
+      expect(error.code).toBe(ErrorCodes.PLC_OPERATION_REJECTED);
+      expect(error.context).toEqual({ status: 400 });
+      expect(directory.posts).toHaveLength(1);
     });
 
     it('最後の送信が届いていれば、諦める前の解決で気づいて成功する', async () => {

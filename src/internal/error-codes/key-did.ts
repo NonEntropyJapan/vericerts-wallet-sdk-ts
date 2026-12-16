@@ -74,6 +74,8 @@ export const KEY_DID_ERROR_CODES = {
   CONTENT_HASH_FORMAT_INVALID: '2016',
   /** 保持している公開鍵が DID Document の検証メソッド（要求した検証関係）と一致しない（2017）。 */
   DID_KEY_MISMATCH: '2017',
+  /** did:plc のディレクトリが署名済み操作を拒否した（408・429 以外の 4xx。再送しても通らない、2018）。 */
+  PLC_OPERATION_REJECTED: '2018',
   /** controller 循環参照（2030）。 */
   CONTROLLER_CHAIN_LOOP: '2030',
 } as const;

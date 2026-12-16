@@ -120,6 +120,46 @@ jobs:
     needs:
       - verify
       - ci-bun-build
+  # Package Interop on Node 24.7.0, an older 24.x inside the engines range: it reports no
+  # `classname` on test:pass, which newer 24.x and 26 do report. The source suite runs first
+  # because the Interop proof is unioned with its result (same steps as ci-bun, on a pinned
+  # setup-node version; conformance and the proof upload stay with ci-bun).
+  ci-node-24-7-interop:
+    if: ${{ !cancelled() && needs.verify.result == 'success' && needs.ci-bun-build.result == 'success' }}
+    name: SDK (Node 24.7.0 Package Interop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SDK_CONTINUOUS_PLAN: ${{ needs.ci-bun-build.outputs.continuous_plan }}
+      SDK_CONTINUOUS_PLAN_SHA256: ${{ needs.ci-bun-build.outputs.continuous_plan_sha256 }}
+      SDK_BASE_REVISION: ${{ github.event.pull_request.base.sha || '' }}
+      SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: .bun-version
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24.7.0
+      - name: Require Node 24.7.0
+        run: test "$(node --version)" = v24.7.0
+      - name: SDK source unit / coverage / results / diff
+        run: node scripts/ci/run-isolated.mjs --profile=unit
+      - name: Download the same SDK tarball for Interop
+        if: ${{ needs.ci-bun-build.outputs.artifact_id != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: { artifact-ids: "${{ needs.ci-bun-build.outputs.artifact_id }}", path: "${{ runner.temp }}/sdk-interop-input", merge-multiple: true }
+      - name: SDK package Interop on Node 24.7.0
+        run: node "$SDK_CI_WORKSPACE/scripts/ci/package-interop.mjs" --workspace="$SDK_CI_WORKSPACE" --artifact-dir="$RUNNER_TEMP/sdk-interop-input" --source-sha="$SDK_CI_REVISION" --manifest="$SDK_CI_WORKSPACE/coverage/execution-manifest.json" --result="$SDK_CI_WORKSPACE/coverage/package-interop-result.json" --validation=ci-validated
+    needs:
+      - verify
+      - ci-bun-build
   ci-bun-static:
     name: SDK (Bun static checks)
     runs-on: ubuntu-24.04
@@ -293,6 +333,7 @@ jobs:
       - ci-bun-build
       - ci-node-20-lts
       - ci-node-22
+      - ci-node-24-7-interop
     env:
       SDK_PRODUCER_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       SDK_PRODUCER_WORKFLOW: .github/workflows/ci.yml

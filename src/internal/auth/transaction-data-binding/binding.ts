@@ -25,7 +25,10 @@ import type { PresentationRequest } from '../request.js';
 
 /** 提示失敗（8035、再試行不可）。理由は固定識別子のみ（`transaction_data` 本文を載せない）。 */
 export function transactionDataBindingFailure(reason: string): VericertsError {
-  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, { context: { reason } });
+  return new VericertsError(ErrorCodes.PRESENTATION_SUBMIT_FAILED, {
+    context: { reason },
+    retriable: false,
+  });
 }
 
 /** 要求が `transaction_data` を持つか（持たなければ従来どおりの提示）。 */

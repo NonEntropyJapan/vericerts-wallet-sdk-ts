@@ -16,6 +16,9 @@ export const TRUST_EUDI_ERRORS: ErrorRegistryPart = {
   // vct が (Q)EAA Catalogue に未掲載でスキーマ解決不能。カタログ登録が必要なため再試行不可。
   '10003': { category: 'eudi', retriable: false, message: '(Q)EAA Catalogue 未登録' },
   // Wallet Provider Backend からの WUA 取得失敗（応答エラー / ネットワーク）。要因が一時的なため再試行可能。
+  // 例外: `context.reason: "wallet_attestation_unavailable"` のうち、提示の依存に WUA の組み立て関数が無い場合
+  // （`presentPID` / `presentEAA`）は設定の不足で、同じ依存では通らないので `retriable: false` で投げる。
+  // Wallet が現行 WUA を保持していない場合（同じ reason。WUA を取得すれば通る）は `retriable: true` のまま。
   '10101': { category: 'eudi', retriable: true, message: 'WUA 取得失敗' },
   // WUA の署名・vct・cnf バインド不一致。再取得が必要なため再試行不可。
   '10102': { category: 'eudi', retriable: false, message: 'WUA 検証失敗' },
@@ -26,6 +29,7 @@ export const TRUST_EUDI_ERRORS: ErrorRegistryPart = {
   // addKeyBindingWithTransactionData / verifyTransactionDataHashes で同意済み・要求 Transaction Data と KB-JWT の transaction_data_hashes が不一致。同意改ざんの疑いのため再試行不可。
   '10402': { category: 'eudi', retriable: false, message: 'Transaction Data ハッシュ不一致' },
   // 同意済み transaction_data の同意ログ（Dashboard ログ）を記録できず、提示を送らずに拒否（fail-closed）。一時的な storage 障害は再試行で直り得るため再試行可能。
+  // 例外: `context.reason: "consent_log_not_configured"`（記録先が渡されていない）は設定の不足で、同じ依存では通らないので `retriable: false` で投げる。
   '10403': { category: 'eudi', retriable: true, message: 'Transaction Data 同意ログの記録失敗' },
   // consumeBatchCredential で有効な（未使用かつ未期限切れの）Batch VC が無い。補充（requestBatchIssuance）が必要なため再試行不可。10020 は予約のまま使わない。
   '10401': { category: 'eudi', retriable: false, message: 'Batch プール枯渇' },
