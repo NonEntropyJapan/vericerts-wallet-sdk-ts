@@ -35,8 +35,11 @@ export interface BatchStubOptions {
   readonly vct?: string;
   /** 発行する VC のクレーム。既定は有効な PID。 */
   readonly claims?: Readonly<Record<string, unknown>>;
-  /** VC の `exp`（Unix 秒）。`null` で載せない。既定は 1 時間後。 */
-  readonly exp?: number | null;
+  /**
+   * VC の `exp`（Unix 秒）。`null` で載せない。既定は 1 時間後。
+   * 関数なら、応答の位置（= proof の位置）ごとに決める（`null` で載せない）。
+   */
+  readonly exp?: number | null | ((index: number) => number | null);
   /** 応答の VC 配列の加工（並べ替え・欠落・重複）。 */
   readonly shape?: (credentials: readonly string[]) => readonly string[];
   /** この位置の VC だけ攻撃者の鍵で署名する。 */
@@ -80,8 +83,10 @@ export function createBatchStub(options: BatchStubOptions = {}): BatchStub {
   const credentialRequests: Record<string, unknown>[] = [];
   const proofKids: string[] = [];
   const vct = options.vct ?? PID_VCT;
-  const exp =
-    options.exp === null ? undefined : (options.exp ?? Math.floor(Date.now() / 1000) + 3600);
+  const expOf = (index: number): number | undefined => {
+    const configured = typeof options.exp === 'function' ? options.exp(index) : options.exp;
+    return configured === null ? undefined : (configured ?? Math.floor(Date.now() / 1000) + 3600);
+  };
   const batchSize = options.batchSize === undefined ? 10 : options.batchSize;
 
   const issue = (body: string): Response => {
@@ -105,15 +110,16 @@ export function createBatchStub(options: BatchStubOptions = {}): BatchStub {
     if (options.rawResponse !== undefined) {
       return options.rawResponse();
     }
-    const credentials = kids.map((kid, index) =>
-      buildSdJwtVcWith({
+    const credentials = kids.map((kid, index) => {
+      const exp = expOf(index);
+      return buildSdJwtVcWith({
         vct,
         claims: options.claims ?? VALID_PID_CLAIMS,
         cnfJwk: jwkOfKid(options.bindAllToFirstKey === true ? (kids[0] as string) : kid),
         ...(exp === undefined ? {} : { exp }),
         ...(options.forgeIndex === index ? { signingKey: FORGED_ISSUER_PRIVATE_KEY } : {}),
-      }),
-    );
+      });
+    });
     const shaped = options.shape === undefined ? credentials : options.shape(credentials);
     return jsonResponse({ credentials: shaped.map((credential) => ({ credential })) });
   };

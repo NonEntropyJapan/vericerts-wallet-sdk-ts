@@ -96,12 +96,33 @@ export interface BatchIssuanceOptions extends EAAReceiveOptions, ReceiveCallOpti
   readonly credentialRequestVersion?: 'draft' | '1.0';
 }
 
+/**
+ * `requestBatchIssuance` が受領時にすでに期限切れだったため、プールへ入れずに外した VC（D7）。
+ * 対応する短命鍵は破棄済み。
+ */
+export interface ExpiredBatchCredential {
+  /** Issuer の応答の `credentials` 配列での位置（0 始まり）。 */
+  readonly index: number;
+  /** 外した VC（SD-JWT VC のコンパクト表現）。 */
+  readonly vc: string;
+  /** VC の `exp`（Unix ミリ秒）。受領時点の時刻以前。 */
+  readonly expiresAt: number;
+}
+
 /** `requestBatchIssuance` の結果。 */
 export interface BatchIssuanceResult {
   /** プールに追加した VC の VC Type（`vct`）。 */
   readonly vct: string;
-  /** プールに追加した個数。 */
+  /** プールに追加した個数（期限内の VC。1 以上）。 */
   readonly count: number;
+  /** 受領時にすでに期限切れだったため外した枚数（`expired.length` と同じ。外していなければ `0`）。 */
+  readonly expiredCount: number;
+  /**
+   * 外した VC（応答の位置・VC・`exp`）。署名・`cnf.jwk`・`vct`・件数の検査には通った VC だけが対象で、
+   * プールへは入れず、短命鍵は破棄済み。外していなければ空配列。全件が期限切れなら結果は返らず `8020`
+   * （`context.reason: batch_credential_expired`）になる。
+   */
+  readonly expired: readonly ExpiredBatchCredential[];
 }
 
 /** `consumeBatchCredential` の呼び出しオプション。 */

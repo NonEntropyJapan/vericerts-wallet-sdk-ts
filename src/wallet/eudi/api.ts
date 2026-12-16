@@ -263,6 +263,9 @@ export interface EudiApi {
    * **全か無か**: Issuer が Batch 非対応（`batch_credential_issuance.batch_size` なし）・上限超過・応答の件数不一致・
    * いずれかの VC の Issuer 署名 / PID Rulebook / Catalogue / `cnf.jwk`（送った proof の鍵との対応）の検査失敗なら、
    * プールへ何も入れず、生成した短命鍵を破棄して失敗にする。**単一発行へは縮退しない**。
+   * 例外は受領時の**期限切れ**だけ（D7）: 上の検査がすべて通ったうえで、すでに期限切れの VC があれば、その VC だけを
+   * プールへ入れず（対応する短命鍵は破棄）、期限内の VC を追加する。外した枚数と VC は結果の `expiredCount` / `expired`
+   * で返す。**全件が期限切れなら** `8020`（`context.reason: batch_credential_expired`）で失敗にする。
    * 各 VC は `receivePID` / `receiveEAA` と同じ検査を受ける（受領した VC の `vct` が PID なら PID、それ以外は (Q)EAA として）。
    * 受領した VC は `exp` を持たなければならない（短命 VC。プールの期限管理に使う）。短命鍵は Issuer が Batch を送れると分かってから
    * （Token Request の前に）作るので、非対応・上限超過のときは鍵を作らない。
@@ -270,10 +273,12 @@ export interface EudiApi {
    * @param offerURI `openid-credential-offer://` 形式の Credential Offer URI。
    * @param opts 発行個数 `count`（2 以上。既定は `min(10, Issuer の batch_size)`）・`credentialRequestVersion`・`verifyReceived` など
    *        （`BatchIssuanceOptions`）。
-   * @returns 追加した VC の `vct` と個数。
+   * @returns 追加した VC の `vct` と個数（`count`）、期限切れで外した枚数（`expiredCount`）と外した VC（`expired`:
+   *          応答の位置 `index`・`vc`・`expiresAt`）。
    * @throws アクティブペルソナ未設定（VericertsError、code `2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、
    *         Issuer 署名不一致（`3010`）、Token Request 失敗（`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・
-   *         `cnf.jwk` 不一致・`exp` 欠落・失効済み・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
+   *         `cnf.jwk` 不一致・`exp` 欠落・全件が失効済み（`batch_credential_expired`）・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、
+   *         PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）の場合。
    *
    * @experimental v1.0 での安定化を予定している。それまでは挙動やシグネチャが変わることがある。
    */

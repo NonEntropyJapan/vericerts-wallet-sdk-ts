@@ -59,6 +59,7 @@ import type {
   BatchPurgeResult,
   ConsumeBatchOptions,
   ConsumedBatchCredential,
+  ExpiredBatchCredential,
 } from './batch-ports.js';
 import { buildReceiveDeps, type EudiDepsContext } from './deps.js';
 import { verifyReceivedAttestation } from './receive-verify.js';
@@ -115,6 +116,9 @@ function requireString(value: unknown, allowEmpty: boolean): string {
   return value;
 }
 
+/** 期限切れで外す VC（`keyHandle` は破棄する短命鍵。結果には含めない）。 */
+type ExpiredEntry = ExpiredBatchCredential & { readonly keyHandle: string };
+
 /** `new Wallet` ごとの Batch API。 */
 export class BatchFacade {
   private readonly lock = new KeyLock();
@@ -128,14 +132,19 @@ export class BatchFacade {
   ) {}
 
   /**
-   * Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する。全か無か（D4）。
+   * Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する。全か無か（D4）。ただし受領時の期限切れだけは例外（D7）。
    *
    * 短命鍵は、Issuer が Batch を送れると分かった後（Token Request の前）に作る。非対応・上限超過なら 1 本も作らない。
    *
+   * **期限切れ（D7）**: 署名・`cnf.jwk`・`vct`・件数などの検査がすべて通ったうえで、受領時点ですでに期限切れの VC があれば、
+   * その VC だけをプールへ入れず、対応する短命鍵を破棄する。期限内の VC はプールへ入れる。外した枚数と VC は結果の
+   * `expiredCount` / `expired` で返す。全件が期限切れなら `8020`（`batch_credential_expired`）で失敗にする。
+   * 外した VC の鍵を破棄できなかった場合は、プールへ何も入れずに失敗にする（鍵を残さない）。
+   *
    * @throws アクティブペルソナ未設定（`2005`）、grant 不正（`3003`）、Issuer 通信失敗（`3004`）、Token Request 失敗
-   *         （`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・`cnf.jwk` 不一致・`exp` 欠落・失効済み・`vct` 不一致・
-   *         鍵供給元の不備・遅延発行（`8020`）、Issuer 署名不一致（`3010`）、PID 検査失敗（`10001` / `10002`）、
-   *         Catalogue 未登録（`10003`）。失敗時はプールを変えず、生成した短命鍵を破棄する。
+   *         （`8010`）、Batch 非対応・`count` 不正・上限超過・件数不一致・`cnf.jwk` 不一致・`exp` 欠落・全件が失効済み
+   *         （`batch_credential_expired`）・`vct` 不一致・鍵供給元の不備・遅延発行（`8020`）、Issuer 署名不一致（`3010`）、
+   *         PID 検査失敗（`10001` / `10002`）、Catalogue 未登録（`10003`）。失敗時はプールを変えず、生成した短命鍵を破棄する。
    */
   async requestBatchIssuance(
     offerURI: string,
@@ -169,14 +178,23 @@ export class BatchFacade {
         issuerMetadataFetcherOf(this.issuerTrust),
       );
       const expectedVct = received.announcedVct ?? vctOverride;
-      const { vct, entries } = await this.verifyAndAlign(
+      const { vct, entries, expired } = await this.verifyAndAlign(
         received.credentials,
         generated,
         expectedVct,
         source,
       );
+      // 外した VC の鍵はプールへ入れる前に破棄する。失敗したらバッチ全体を失敗にし（下の catch が残りも破棄する）、鍵を残さない。
+      for (const dropped of expired) {
+        await this.keys.destroy(dropped.keyHandle);
+      }
       await this.pool.add(entries);
-      return { vct, count: entries.length };
+      return {
+        vct,
+        count: entries.length,
+        expiredCount: expired.length,
+        expired: expired.map(({ index, vc, expiresAt }) => ({ index, vc, expiresAt })),
+      };
     } catch (error) {
       // 全か無か。元の失敗を隠さないよう、破棄側の失敗（同期 throw も）は捨てる。鍵は seed から再導出できるが、
       // 連番は戻さないので別の VC に束縛されることはない。
@@ -350,17 +368,22 @@ export class BatchFacade {
   /**
    * 受領した全 VC を検査し、`cnf.jwk` で送った proof の鍵へ 1 対 1 に対応付けて、プールのエントリを組む（D4）。
    * 応答の並びには依存しない。1 件でも失敗すれば投げる。`expectedVct` があれば受領した `vct` と一致を要求する。
+   *
+   * 期限切れ（D7）は、全 VC の検査（署名・内容・`vct`・`cnf.jwk`）を通した後でだけ扱う。期限切れの VC も鍵への対応付けは
+   * 必要で、対応しなければ全か無かで失敗にする。期限切れは `expired` へ分け、全件が期限切れなら `8020` で投げる。
    */
   private async verifyAndAlign(
     credentials: readonly string[],
     generated: readonly BatchKey[],
     expectedVct: string | undefined,
     opts: object,
-  ): Promise<{ vct: string; entries: BatchPoolEntry[] }> {
+  ): Promise<{ vct: string; entries: BatchPoolEntry[]; expired: ExpiredEntry[] }> {
+    const now = Date.now();
+    const expired: ExpiredEntry[] = [];
     // 件数は proof の数と一致済みで、各 VC は未使用の別の鍵へ対応付ける（重複は `batch_cnf_mismatch`）ので、全スロットが埋まる。
     const aligned: (BatchPoolEntry | undefined)[] = generated.map(() => undefined);
     let batchVct = '';
-    for (const raw of credentials) {
+    for (const [index, raw] of credentials.entries()) {
       await verifyReceivedAttestation(this.issuerTrust, opts, raw);
       const vct = this.checkContent(raw);
       if (
@@ -374,12 +397,8 @@ export class BatchFacade {
       if (exp === undefined) {
         throw batchFailure('batch_credential_exp_missing');
       }
-      // 既に失効した VC は「発行成功」として返さない（入れた直後にパージ対象になる）。全か無かの一部。
-      if (exp * 1000 <= Date.now()) {
-        throw batchFailure('batch_credential_expired');
-      }
       const slot = this.slotOfBinding(cnfJwk, generated, aligned);
-      aligned[slot] = {
+      const entry: BatchPoolEntry = {
         id: crypto.randomUUID(),
         vct,
         vc: raw,
@@ -387,11 +406,21 @@ export class BatchFacade {
         used: false,
         expiresAt: exp * 1000,
       };
+      aligned[slot] = entry;
+      // 既に失効した VC は、入れた直後にパージ対象になるのでプールへ入れない（D7）。鍵の対応付けは済ませる。
+      if (entry.expiresAt <= now) {
+        expired.push({ index, vc: raw, expiresAt: entry.expiresAt, keyHandle: entry.keyHandle });
+      }
     }
-    return {
-      vct: batchVct,
-      entries: aligned.filter((entry): entry is BatchPoolEntry => entry !== undefined),
-    };
+    const expiredSet = new Set(expired.map((dropped) => dropped.keyHandle));
+    const entries = aligned.filter(
+      (entry): entry is BatchPoolEntry => entry !== undefined && !expiredSet.has(entry.keyHandle),
+    );
+    // 期限内の VC が 1 枚も無い発行は成功にしない。
+    if (entries.length === 0) {
+      throw batchFailure('batch_credential_expired');
+    }
+    return { vct: batchVct, entries, expired };
   }
 
   /** PID は Rulebook、それ以外は Catalogue を検査し、`vct` を返す。 */

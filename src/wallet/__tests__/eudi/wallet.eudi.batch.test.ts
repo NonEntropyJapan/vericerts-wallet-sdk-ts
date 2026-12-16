@@ -137,13 +137,17 @@ function kbHeader(vpToken: string): Record<string, unknown> {
   ) as Record<string, unknown>;
 }
 
+/** 期限切れ・期限内の `exp`（Unix 秒。呼び出し時点から）。 */
+const PAST_EXP = (): number => Math.floor(Date.now() / 1000) - 60;
+const FUTURE_EXP = (): number => Math.floor(Date.now() / 1000) + 3600;
+
 describe('requestBatchIssuance', () => {
   it('1 セッション・1 回の Credential Request で N 枚を発行し、旧 Draft 形 { vct, proofs.jwt } で送る', async () => {
     const { wallet, stub, pool, keys } = await injected();
 
     const result = await wallet.requestBatchIssuance(offerURI(), { count: 3 });
 
-    expect(result).toEqual({ vct: PID_VCT, count: 3 });
+    expect(result).toEqual({ vct: PID_VCT, count: 3, expiredCount: 0, expired: [] });
     expect(stub.credentialRequests).toHaveLength(1);
     const request = stub.credentialRequests[0] ?? {};
     expect(Object.keys(request).sort()).toEqual(['proofs', 'vct']);
@@ -252,10 +256,48 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
     await expectRejected({ exp: null }, { code: '8020', reason: 'batch_credential_exp_missing' });
   });
 
-  it('既に失効した VC（exp が過去）は 8020(batch_credential_expired)。プールは空で鍵は破棄される', async () => {
+  it('全件が失効済み（exp が過去）なら 8020(batch_credential_expired)。プールは空で鍵は破棄される', async () => {
     await expectRejected(
       { exp: Math.floor(Date.now() / 1000) - 60 },
       { code: '8020', reason: 'batch_credential_expired' },
+    );
+  });
+
+  it('一部が失効済みでも、別の VC の Issuer 署名が合わなければ 3010 で全体を拒否する（期限切れの特例は検査を通った後だけ）', async () => {
+    await expectRejected(
+      { forgeIndex: 0, exp: (index) => (index === 1 ? PAST_EXP() : FUTURE_EXP()) },
+      { code: '3010', reason: 'received_credential_signature_invalid' },
+    );
+  });
+
+  it('失効済みの VC の署名が合わない場合も 3010 で全体を拒否する', async () => {
+    await expectRejected(
+      { forgeIndex: 1, exp: (index) => (index === 1 ? PAST_EXP() : FUTURE_EXP()) },
+      { code: '3010', reason: 'received_credential_signature_invalid' },
+    );
+  });
+
+  it('一部が失効済みでも、cnf.jwk が対応しなければ 8020(batch_cnf_mismatch) で全体を拒否する', async () => {
+    await expectRejected(
+      { bindAllToFirstKey: true, exp: (index) => (index === 0 ? PAST_EXP() : FUTURE_EXP()) },
+      { code: '8020', reason: 'batch_cnf_mismatch' },
+    );
+  });
+
+  it('一部が失効済みでも、件数が proof の件数と違えば 8020(batch_count_mismatch) で全体を拒否する', async () => {
+    await expectRejected(
+      {
+        shape: (all) => all.slice(0, 2),
+        exp: (index) => (index === 0 ? PAST_EXP() : FUTURE_EXP()),
+      },
+      { code: '8020', reason: 'batch_count_mismatch' },
+    );
+  });
+
+  it('一部が exp を持たない場合は、他が期限内でも 8020(batch_credential_exp_missing) で全体を拒否する', async () => {
+    await expectRejected(
+      { exp: (index) => (index === 1 ? null : FUTURE_EXP()) },
+      { code: '8020', reason: 'batch_credential_exp_missing' },
     );
   });
 
@@ -318,6 +360,106 @@ describe('requestBatchIssuance: 全か無か・単一へ縮退しない', () => 
   });
 });
 
+describe('requestBatchIssuance: 受領時の期限切れ（D7）', () => {
+  /** 応答の位置 `expiredAt` の VC だけを期限切れにする。 */
+  const expiredAt =
+    (...positions: number[]) =>
+    (index: number): number =>
+      positions.includes(index) ? PAST_EXP() : FUTURE_EXP();
+
+  it('一部が期限切れなら、その VC だけを外して鍵を破棄し、期限内の VC をプールへ入れる。結果に外した枚数と VC が出る', async () => {
+    const h = await injected({ exp: expiredAt(1, 3) });
+
+    const result = await h.wallet.requestBatchIssuance(offerURI(), { count: 4 });
+
+    expect(result.vct).toBe(PID_VCT);
+    expect(result.count).toBe(2);
+    expect(result.expiredCount).toBe(2);
+    expect(result.expired.map((dropped) => dropped.index)).toEqual([1, 3]);
+    for (const dropped of result.expired) {
+      // 外した VC は、応答のその位置の VC（`exp` は過去）。
+      expect(readReceivedBinding(dropped.vc).exp).toBe(dropped.expiresAt / 1000);
+      expect(dropped.expiresAt).toBeLessThanOrEqual(Date.now());
+    }
+
+    // プールには期限内の 2 枚だけ。外した VC は入っていない。
+    const entries = await h.pool.list(PID_VCT);
+    expect(entries).toHaveLength(2);
+    expect(entries.every((entry) => entry.expiresAt > Date.now() && !entry.used)).toBe(true);
+    const pooled = new Set(entries.map((entry) => entry.vc));
+    expect(result.expired.some((dropped) => pooled.has(dropped.vc))).toBe(false);
+
+    // 破棄されたのは、外した VC の `cnf` 鍵（proof の位置 1, 3）だけ。期限内の VC の鍵は残り、提示に使える。
+    expect([...h.keys.destroyed].sort()).toEqual(
+      [1, 3].map((position) => (h.keys.generated[position] as BatchKey).handle).sort(),
+    );
+    for (const dropped of result.expired) {
+      const { cnfJwk } = readReceivedBinding(dropped.vc);
+      const owner = h.keys.generated.find((key) =>
+        publicKeyJwkMatches(cnfJwk ?? {}, { ...key.signer.publicKeyJwk }),
+      );
+      expect(h.keys.destroyed).toContain(owner?.handle ?? '');
+    }
+    const consumed = await h.wallet.consumeBatchCredential(PID_VCT);
+    expect(entries.map((entry) => entry.keyHandle)).toContain(
+      h.keys.generated.find((key) => key.signer.kid === consumed.signer.kid)?.handle ?? '',
+    );
+    expect((await h.wallet.getBatchPoolStatus(PID_VCT)).total).toBe(2);
+  });
+
+  it('応答の並びが違っても、外す VC は cnf.jwk で決まる（位置は応答の位置）', async () => {
+    const h = await injected({ exp: expiredAt(0), shape: (all) => [...all].reverse() });
+
+    const result = await h.wallet.requestBatchIssuance(offerURI(), { count: 3 });
+
+    // 期限切れの VC は応答では最後（位置 2）に来る。その鍵（proof の位置 0）が破棄される。
+    expect(result.expired.map((dropped) => dropped.index)).toEqual([2]);
+    expect(h.keys.destroyed).toEqual([(h.keys.generated[0] as BatchKey).handle]);
+    expect(await h.pool.list(PID_VCT)).toHaveLength(2);
+  });
+
+  it('期限切れが無ければ expiredCount は 0、expired は空で、鍵は破棄しない', async () => {
+    const h = await injected();
+
+    const result = await h.wallet.requestBatchIssuance(offerURI(), { count: 2 });
+
+    expect(result).toEqual({ vct: PID_VCT, count: 2, expiredCount: 0, expired: [] });
+    expect(h.keys.destroyed).toEqual([]);
+  });
+
+  it('期限内が 1 枚だけでも成功し、残りは期限切れとして返る', async () => {
+    const h = await injected({ exp: expiredAt(0, 1) });
+
+    const result = await h.wallet.requestBatchIssuance(offerURI(), { count: 3 });
+
+    expect(result.count).toBe(1);
+    expect(result.expiredCount).toBe(2);
+    expect(await h.pool.list(PID_VCT)).toHaveLength(1);
+    expect(h.keys.destroyed).toHaveLength(2);
+  });
+
+  it('外した VC の鍵を破棄できなければ、プールへ何も入れず失敗にし、鍵を残さない', async () => {
+    let failing: SpyKeys | undefined;
+    const h = await injected({
+      exp: (index) => {
+        // Issuer が VC を作る時点では短命鍵は生成済み。proof の位置 1 の鍵の破棄だけ失敗させる。
+        if (failing !== undefined && index === 1) {
+          failing.failDestroyFor = failing.generated[1]?.handle;
+        }
+        return index === 1 ? PAST_EXP() : FUTURE_EXP();
+      },
+    });
+    failing = h.keys;
+
+    await expect(h.wallet.requestBatchIssuance(offerURI(), { count: 3 })).rejects.toThrow(
+      'destroy failed',
+    );
+    expect(await h.pool.list()).toEqual([]);
+    // 破棄できる鍵（期限内の 2 本）は全て破棄された。
+    expect(h.keys.destroyed).toHaveLength(2);
+  });
+});
+
 describe('consumeBatchCredential / 提示', () => {
   it('VC と signer のセットを返し、presentPID が短命鍵で KB-JWT に署名する。消費は 1 回限り', async () => {
     const { wallet, stub, pool } = await injected();
@@ -362,6 +504,8 @@ describe('consumeBatchCredential / 提示', () => {
     expect(await wallet.requestBatchIssuance(offerURI(EAA_VCT), { count: 2 })).toEqual({
       vct: EAA_VCT,
       count: 2,
+      expiredCount: 0,
+      expired: [],
     });
 
     const consumed = await wallet.consumeBatchCredential(EAA_VCT);

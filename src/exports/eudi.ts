@@ -109,6 +109,7 @@ export type {
   BatchPurgeResult,
   ConsumeBatchOptions,
   ConsumedBatchCredential,
+  ExpiredBatchCredential,
 } from '../wallet/eudi/batch-ports.js';
 export {
   buildReceivedIssuerTrust,
