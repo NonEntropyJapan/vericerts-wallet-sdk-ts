@@ -13,6 +13,7 @@ export const SDK_JOBS = [
   'ci-bun-build',
   'ci-node-20-lts',
   'ci-node-22',
+  'ci-node-24-7-interop',
 ];
 export const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 const positiveInteger = (value) => Number.isSafeInteger(Number(value)) && Number(value) > 0;

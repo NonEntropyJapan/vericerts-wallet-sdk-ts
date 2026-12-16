@@ -131,6 +131,71 @@ test('Node reports count only final leaf events and verify both summaries and na
   });
 });
 
+// Node 24.7.0 reports no classname on test:pass; newer Nodes report the enclosing names.
+const nestedCounts = { ...counts, tests: 3, suites: 2, topLevel: 2, passed: 3 };
+const nestedTap = `TAP version 13
+ok 1 - top level
+# Subtest: outer
+    # Subtest: inner
+        ok 1 - deep leaf
+    ok 1 - inner
+    ok 2 - sibling
+    1..2
+ok 2 - outer
+1..2
+# tests 3
+# suites 2
+# pass 3
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1.1
+`;
+function nestedEvents({ withClassname, omit } = {}) {
+  const result = (type, name, nesting, classname) => ({
+    type: 'test:pass',
+    data: {
+      details: { type, ...(withClassname && classname ? { classname } : {}) },
+      ...(withClassname && classname ? { classname } : {}),
+      name,
+      file: nodeFile,
+      nesting,
+      line: 10,
+    },
+  });
+  const events = [
+    result('test', 'top level', 0),
+    result('test', 'deep leaf', 2, 'outer.inner'),
+    result('suite', 'inner', 1, 'outer'),
+    result('test', 'sibling', 1, 'outer'),
+    result('suite', 'outer', 0),
+    { type: 'test:summary', data: { success: true, file: nodeFile, counts: nestedCounts } },
+    { type: 'test:summary', data: { success: true, counts: nestedCounts } },
+  ];
+  return jsonl(events.filter((event) => !omit || event.data.name !== omit));
+}
+
+test('Node reports build the same case keys with and without classname', () => {
+  const read = (options) =>
+    fixture(nodeGroup, { events: nestedEvents(options), tap: nestedTap }).cases.map(
+      ({ name, classname }) => [name, classname],
+    );
+  const reported = read({ withClassname: true });
+  expect(reported).toEqual([
+    ['top level', ''],
+    ['deep leaf', 'outer.inner'],
+    ['sibling', 'outer'],
+  ]);
+  expect(read({ withClassname: false })).toEqual(reported);
+});
+
+test('Node reports fail with the cause when a classname cannot be built', () => {
+  expect(() =>
+    fixture(nodeGroup, { events: nestedEvents({ omit: 'outer' }), tap: nestedTap }),
+  ).toThrow(/Cannot build the Interop classname of "sibling"/);
+});
+
 test('Node reports reject missing, repeated or conflicting evidence', () => {
   const good = jsonl([leaf, suite, perFile, global]);
   for (const events of [

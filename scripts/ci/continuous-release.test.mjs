@@ -732,6 +732,7 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
       'SDK (Bun build)',
       'SDK (Node 20 LTS)',
       'SDK (Node 22)',
+      'SDK (Node 24.7.0 Package Interop)',
       'SDK (validated candidate)',
       'Produce continuous SDK evidence',
       'Verify continuous SDK evidence',
