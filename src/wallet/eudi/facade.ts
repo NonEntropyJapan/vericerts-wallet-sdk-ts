@@ -69,7 +69,7 @@ import type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index
 import type { ReceivedIssuerTrust } from '../issuer-trust/index.js';
 import { type RecordCredentialReceived, sdJwtReceivedInput } from '../received-log.js';
 import { type ActiveHolder, type ActiveSignerOptions, resolveActiveHolder } from '../setup.js';
-import { BatchFacade } from './batch-facade.js';
+import { BatchCredentialManager } from './batch-manager.js';
 import type {
   BatchIssuanceOptions,
   BatchIssuanceResult,
@@ -230,13 +230,19 @@ export class EudiFacade {
       signing,
       dashboardLog,
     };
-    this.batch = new BatchFacade(this.depsContext, catalogue, issuerTrust, batch.pool, batch.keys);
+    this.batch = new BatchCredentialManager({
+      pool: batch.pool,
+      keys: batch.keys,
+      catalogue,
+      issuerTrust,
+      receiveDeps: (opts) => buildReceiveDeps(this.depsContext, null, false, opts),
+    });
   }
 
   /** Batch Issuance（`requestBatchIssuance` ほか 3 メソッド）の実装。 */
-  private readonly batch: BatchFacade;
+  private readonly batch: BatchCredentialManager;
 
-  /** Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する（実体は `batch-facade.ts`）。 */
+  /** Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する（実体は `batch-manager.ts`）。 */
   requestBatchIssuance(
     offerURI: string,
     opts?: BatchIssuanceOptions,
@@ -244,7 +250,7 @@ export class EudiFacade {
     return this.batch.requestBatchIssuance(offerURI, opts);
   }
 
-  /** プールから VC を 1 枚消費し、VC と署名鍵のセットを返す（実体は `batch-facade.ts`）。 */
+  /** プールから VC を 1 枚消費し、VC と署名鍵のセットを返す（実体は `batch-manager.ts`）。 */
   consumeBatchCredential(
     vct: string,
     opts?: ConsumeBatchOptions,
@@ -252,12 +258,12 @@ export class EudiFacade {
     return this.batch.consumeBatchCredential(vct, opts);
   }
 
-  /** プールの残量と補充の要否を返す（実体は `batch-facade.ts`）。 */
+  /** プールの残量と補充の要否を返す（実体は `batch-manager.ts`）。 */
   getBatchPoolStatus(vct: string, opts?: BatchPoolStatusOptions): Promise<BatchPoolStatus> {
     return this.batch.getBatchPoolStatus(vct, opts);
   }
 
-  /** 期限切れの VC を削除し、短命鍵を破棄する（実体は `batch-facade.ts`）。 */
+  /** 期限切れの VC を削除し、短命鍵を破棄する（実体は `batch-manager.ts`）。 */
   purgeExpiredBatchCredentials(): Promise<BatchPurgeResult> {
     return this.batch.purgeExpiredBatchCredentials();
   }
