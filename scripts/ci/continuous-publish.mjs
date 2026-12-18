@@ -6,8 +6,15 @@ import { digest } from '../packed-consumer/archive.mjs';
 import { packageName, releaseTagAtOrAfter } from '../release-plan.mjs';
 import { continuousPublishChannel, finalizeContinuousPlan } from './continuous-release.mjs';
 import { waitForHostedReleaseObservation } from './hosted-release-rehearsal.mjs';
+import { npmPublishFailure, provenanceEnvironment } from './sdk-release.mjs';
 
-export async function publishContinuousRelease({ readHandoff, publish, observation, ...ports }) {
+export async function publishContinuousRelease({
+  readHandoff,
+  publish,
+  observation,
+  warn = (text) => console.error(text),
+  ...ports
+}) {
   let bytes;
   const verified = await finalizeContinuousPlan({
     ...ports,
@@ -31,8 +38,13 @@ export async function publishContinuousRelease({ readHandoff, publish, observati
   // Even a normal CLI exit is only an attempt until the registry agrees.
   try {
     await publish({ name: packageName, version, tag: channel, bytes });
-  } catch {
-    // A process or network error may occur after npm accepted the package.
+  } catch (error) {
+    // A process or network error may occur after npm accepted the package, so
+    // the registry observation below decides. The failure is still reported
+    // (already free of credentials, see `continuousNpmPublisher`).
+    warn(
+      `${error?.message ?? 'SDK upload failed'}\nChecking the registry, which decides whether the package was accepted.`,
+    );
   }
   const result = await waitForHostedReleaseObservation({
     ...observation,
@@ -66,6 +78,7 @@ export function continuousNpmPublisher(env, execute = execFileSync) {
     ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidcToken,
     PATH: path,
   } = env;
+  const provenance = provenanceEnvironment(env);
   let used = false;
   return ({ name, version, tag, bytes }) => {
     if (
@@ -131,16 +144,20 @@ export function continuousNpmPublisher(env, execute = execFileSync) {
             cwd: directory,
             env: {
               ...clean,
+              ...provenance,
               GITHUB_ACTIONS: 'true',
               ACTIONS_ID_TOKEN_REQUEST_URL: oidcUrl,
               ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidcToken,
             },
-            stdio: 'ignore',
+            // stderr is captured so a failure can be reported with the secrets masked.
+            stdio: ['ignore', 'ignore', 'pipe'],
+            encoding: 'utf8',
+            maxBuffer: 1024 * 1024,
             timeout: 120_000,
           },
         );
-      } catch {
-        throw new Error('npm did not confirm the SDK upload');
+      } catch (error) {
+        throw npmPublishFailure(error, 'npm did not confirm the SDK upload', [oidcToken, oidcUrl]);
       }
     } finally {
       rmSync(directory, { recursive: true, force: true });
