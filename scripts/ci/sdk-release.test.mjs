@@ -11,6 +11,8 @@ import { npmReleaseReader } from '../release-readers.mjs';
 import {
   changelogSection,
   npmPreflight,
+  npmPublishDiagnostics,
+  npmPublishFailure,
   parseVersion,
   publishRelease,
   publishTarball,
@@ -488,6 +490,38 @@ test('a failed npm publish reports exit code and stderr without leaking any cred
         },
       }),
     /\(signal SIGTERM\); npm wrote nothing to stderr/,
+  );
+});
+
+test('a failed npm publish error and the diagnostics carry masked stdout and stderr', () => {
+  const secret = 'fixture-oidc-secret-value';
+  const answer = {
+    status: 1,
+    signal: null,
+    stdout: `{"error":{"code":"E403","detail":"${secret}"}}\n::add-mask::injected`,
+    stderr: 'npm error code E403',
+  };
+  const message = npmPublishFailure(answer, 'npm publish failed', [secret]).message;
+  assert.match(
+    message,
+    /^npm publish failed \(exit code 1\); npm stderr:\n {4}npm error code E403/,
+  );
+  assert.match(message, /\nnpm stdout:\n {4}\{"error":\{"code":"E403"/);
+  assert.equal(message.includes(secret), false);
+  assert.equal(/^::/m.test(message), false);
+
+  // stdout alone is not mistaken for stderr, and silence stays silent.
+  assert.equal(
+    npmPublishFailure({ status: 2 }, 'npm publish failed').message,
+    'npm publish failed (exit code 2); npm wrote nothing to stderr',
+  );
+
+  const text = npmPublishDiagnostics(answer, [secret]);
+  assert.match(text, /status 1, signal none, error none/);
+  assert.equal(text.includes(secret), false);
+  assert.match(
+    npmPublishDiagnostics({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }),
+    /status none, signal SIGTERM, error ETIMEDOUT\)\nnpm stdout:\n {4}\(empty\)\nnpm stderr:\n {4}\(empty\)/,
   );
 });
 

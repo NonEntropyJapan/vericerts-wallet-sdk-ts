@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { digest } from '../packed-consumer/archive.mjs';
 import { packageName, releaseTagAtOrAfter } from '../release-plan.mjs';
 import { continuousPublishChannel, finalizeContinuousPlan } from './continuous-release.mjs';
 import { waitForHostedReleaseObservation } from './hosted-release-rehearsal.mjs';
-import { npmPublishFailure, provenanceEnvironment } from './sdk-release.mjs';
+import { npmPublishDiagnostics, npmPublishFailure, provenanceEnvironment } from './sdk-release.mjs';
 
 export async function publishContinuousRelease({
   readHandoff,
@@ -60,7 +60,13 @@ export async function publishContinuousRelease({
   return result.action === 'record-only' ? { action: 'published-and-verified', evidence } : result;
 }
 
-export function continuousNpmPublisher(env, execute = execFileSync) {
+// `execute` runs the `npm --version` probe. `spawn` runs the publish itself and
+// `warn` receives npm's answer after every publish, whatever its outcome.
+export function continuousNpmPublisher(
+  env,
+  execute = execFileSync,
+  { spawn = spawnSync, warn = (text) => console.error(text) } = {},
+) {
   const channel = continuousPublishChannel(env);
   if (
     !channel ||
@@ -126,39 +132,50 @@ export function continuousNpmPublisher(env, execute = execFileSync) {
 
       const tarball = join(directory, 'sdk.tgz');
       writeFileSync(tarball, bytes, { flag: 'wx', mode: 0o600 });
-      try {
-        execute(
-          'npm',
-          [
-            'publish',
-            tarball,
-            '--tag',
-            tag,
-            '--ignore-scripts',
-            '--registry=https://registry.npmjs.org/',
-            '--fetch-retries=0',
-            '--logs-max=0',
-            '--no-update-notifier',
-          ],
-          {
-            cwd: directory,
-            env: {
-              ...clean,
-              ...provenance,
-              GITHUB_ACTIONS: 'true',
-              ACTIONS_ID_TOKEN_REQUEST_URL: oidcUrl,
-              ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidcToken,
-            },
-            // stderr is captured so a failure can be reported with the secrets masked.
-            stdio: ['ignore', 'ignore', 'pipe'],
-            encoding: 'utf8',
-            maxBuffer: 1024 * 1024,
-            timeout: 120_000,
+      const secrets = [oidcToken, oidcUrl];
+      const result = spawn(
+        'npm',
+        [
+          'publish',
+          tarball,
+          '--tag',
+          tag,
+          '--json',
+          '--ignore-scripts',
+          '--registry=https://registry.npmjs.org/',
+          '--fetch-retries=0',
+          '--logs-max=0',
+          '--no-update-notifier',
+        ],
+        {
+          cwd: directory,
+          env: {
+            ...clean,
+            ...provenance,
+            GITHUB_ACTIONS: 'true',
+            ACTIONS_ID_TOKEN_REQUEST_URL: oidcUrl,
+            ACTIONS_ID_TOKEN_REQUEST_TOKEN: oidcToken,
           },
+          // Both streams are captured so npm's answer is logged with the secrets masked.
+          stdio: ['ignore', 'pipe', 'pipe'],
+          encoding: 'utf8',
+          maxBuffer: 1024 * 1024,
+          timeout: 120_000,
+        },
+      );
+      warn(npmPublishDiagnostics(result, secrets));
+      if (result.error || result.signal || result.status !== 0)
+        throw npmPublishFailure(
+          {
+            status: result.status,
+            signal: result.signal,
+            code: result.error?.code,
+            stdout: result.stdout,
+            stderr: result.stderr,
+          },
+          'npm did not confirm the SDK upload',
+          secrets,
         );
-      } catch (error) {
-        throw npmPublishFailure(error, 'npm did not confirm the SDK upload', [oidcToken, oidcUrl]);
-      }
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
