@@ -297,7 +297,8 @@ export function redactNpmOutput(output, secrets = []) {
 }
 
 // An error for a failed `npm publish` that carries the exit code or signal and
-// npm's stderr but never the command line, the environment or a credential.
+// npm's stderr and stdout but never the command line, the environment or a
+// credential.
 export function npmPublishFailure(error, prefix, secrets = []) {
   const how =
     typeof error?.status === 'number'
@@ -306,9 +307,27 @@ export function npmPublishFailure(error, prefix, secrets = []) {
         ? `signal ${error.signal}`
         : `no exit status${typeof error?.code === 'string' ? `, ${error.code}` : ''}`;
   const stderr = redactNpmOutput(error?.stderr, secrets);
+  const stdout = redactNpmOutput(error?.stdout, secrets);
   return new Error(
-    `${prefix} (${how})${stderr.trim() ? `; npm stderr:\n${stderr}` : '; npm wrote nothing to stderr'}`,
+    `${prefix} (${how})${stderr.trim() ? `; npm stderr:\n${stderr}` : '; npm wrote nothing to stderr'}${stdout.trim() ? `\nnpm stdout:\n${stdout}` : ''}`,
   );
+}
+
+// What `npm publish` answered, success or not, for a build log: the exit
+// status, signal and spawn error code with both streams masked and bounded.
+export function npmPublishDiagnostics(result, secrets = []) {
+  const status = typeof result?.status === 'number' ? result.status : 'none';
+  const signal = typeof result?.signal === 'string' ? result.signal : 'none';
+  const code = typeof result?.error?.code === 'string' ? result.error.code : 'none';
+  const stream = (output) => {
+    const text = redactNpmOutput(output, secrets);
+    return text.trim() ? text : '    (empty)';
+  };
+  return [
+    `npm publish answered (status ${status}, signal ${signal}, error ${code})`,
+    `npm stdout:\n${stream(result?.stdout)}`,
+    `npm stderr:\n${stream(result?.stderr)}`,
+  ].join('\n');
 }
 
 // `npm publish` of the verified tarball. The caller (`publishRelease`) has
