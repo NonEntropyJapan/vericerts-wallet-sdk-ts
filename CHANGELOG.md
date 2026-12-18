@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- `planDcqlPresentation`, `resolveDcqlSelection` and the types `DcqlSelection` and `DcqlPresentationPlan` are now exported from `./oid4vp`. In 0.2.0 they were only reachable through the unpublished `exports/auth` module, so no public entry point could import them.
+
 ## 0.2.0 - 2026-12-14
 
 ### Added
