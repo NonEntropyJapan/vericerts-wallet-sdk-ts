@@ -143,7 +143,9 @@ a test file.
 ## Workflow template
 
 `.github/workflows/ci.yml` is the portable SDK-root CI template. It uses hosted
-runners and read-only permissions. Its six SDK jobs feed a candidate aggregate;
+runners. The workflow default is read-only (`contents: read`); the planning and
+readback jobs add `actions: read`, and only `continuous-publish` adds
+`id-token: write` (see Publishing a release). Its six SDK jobs feed a candidate aggregate;
 other repositories' build jobs are not prerequisites. After the projected SDK
 install, `node scripts/ci/prepared.mjs browser` installs Chromium using the SDK's
 locked browser fixture and records `PLAYWRIGHT_BROWSERS_PATH` for the CI producer.
@@ -156,22 +158,38 @@ no `classname` for Node test results) and is part of the candidate gate.
 
 The candidate's schema v2 receipt requires `committed-projection` origin and
 records `publicRevision: null`. Workflow uploads retain validation artifacts in
-Actions. Package validation and publish dry-run leave the registry unchanged.
+Actions. Package validation and publish dry-run leave the registry unchanged;
+only `continuous-publish` here, or `sdk-release.yml`, can change it.
 See [packed consumer](../packed-consumer/README.md) for artifact and receipt commands.
 
 ## Publishing a release
 
-Publish a version by hand with `.github/workflows/sdk-release.yml` ("SDK
-Release"). The other publishing path is the continuous publish in `ci.yml`
-(merges into `develop` and `main`, and `vN.M.O` tags; see the repository README
-and Continuous SDK evidence). It runs only when its repository variables are set
-(`SDK_CONTINUOUS_PUBLISH_ENABLED` and the others in the README); with them unset,
-merging to main publishes nothing.
+There are two publishing paths. No workflow publishes without an explicit
+administrator gate, and none runs for pull requests, forks or unprotected refs.
 
-Run it from the Actions tab (or `gh workflow run sdk-release.yml --ref main -f
-version=0.2.0 -f dry_run=true`). Inputs: `version` (equal to `package.json`, for
-example `0.2.0`) and `dry_run` (default `true`). It targets the current main HEAD
-and fails from any other ref. Always dispatch a `dry_run: true` first.
+Continuous publish is the `continuous-publish` job of `ci.yml`, driven by pushes
+(see the repository README and Continuous SDK evidence):
+
+- a merge into `develop` publishes a `next` prerelease of the next patch;
+- a merge into `main` publishes the next patch under `latest`, and nothing while
+  `manual-release-pending` holds (a minor or major is declared but not tagged);
+- a `vN.M.O` tag on the `main` commit publishes exactly that minor or major
+  version under `latest`.
+
+It runs only when its repository variables are set
+(`SDK_CONTINUOUS_PUBLISH_ENABLED` and the others in the README); with them unset,
+a push to `develop`, `main` or a tag publishes nothing. Its checkpoint must cover
+every version already on npm and the current `ci.yml` and `scripts/` policy
+digest (see Continuous SDK evidence); after a version is released another way or
+after those files change, push-driven publishing stays blocked until a new
+reviewed checkpoint is stored.
+
+`.github/workflows/sdk-release.yml` ("SDK Release") publishes a version by hand,
+independent of those variables. Run it from the Actions tab (or `gh workflow run
+sdk-release.yml --ref main -f version=<version> -f dry_run=true`). Inputs:
+`version` (equal to `package.json`, not yet tagged or on npm) and `dry_run`
+(default `true`). It targets the current main HEAD and fails from any other ref.
+Always dispatch a `dry_run: true` first.
 
 `Release checks` runs `scripts/ci/sdk-release.mjs` and fails, publishing
 nothing, when any of these fails:
@@ -222,7 +240,8 @@ the tag or the npm version exists. Recovery is manual, by an administrator:
 
 ### Administrator setup (once, before the first real run)
 
-Nothing here is configured by the workflow or by this repository's code.
+Nothing here is configured by the workflow or by this repository's code. The
+continuous publish needs its own setup (see the repository README).
 
 1. GitHub environment `sdk-release`: add required reviewers; restrict deployment
    branches to `main`. The workflow needs no secrets or variables.
@@ -265,7 +284,9 @@ The historical outcome of the fixed initial publishing job is independent
 of the package that the registry serves. Configuration carries `runId`,
 `number`, epoch-millisecond `createdAt`, `baseline` from
 `hostedReleaseBootstrap`, the verified `registry` inventory (`versions`,
-`distTags`) and `tags` mapping of existing semantic refs to peeled SHAs.
+`distTags`) and `tags` mapping of existing semantic refs to peeled SHAs. A
+checkpoint can be replaced by a newly reviewed one anchored at a later run, for
+example after a release made with `sdk-release.yml`.
 Use `approvedPolicyDigest` for the reviewed workflow and script tree and
 package commands at the anchor. Incomplete history or a changed policy
 halts the check. A registry change beyond that anchor requires independently
