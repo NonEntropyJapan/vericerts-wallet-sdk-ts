@@ -13,7 +13,7 @@
  *    （`cnf.jwk`）は呼び出し側が `alignCredentialsToKeys` で検証する（並びに依存しない）。
  *
  * 本モジュールは通信と件数の検査まで。Issuer 署名・PID Rulebook・Catalogue の検査と、プールへの保存・
- * 失敗時の鍵の破棄（全か無か）は Wallet 層（`wallet/eudi/batch-facade.ts`）が担う。
+ * 失敗時の鍵の破棄（全か無か）は Wallet 層（`wallet/eudi/batch-manager.ts`）が担う。
  *
  * 例外の `context` は固定識別子のみ（URL・JWT・VC を載せない）。
  */
