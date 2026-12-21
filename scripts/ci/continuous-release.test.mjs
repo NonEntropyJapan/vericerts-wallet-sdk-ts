@@ -883,10 +883,12 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   let sends = 0;
   let afterSendReads = 0;
   let submitted;
+  const warnings = [];
   const unchangedPackument = fixturePlan.readRegistry;
   const publicationPorts = {
     ...fixturePlan,
     prepared,
+    warn: (text) => warnings.push(text),
     readHandoff: () => readyToSend,
     publish: (payload) => {
       sends++;
@@ -906,6 +908,9 @@ test('actual pack fixture survives same-attempt REST readback while stale or non
   };
   assert.equal((await publishContinuousRelease(publicationPorts)).action, 'published-and-verified');
   assert.equal(sends, 1);
+  // The failed submission is reported, not silently dropped.
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /Connection cut after npm accepted the package/);
   assert.equal(afterSendReads, 2);
   assert.deepEqual(submitted, {
     name: packageName,
@@ -1255,6 +1260,201 @@ test('continuous Environment preflight requires a matching typed, complete allow
   );
 });
 
+const provenanceNames = [
+  'GITHUB_SERVER_URL',
+  'GITHUB_REPOSITORY',
+  'GITHUB_REPOSITORY_ID',
+  'GITHUB_REPOSITORY_OWNER_ID',
+  'GITHUB_WORKFLOW_REF',
+  'GITHUB_EVENT_NAME',
+  'GITHUB_REF',
+  'GITHUB_SHA',
+  'GITHUB_RUN_ID',
+  'GITHUB_RUN_ATTEMPT',
+  'RUNNER_ENVIRONMENT',
+];
+
+function continuousPublishFixture(overrides = {}) {
+  return {
+    GITHUB_SERVER_URL: 'https://github.com',
+    GITHUB_REPOSITORY: 'NonEntropyJapan/vericerts-wallet-sdk-ts',
+    GITHUB_REPOSITORY_ID: '1001',
+    GITHUB_REPOSITORY_OWNER_ID: '2002',
+    GITHUB_WORKFLOW_REF:
+      'NonEntropyJapan/vericerts-wallet-sdk-ts/.github/workflows/x.yml@refs/heads/develop',
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_REF: 'refs/heads/develop',
+    GITHUB_SHA: 'b'.repeat(40),
+    GITHUB_RUN_ID: '3003',
+    GITHUB_RUN_ATTEMPT: '1',
+    RUNNER_ENVIRONMENT: 'github-hosted',
+    SDK_CONTINUOUS_PUBLISH_ENABLED: 'true',
+    GITHUB_ACTIONS: 'true',
+    GITHUB_JOB: 'continuous-publish',
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://oidc.invalid/?audience=secret-audience',
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'fixture-oidc-secret-value',
+    GITHUB_TOKEN: 'fixture-github-token',
+    PATH: process.env.PATH,
+    ...overrides,
+  };
+}
+
+const versionProbe = (_command, args) => {
+  assert.equal(args[0], '--version');
+  return '11.12.1\n';
+};
+
+// What `spawnSync` returns for `npm publish`.
+function npmAnswer(overrides = {}) {
+  return { status: 0, signal: null, stdout: '', stderr: '', ...overrides };
+}
+
+test('the continuous npm publish receives the provenance context and nothing else from the job', () => {
+  const env = continuousPublishFixture();
+  let published;
+  const submit = continuousNpmPublisher(env, versionProbe, {
+    warn: () => {},
+    spawn: (_command, _args, options) => {
+      published = options.env;
+      return npmAnswer();
+    },
+  });
+  submit({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+  for (const name of provenanceNames) assert.equal(published[name], env[name], name);
+  assert.equal(published.GITHUB_TOKEN, undefined);
+  assert.equal(published.GITHUB_JOB, undefined);
+
+  // Unset values are not passed as empty strings.
+  const sparse = continuousPublishFixture({ GITHUB_SERVER_URL: undefined, GITHUB_RUN_ID: '' });
+  let sparseEnv;
+  continuousNpmPublisher(sparse, versionProbe, {
+    warn: () => {},
+    spawn: (_command, _args, options) => {
+      sparseEnv = options.env;
+      return npmAnswer();
+    },
+  })({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+  assert.equal('GITHUB_SERVER_URL' in sparseEnv, false);
+  assert.equal('GITHUB_RUN_ID' in sparseEnv, false);
+});
+
+test('a failed continuous npm publish reports the exit code and stderr without any credential', () => {
+  const env = continuousPublishFixture();
+  const oidc = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+  const stderr = [
+    'npm error code E422',
+    `npm error Provenance: ${env.ACTIONS_ID_TOKEN_REQUEST_URL} failed with ${oidc}`,
+    `npm error Authorization: Bearer ${jwt}`,
+    `npm error ACTIONS_ID_TOKEN_REQUEST_TOKEN=${oidc}`,
+    '::add-mask::injected',
+  ].join('\n');
+  const submit = continuousNpmPublisher(env, versionProbe, {
+    warn: () => {},
+    spawn: () => npmAnswer({ status: 1, stderr }),
+  });
+  let message;
+  try {
+    submit({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+  } catch (error) {
+    message = error.message;
+  }
+  assert.match(message, /^npm did not confirm the SDK upload \(exit code 1\)/);
+  assert.match(message, /npm error code E422/);
+  for (const secret of [oidc, jwt, 'secret-audience', 'Bearer eyJ'])
+    assert.equal(message.includes(secret), false, secret);
+  assert.equal(message.includes('Command failed'), false);
+  assert.equal(/^::/m.test(message), false);
+
+  const killed = continuousNpmPublisher(continuousPublishFixture(), versionProbe, {
+    warn: () => {},
+    spawn: () => npmAnswer({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }),
+  });
+  assert.throws(
+    () =>
+      killed({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') }),
+    /\(signal SIGTERM\); npm wrote nothing to stderr/,
+  );
+});
+
+test("every continuous npm publish logs npm's masked stdout and stderr once, even on exit 0", () => {
+  const env = continuousPublishFixture();
+  const oidc = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+  const stdout = JSON.stringify({ id: `${packageName}@0.2.0`, note: `Bearer ${jwt}`, oidc });
+  const stderr = `npm notice published\nnpm notice ${env.ACTIONS_ID_TOKEN_REQUEST_URL}\n::add-mask::injected`;
+  let args;
+  const warnings = [];
+  const submit = continuousNpmPublisher(env, versionProbe, {
+    warn: (text) => warnings.push(text),
+    spawn: (_command, spawned) => {
+      args = spawned;
+      return npmAnswer({ stdout, stderr });
+    },
+  });
+  submit({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+
+  assert.ok(args.includes('--json'));
+  assert.equal(warnings.length, 1);
+  const [text] = warnings;
+  assert.match(text, /status 0, signal none, error none/);
+  assert.match(text, /npm stdout:\n.*"id":"[^"]*@0\.2\.0"/);
+  assert.match(text, /npm stderr:\n {4}npm notice published/);
+  for (const secret of [oidc, jwt, 'secret-audience', 'Bearer eyJ'])
+    assert.equal(text.includes(secret), false, secret);
+  assert.equal(/^::/m.test(text), false);
+
+  // The streams are bounded to their tail.
+  const long = continuousNpmPublisher(continuousPublishFixture(), versionProbe, {
+    warn: (output) => warnings.push(output),
+    spawn: () => npmAnswer({ stdout: `${'a'.repeat(10_000)}END`, stderr: 'b'.repeat(10_000) }),
+  });
+  long({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+  assert.equal(warnings.length, 2);
+  assert.ok(warnings[1].length < 9000);
+  assert.match(warnings[1], /END$|END\n/);
+});
+
+test('a failed continuous npm publish logs both streams and its error carries stdout', () => {
+  const env = continuousPublishFixture();
+  const oidc = env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
+  const warnings = [];
+  const submit = continuousNpmPublisher(env, versionProbe, {
+    warn: (text) => warnings.push(text),
+    spawn: () =>
+      npmAnswer({
+        status: 1,
+        stdout: `{"error":{"code":"E403","token":"${oidc}"}}`,
+        stderr: 'npm error code E403',
+      }),
+  });
+  let message;
+  try {
+    submit({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') });
+  } catch (error) {
+    message = error.message;
+  }
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /status 1, signal none, error none/);
+  assert.match(warnings[0], /npm stdout:\n.*E403/);
+  assert.match(warnings[0], /npm stderr:\n {4}npm error code E403/);
+  assert.match(message, /^npm did not confirm the SDK upload \(exit code 1\); npm stderr:/);
+  assert.match(message, /npm error code E403/);
+  assert.match(message, /npm stdout:\n {4}\{"error":\{"code":"E403"/);
+  for (const text of [message, warnings[0]]) assert.equal(text.includes(oidc), false);
+
+  // A spawn error is reported even when the exit status is 0.
+  const errored = continuousNpmPublisher(continuousPublishFixture(), versionProbe, {
+    warn: () => {},
+    spawn: () => npmAnswer({ status: 0, error: { code: 'ENOBUFS' }, stdout: 'cut' }),
+  });
+  assert.throws(
+    () =>
+      errored({ name: packageName, version: '0.1.3-next.1', tag: 'next', bytes: Buffer.from('x') }),
+    /npm did not confirm the SDK upload \(exit code 0\)/,
+  );
+});
+
 test('the continuous OIDC adapter uses exact bytes, no write token and one npm subprocess', () => {
   const env = {
     GITHUB_REF: 'refs/heads/develop',
@@ -1295,24 +1495,32 @@ test('the continuous OIDC adapter uses exact bytes, no write token and one npm s
   ]) {
     let sends = 0;
     const processEnv = { ...env, GITHUB_REF: ref, ...(flag && { [flag]: 'true' }) };
-    const submit = continuousNpmPublisher(processEnv, (command, args, options) => {
+    const probe = (command, args, options) => {
       assert.equal(command, 'npm');
       assert.equal(options.env.GH_TOKEN, undefined);
       assert.equal(options.env.NODE_AUTH_TOKEN, undefined);
-      if (args[0] === '--version') {
-        assert.equal(options.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
-        assert.deepEqual(options.stdio, ['ignore', 'pipe', 'ignore']);
-        return '11.12.1\n';
-      }
-      sends++;
-      assert.equal(args[0], 'publish');
-      assert.deepEqual(readFileSync(args[1]), bytes);
-      assert.deepEqual(args.slice(2, 4), ['--tag', tag]);
-      assert.ok(args.includes('--fetch-retries=0'));
-      assert.ok(args.includes('--ignore-scripts'));
-      assert.equal(options.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'fixture-oidc');
-      assert.equal(options.stdio, 'ignore');
-      throw new Error('mock connection failure');
+      assert.deepEqual(args, ['--version']);
+      assert.equal(options.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, undefined);
+      assert.deepEqual(options.stdio, ['ignore', 'pipe', 'ignore']);
+      return '11.12.1\n';
+    };
+    const submit = continuousNpmPublisher(processEnv, probe, {
+      warn: () => {},
+      spawn: (command, args, options) => {
+        assert.equal(command, 'npm');
+        assert.equal(options.env.GH_TOKEN, undefined);
+        assert.equal(options.env.NODE_AUTH_TOKEN, undefined);
+        sends++;
+        assert.equal(args[0], 'publish');
+        assert.deepEqual(readFileSync(args[1]), bytes);
+        assert.deepEqual(args.slice(2, 4), ['--tag', tag]);
+        assert.ok(args.includes('--json'));
+        assert.ok(args.includes('--fetch-retries=0'));
+        assert.ok(args.includes('--ignore-scripts'));
+        assert.equal(options.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'fixture-oidc');
+        assert.deepEqual(options.stdio, ['ignore', 'pipe', 'pipe']);
+        return npmAnswer({ status: null, error: { code: 'ECONNRESET' } });
+      },
     });
     delete processEnv.ACTIONS_ID_TOKEN_REQUEST_URL;
     delete processEnv.ACTIONS_ID_TOKEN_REQUEST_TOKEN;

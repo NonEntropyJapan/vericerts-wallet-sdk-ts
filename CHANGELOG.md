@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `BatchCredentialManager` (and the types `BatchCredentialManagerOptions` and `ReceiveDeps`) are now exported from `./eudi`. It is the Batch Issuance receiving and consuming logic behind `Wallet.requestBatchIssuance` / `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials`, usable without `createWallet`: you pass the pool (`BatchPoolStore`), the short-lived key provider (`BatchKeyProvider`), the attestation catalogue, the issuer trust (`buildReceivedIssuerTrust`) and a `receiveDeps(opts)` function that returns the receive-flow dependencies (holder signer, `fetchImpl`, ...). The behaviour, error codes and all-or-nothing rules are the same as the `Wallet` methods (`Wallet` now delegates to this class). Bundling `./eudi` alone pulls in only `@noble/curves`, `@noble/hashes` and `@scure/base`: no `cbor-x`, `ethers`, `viem` or `permissionless`, and no reference to Node's `Buffer`, so it can be used from a browser extension background script. Use one instance per pool: two instances writing the same pool are not serialized against each other.
+
+### Fixed
+
+- `submitPresentationError`, `onRequestRejected`'s type `OnRequestRejected` and the types `RequestRejection`, `PresentationErrorCode`, `PresentationErrorTarget` and `SubmitPresentationErrorOptions` are now exported from `./oid4vp` (runtime JS and `.d.ts`). In 0.2.0 they were only reachable through the unpublished `exports/auth` module, so no public entry point could import them. `onRequestRejected` itself is an option of `parsePresentationRequest`, which `./oid4vp` already exported.
+
+- `planDcqlPresentation`, `resolveDcqlSelection` and the types `DcqlSelection` and `DcqlPresentationPlan` are now exported from `./oid4vp`. In 0.2.0 they were only reachable through the unpublished `exports/auth` module, so no public entry point could import them.
+
 ## 0.2.0 - 2026-12-14
 
 ### Added

@@ -3,9 +3,16 @@
  * （`@experimental`）。`PresentOptions` / `PresentEAAOptions` は `@vericerts/vericerts-wallet-sdk` と
  * `@vericerts/vericerts-wallet-sdk/eudi` のどちらからも `import type` できる。`OnVerifierRedirect` は
  * `onVerifierRedirect`（Verifier が応答で返した `redirect_uri` を受け取る通知）の型。
+ *
+ * `BatchCredentialManager` は Batch Issuance の受領・消費（`Wallet.requestBatchIssuance` /
+ * `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials` と同じ動作）を
+ * `createWallet` なしで使うための部品で、`Wallet`・`cbor-x`・Node の `Buffer` に依存しない。
  */
 
-export type { ReceiveCallOptions } from '../internal/auth/eudi/issuance/index.js';
+export type {
+  ReceiveCallOptions,
+  ReceiveDeps,
+} from '../internal/auth/eudi/issuance/index.js';
 export type {
   OnVerifierRedirect,
   PresentEAAOptions,
@@ -97,6 +104,10 @@ export {
 export type { FetchLike } from '../internal/fetch-di.js';
 export type { DidResolverLike } from '../internal/identity/bounded-resolver.js';
 export type { QtspServiceCertificate } from '../internal/trust/etsi-tsl/index.js';
+export {
+  BatchCredentialManager,
+  type BatchCredentialManagerOptions,
+} from '../wallet/eudi/batch-manager.js';
 export type {
   BatchIssuanceOptions,
   BatchIssuanceResult,

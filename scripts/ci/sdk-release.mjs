@@ -243,6 +243,93 @@ export function resolveDryRun(mode, env) {
   return false;
 }
 
+// GitHub Actions context npm reads to build the provenance attestation. With
+// the scrubbed publish environment it must be handed over explicitly, otherwise
+// npm cannot describe the build and the publish is rejected.
+export const provenanceEnvironmentNames = [
+  'GITHUB_SERVER_URL',
+  'GITHUB_REPOSITORY',
+  'GITHUB_REPOSITORY_ID',
+  'GITHUB_REPOSITORY_OWNER_ID',
+  'GITHUB_WORKFLOW_REF',
+  'GITHUB_EVENT_NAME',
+  'GITHUB_REF',
+  'GITHUB_SHA',
+  'GITHUB_RUN_ID',
+  'GITHUB_RUN_ATTEMPT',
+  'RUNNER_ENVIRONMENT',
+];
+
+export function provenanceEnvironment(env) {
+  return Object.fromEntries(
+    provenanceEnvironmentNames
+      .filter((name) => typeof env[name] === 'string' && env[name] !== '')
+      .map((name) => [name, env[name]]),
+  );
+}
+
+const maxDiagnosticChars = 4000;
+
+// Text from a failed npm process, safe for a build log: known secret values and
+// credential-shaped strings are masked, control characters are dropped, only the
+// tail is kept, and every line is indented so none can start a `::` workflow
+// command.
+export function redactNpmOutput(output, secrets = []) {
+  let text = Buffer.isBuffer(output) ? output.toString('utf8') : String(output ?? '');
+  for (const secret of secrets) if (secret) text = text.split(secret).join('[redacted]');
+  text = text
+    .replace(/\b(Bearer|Basic)[ \t]+[^\s'"]+/gi, '$1 [redacted]')
+    .replace(/(authorization["']?[ \t]*[:=][ \t]*)[^\r\n]*/gi, '$1[redacted]')
+    .replace(
+      /((?:ACTIONS_ID_TOKEN_REQUEST_\w+|NODE_AUTH_TOKEN|GH_TOKEN|GITHUB_TOKEN|_authToken|_auth|_password)["']?[ \t]*[:=][ \t]*)[^\s'"]+/gi,
+      '$1[redacted]',
+    )
+    .replace(/\beyJ[\w-]+\.[\w-]+\.[\w-]*/g, '[redacted]')
+    .replace(/\b(?:npm|gh[pousr])_[A-Za-z0-9]{20,}/g, '[redacted]')
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: strips terminal control bytes
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+  return text
+    .slice(-maxDiagnosticChars)
+    .trimEnd()
+    .split('\n')
+    .map((line) => `    ${line}`)
+    .join('\n');
+}
+
+// An error for a failed `npm publish` that carries the exit code or signal and
+// npm's stderr and stdout but never the command line, the environment or a
+// credential.
+export function npmPublishFailure(error, prefix, secrets = []) {
+  const how =
+    typeof error?.status === 'number'
+      ? `exit code ${error.status}`
+      : typeof error?.signal === 'string'
+        ? `signal ${error.signal}`
+        : `no exit status${typeof error?.code === 'string' ? `, ${error.code}` : ''}`;
+  const stderr = redactNpmOutput(error?.stderr, secrets);
+  const stdout = redactNpmOutput(error?.stdout, secrets);
+  return new Error(
+    `${prefix} (${how})${stderr.trim() ? `; npm stderr:\n${stderr}` : '; npm wrote nothing to stderr'}${stdout.trim() ? `\nnpm stdout:\n${stdout}` : ''}`,
+  );
+}
+
+// What `npm publish` answered, success or not, for a build log: the exit
+// status, signal and spawn error code with both streams masked and bounded.
+export function npmPublishDiagnostics(result, secrets = []) {
+  const status = typeof result?.status === 'number' ? result.status : 'none';
+  const signal = typeof result?.signal === 'string' ? result.signal : 'none';
+  const code = typeof result?.error?.code === 'string' ? result.error.code : 'none';
+  const stream = (output) => {
+    const text = redactNpmOutput(output, secrets);
+    return text.trim() ? text : '    (empty)';
+  };
+  return [
+    `npm publish answered (status ${status}, signal ${signal}, error ${code})`,
+    `npm stdout:\n${stream(result?.stdout)}`,
+    `npm stderr:\n${stream(result?.stderr)}`,
+  ].join('\n');
+}
+
 // `npm publish` of the verified tarball. The caller (`publishRelease`) has
 // already run `npmPreflight`. `dryRun` never receives the OIDC token, so it
 // cannot publish even if the flag were dropped.
@@ -274,17 +361,28 @@ export function publishTarball({ tarball, tag, dryRun, env, run = execFileSync }
     // --provenance needs the OIDC token, so only the real run passes it. npm
     // generates the attestation only when the source repository is public at
     // publish time; from a private repository the publish fails.
-    run('npm', [...args, '--provenance'], {
-      cwd: directory,
-      env: {
-        ...clean,
-        GITHUB_ACTIONS: 'true',
-        ACTIONS_ID_TOKEN_REQUEST_URL: env.ACTIONS_ID_TOKEN_REQUEST_URL,
-        ACTIONS_ID_TOKEN_REQUEST_TOKEN: env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
-      },
-      stdio: 'inherit',
-      timeout: 120_000,
-    });
+    try {
+      run('npm', [...args, '--provenance'], {
+        cwd: directory,
+        env: {
+          ...clean,
+          ...provenanceEnvironment(env),
+          GITHUB_ACTIONS: 'true',
+          ACTIONS_ID_TOKEN_REQUEST_URL: env.ACTIONS_ID_TOKEN_REQUEST_URL,
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN: env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+        },
+        // stderr is captured so a failure can be reported with the secrets masked.
+        stdio: ['ignore', 'inherit', 'pipe'],
+        encoding: 'utf8',
+        maxBuffer: 1024 * 1024,
+        timeout: 120_000,
+      });
+    } catch (error) {
+      throw npmPublishFailure(error, 'npm publish failed', [
+        env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
+        env.ACTIONS_ID_TOKEN_REQUEST_URL,
+      ]);
+    }
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -359,6 +457,7 @@ export async function publishRelease({
   view,
   verify = verifyPublished,
   summary = () => {},
+  warn = (text) => console.error(text),
 }) {
   const { version, sha, channel, notes, tarball, integrity } = release;
   preflight({ env, dryRun: dryRun !== false });
@@ -377,6 +476,9 @@ export async function publishRelease({
   } catch (error) {
     // The registry decides: the CLI may fail after npm accepted the package.
     uploadError = error;
+    warn(
+      `${error.message}\nChecking the registry, which decides whether the package was accepted.`,
+    );
   }
   try {
     await verify({ version, channel, integrity, view });

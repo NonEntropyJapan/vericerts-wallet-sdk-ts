@@ -104,7 +104,7 @@ function compareFixedVersion({ source, baselineSha, candidateSha }, dependencyUp
       throw new Error('SDK dependency update toolchain differs from its pin');
     }
     const installFlags = dependencyUpdate
-      ? [...productionInstallFlags, '--offline']
+      ? [...productionInstallFlags, '--prefer-offline']
       : ['--frozen-lockfile', '--prefer-offline'];
     let dependencyProof;
     if (dependencyUpdate) {
