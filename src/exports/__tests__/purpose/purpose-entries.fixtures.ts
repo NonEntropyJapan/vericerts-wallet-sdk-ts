@@ -81,6 +81,7 @@ export const PURPOSE_ENTRY_VALUES = {
   credential: CREDENTIAL_ENTRY_VALUES,
   eudi: [
     'BATCH_DEFAULTS',
+    'BatchCredentialManager',
     'BatchCredentialPoolStore',
     'PID_MANDATORY_ATTRIBUTES',
     'PID_OPTIONAL_ATTRIBUTES',
@@ -233,7 +234,10 @@ export const PURPOSE_ENTRY_VALUES = {
     'generateIDToken',
     'parsePresentationRequest',
     'parseSIOPv2Request',
+    'planDcqlPresentation',
     'processSIOPv2Request',
+    'resolveDcqlSelection',
+    'submitPresentationError',
     'toQueryableFromVc',
     'verifyIDToken',
   ],

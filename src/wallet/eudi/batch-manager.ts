@@ -1,6 +1,12 @@
 /**
- * Wallet の Batch Credential Issuance API の実装（`requestBatchIssuance` / `consumeBatchCredential` /
- * `getBatchPoolStatus` / `purgeExpiredBatchCredentials`）。`EudiFacade` が素通しで委譲する。
+ * Batch Credential Issuance の受領・消費の実装（`requestBatchIssuance` / `consumeBatchCredential` /
+ * `getBatchPoolStatus` / `purgeExpiredBatchCredentials`）。
+ *
+ * **`Wallet`（`createWallet`）に依存しない。** ペルソナ・`KeyManager`・WUA・Dashboard ログ・`Storage` の既定実装は
+ * 一切 import せず、プール（{@link BatchPoolStore}）・短命鍵（{@link BatchKeyProvider}）・受領フローの依存
+ * （{@link BatchCredentialManagerOptions.receiveDeps}）を呼び出し側から受け取る。Node の `Buffer` や `cbor-x` を
+ * 引かない（`wallet-migration` 側にしか無い）ので、ブラウザ拡張の background script からも軽量に使える
+ * （公開名は `./eudi` の `BatchCredentialManager`）。`Wallet` の同名メソッドは `EudiFacade` がこのクラスへ委譲する。
  *
  * 通信と受領後検査の部品は既存のものを使い、ここは配線だけを持つ（ロジックを複製しない）。
  *
@@ -11,7 +17,7 @@
  *
  * ## 決定事項（Issue #25 D1〜D6）
  *
- * - D1 プール: {@link BatchPoolStore} を DI（既定は `Storage`）。D2 短命鍵: {@link BatchKeyProvider} を DI（既定は HD 導出）。
+ * - D1 プール: {@link BatchPoolStore} を DI（`Wallet` の既定は `Storage`）。D2 短命鍵: {@link BatchKeyProvider} を DI（`Wallet` の既定は HD 導出）。
  * - D3 ワイヤ: 単一受領と同じ `credentialRequestVersion` の切替（旧 Draft = `vct` + `proofs.jwt`、1.0 =
  *   `credential_configuration_id` + `proofs.jwt`）。Batch 非対応・`batch_size` 超過・件数不一致は拒否（`8020`）。
  * - D4 全か無か: どれか 1 件でも検査・`cnf.jwk` の対応付けに失敗したら、プールへ何も入れず、生成した鍵を全て破棄する。
@@ -30,6 +36,7 @@ import {
   readReceivedBinding,
   restoreReceivedCredential,
 } from '../../internal/auth/eudi/issuance/received-credential.js';
+import type { ReceiveDeps } from '../../internal/auth/eudi/issuance/types.js';
 import type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../internal/errors.js';
 import {
@@ -61,10 +68,9 @@ import type {
   ConsumedBatchCredential,
   ExpiredBatchCredential,
 } from './batch-ports.js';
-import { buildReceiveDeps, type EudiDepsContext } from './deps.js';
 import { verifyReceivedAttestation } from './receive-verify.js';
 
-/** プールの消費・パージを直列化するロックのキー（同一 `Wallet` 内）。 */
+/** プールの消費・パージを直列化するロックのキー（同一 {@link BatchCredentialManager} 内）。 */
 const POOL_LOCK_KEY = 'batch-pool';
 
 function batchFailure(reason: string): VericertsError {
@@ -119,17 +125,69 @@ function requireString(value: unknown, allowEmpty: boolean): string {
 /** 期限切れで外す VC（`keyHandle` は破棄する短命鍵。結果には含めない）。 */
 type ExpiredEntry = ExpiredBatchCredential & { readonly keyHandle: string };
 
-/** `new Wallet` ごとの Batch API。 */
-export class BatchFacade {
-  private readonly lock = new KeyLock();
+/** {@link BatchCredentialManager} の依存。 */
+export interface BatchCredentialManagerOptions {
+  /** Batch プール（D1）。`list` / `add` / `update` / `remove` を実装する保管先。 */
+  readonly pool: BatchPoolStore;
+  /** 短命鍵の供給元（D2）。 */
+  readonly keys: BatchKeyProvider;
+  /** PID 以外の受領 VC を検査する Catalogue（`createRecordCatalogueSource` / `resolveAttestationCatalogue`）。 */
+  readonly catalogue: AttestationCatalogueSource;
+  /** 受領 VC の Issuer 署名を検証する鍵解決の材料（`buildReceivedIssuerTrust`）。 */
+  readonly issuerTrust: ReceivedIssuerTrust;
+  /**
+   * `requestBatchIssuance` ごとに呼ばれ、受領フローの依存（Token Request の認証に使う `signer` / `holderDid` / `keyId`、
+   * `fetchImpl`、WUA を添付するなら `buildClientAttestation`、`metrics` など）を返す。
+   *
+   * 引数は呼び出し側が渡した `BatchIssuanceOptions` そのまま。`createDpopProof` / `profile` /
+   * `keyAttestationProvider` をこの関数の戻り値へ載せるかどうかは呼び出し側の実装が決める。
+   * `credentialRequestVersion` は `opts` の値が戻り値の値より優先される。
+   */
+  readonly receiveDeps: (opts: BatchIssuanceOptions) => ReceiveDeps | Promise<ReceiveDeps>;
+}
 
-  constructor(
-    private readonly depsContext: EudiDepsContext,
-    private readonly catalogue: AttestationCatalogueSource,
-    private readonly issuerTrust: ReceivedIssuerTrust,
-    private readonly pool: BatchPoolStore,
-    private readonly keys: BatchKeyProvider,
-  ) {}
+/**
+ * Batch Credential Issuance の受領・消費。`Wallet` なしで使える。同じインスタンスの消費・パージは直列化される。
+ *
+ * 同じプールを複数のインスタンスから同時に書くと直列化されない。1 つのプールには 1 つのインスタンスを使うこと。
+ */
+export class BatchCredentialManager {
+  private readonly lock = new KeyLock();
+  private readonly pool: BatchPoolStore;
+  private readonly keys: BatchKeyProvider;
+  private readonly catalogue: AttestationCatalogueSource;
+  private readonly issuerTrust: ReceivedIssuerTrust;
+  private readonly receiveDeps: BatchCredentialManagerOptions['receiveDeps'];
+
+  /**
+   * @throws `pool` / `keys` / `catalogue` / `issuerTrust` / `receiveDeps` のいずれかが欠けている場合
+   *         （code `8020`、`reason: 'invalid_batch_manager_options'`）。
+   */
+  constructor(options: BatchCredentialManagerOptions) {
+    // 生成時に 1 回だけ読み、以後は保持した値を使う。`Object.prototype` 由来の値は採らない（own / class メソッドのみ）。
+    const pool = nonObjectPrototypeProperty<BatchPoolStore>(options, 'pool');
+    const keys = nonObjectPrototypeProperty<BatchKeyProvider>(options, 'keys');
+    const catalogue = nonObjectPrototypeProperty<AttestationCatalogueSource>(options, 'catalogue');
+    const issuerTrust = nonObjectPrototypeProperty<ReceivedIssuerTrust>(options, 'issuerTrust');
+    const receiveDeps = nonObjectPrototypeProperty<BatchCredentialManagerOptions['receiveDeps']>(
+      options,
+      'receiveDeps',
+    );
+    if (
+      pool === undefined ||
+      keys === undefined ||
+      catalogue === undefined ||
+      issuerTrust === undefined ||
+      typeof receiveDeps !== 'function'
+    ) {
+      throw batchFailure('invalid_batch_manager_options');
+    }
+    this.pool = pool;
+    this.keys = keys;
+    this.catalogue = catalogue;
+    this.issuerTrust = issuerTrust;
+    this.receiveDeps = receiveDeps.bind(options);
+  }
 
   /**
    * Offer から短命 VC を 1 セッションで複数発行し、プールへ追加する。全か無か（D4）。ただし受領時の期限切れだけは例外（D7）。
@@ -157,7 +215,7 @@ export class BatchFacade {
       source,
       'credentialRequestVersion',
     );
-    const receiveDeps = await buildReceiveDeps(this.depsContext, null, false, source);
+    const receiveDeps = await this.receiveDeps(source);
     // 不正な値は `receiveRawBatchCredentials` の `resolveReceiveDeps` が通信の前に `8020` で拒否する。
     const deps =
       version === undefined ? receiveDeps : { ...receiveDeps, credentialRequestVersion: version };

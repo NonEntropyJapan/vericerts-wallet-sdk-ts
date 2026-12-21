@@ -26,9 +26,16 @@ export {
 } from '../internal/auth/dcql/dcql.js';
 export type {
   DcqlCredential,
+  DcqlPresentationPlan,
   DcqlQuery,
+  DcqlSelection,
+  OnRequestRejected,
+  PresentationErrorCode,
+  PresentationErrorTarget,
   ProcessSIOPv2Options,
   QueryableCredential,
+  RequestRejection,
+  SubmitPresentationErrorOptions,
 } from '../internal/auth/index.js';
 export {
   evaluateDcql,
@@ -37,7 +44,10 @@ export {
   generateIDToken,
   parsePresentationRequest,
   parseSIOPv2Request,
+  planDcqlPresentation,
   processSIOPv2Request,
+  resolveDcqlSelection,
+  submitPresentationError,
   toQueryableFromVc,
   verifyIDToken,
 } from '../internal/auth/index.js';

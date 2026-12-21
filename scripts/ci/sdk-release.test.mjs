@@ -11,6 +11,8 @@ import { npmReleaseReader } from '../release-readers.mjs';
 import {
   changelogSection,
   npmPreflight,
+  npmPublishDiagnostics,
+  npmPublishFailure,
   parseVersion,
   publishRelease,
   publishTarball,
@@ -232,7 +234,7 @@ test('the newest CI run for the SHA must have succeeded', async () => {
 });
 
 // The real preflight runs `npm --version`; tests inject their own.
-const runPublish = (args) => publishRelease({ preflight: () => {}, ...args });
+const runPublish = (args) => publishRelease({ preflight: () => {}, warn: () => {}, ...args });
 
 function recordingPublish() {
   const calls = [];
@@ -389,6 +391,138 @@ test('npm dry run never receives the OIDC token; a real publish does', () => {
   assert.ok(real.args.includes('--provenance'));
   assert.deepEqual(real.args.slice(0, 4), ['publish', 't.tgz', '--tag', 'next']);
   assert.equal(real.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN, 'secret');
+});
+
+test('a real npm publish receives the provenance context; a dry run does not', () => {
+  const names = [
+    'GITHUB_SERVER_URL',
+    'GITHUB_REPOSITORY',
+    'GITHUB_REPOSITORY_ID',
+    'GITHUB_REPOSITORY_OWNER_ID',
+    'GITHUB_WORKFLOW_REF',
+    'GITHUB_EVENT_NAME',
+    'GITHUB_REF',
+    'GITHUB_SHA',
+    'GITHUB_RUN_ID',
+    'GITHUB_RUN_ATTEMPT',
+    'RUNNER_ENVIRONMENT',
+  ];
+  const env = {
+    PATH: process.env.PATH,
+    ACTIONS_ID_TOKEN_REQUEST_URL: 'https://token.invalid',
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'secret',
+    GITHUB_TOKEN: 'unrelated',
+    ...Object.fromEntries(names.map((name) => [name, `value-of-${name}`])),
+    GITHUB_RUN_ID: '',
+  };
+  const seen = [];
+  const run = (_command, args, options) => seen.push({ args, env: options.env });
+  publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: true, env, run });
+  for (const name of names) assert.equal(seen.at(-1).env[name], undefined, name);
+
+  publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: false, env, run });
+  const real = seen.at(-1).env;
+  for (const name of names.filter((n) => n !== 'GITHUB_RUN_ID'))
+    assert.equal(real[name], `value-of-${name}`, name);
+  assert.equal('GITHUB_RUN_ID' in real, false);
+  assert.equal(real.GITHUB_TOKEN, undefined);
+});
+
+test('a failed npm publish reports exit code and stderr without leaking any credential', async () => {
+  const token = 'fixture-oidc-secret-value';
+  const url = 'https://token.invalid/?audience=secret-audience';
+  const jwt = 'eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl';
+  const env = {
+    PATH: process.env.PATH,
+    ACTIONS_ID_TOKEN_REQUEST_URL: url,
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN: token,
+  };
+  const run = (_command, args, options) => {
+    assert.deepEqual(options.stdio, ['ignore', 'inherit', 'pipe']);
+    throw Object.assign(new Error(`Command failed: npm ${args.join(' ')} ${token}`), {
+      status: 1,
+      stderr: [
+        'npm error code E422',
+        `npm error OIDC ${url} answered ${token}`,
+        `npm error Authorization: Bearer ${jwt}`,
+        '::add-mask::injected',
+      ].join('\n'),
+    });
+  };
+  let message;
+  try {
+    publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: false, env, run });
+  } catch (error) {
+    message = error.message;
+  }
+  assert.match(message, /^npm publish failed \(exit code 1\); npm stderr:/);
+  assert.match(message, /npm error code E422/);
+  for (const secret of [token, jwt, 'secret-audience', 'Bearer eyJ'])
+    assert.equal(message.includes(secret), false, secret);
+  assert.equal(message.includes('Command failed'), false);
+  assert.equal(/^::/m.test(message), false);
+
+  // The same failure is logged even when the registry later shows the upload.
+  const warnings = [];
+  await runPublish({
+    release,
+    dryRun: false,
+    github: fakeGithub(),
+    env,
+    publish: () => publishTarball({ tarball: 't.tgz', tag: 'latest', dryRun: false, env, run }),
+    verify: async () => {},
+    warn: (text) => warnings.push(text),
+  });
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /exit code 1/);
+  assert.equal(warnings[0].includes(token), false);
+
+  const killed = Object.assign(new Error('timed out'), { signal: 'SIGTERM' });
+  assert.throws(
+    () =>
+      publishTarball({
+        tarball: 't.tgz',
+        tag: 'latest',
+        dryRun: false,
+        env,
+        run: () => {
+          throw killed;
+        },
+      }),
+    /\(signal SIGTERM\); npm wrote nothing to stderr/,
+  );
+});
+
+test('a failed npm publish error and the diagnostics carry masked stdout and stderr', () => {
+  const secret = 'fixture-oidc-secret-value';
+  const answer = {
+    status: 1,
+    signal: null,
+    stdout: `{"error":{"code":"E403","detail":"${secret}"}}\n::add-mask::injected`,
+    stderr: 'npm error code E403',
+  };
+  const message = npmPublishFailure(answer, 'npm publish failed', [secret]).message;
+  assert.match(
+    message,
+    /^npm publish failed \(exit code 1\); npm stderr:\n {4}npm error code E403/,
+  );
+  assert.match(message, /\nnpm stdout:\n {4}\{"error":\{"code":"E403"/);
+  assert.equal(message.includes(secret), false);
+  assert.equal(/^::/m.test(message), false);
+
+  // stdout alone is not mistaken for stderr, and silence stays silent.
+  assert.equal(
+    npmPublishFailure({ status: 2 }, 'npm publish failed').message,
+    'npm publish failed (exit code 2); npm wrote nothing to stderr',
+  );
+
+  const text = npmPublishDiagnostics(answer, [secret]);
+  assert.match(text, /status 1, signal none, error none/);
+  assert.equal(text.includes(secret), false);
+  assert.match(
+    npmPublishDiagnostics({ status: null, signal: 'SIGTERM', error: { code: 'ETIMEDOUT' } }),
+    /status none, signal SIGTERM, error ETIMEDOUT\)\nnpm stdout:\n {4}\(empty\)\nnpm stderr:\n {4}\(empty\)/,
+  );
 });
 
 test('read-back requires the integrity and the dist-tag, retrying until npm agrees', async () => {
