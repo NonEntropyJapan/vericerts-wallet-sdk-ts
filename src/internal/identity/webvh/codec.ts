@@ -177,7 +177,7 @@ export function computeScid(preliminary: Record<string, unknown>): string {
  * ことを求める。キー名に現れる文字列も置換される（JCS のキー順が変わりうる）ため、JSON 文字列化 → 置換 →
  * 再パースで仕様どおりに行う。
  */
-export function replaceInJson<T>(value: T, from: string, to: string): T {
+export function replaceInJson<T>(value: T, from: string | RegExp, to: string): T {
   return parseJsonWithoutPrototype(JSON.stringify(value).split(from).join(to)) as T;
 }
 

@@ -13,9 +13,10 @@ import {
   witnessKey,
   witnessProofFor,
 } from './v1/log-builders.js';
+import { forgeGenesis, generateKey, signEntry } from './webvh-fixtures.js';
 
 /** 検証メソッド・相対参照・絶対参照・別名を持つ DID Document。 */
-const documentFor = (suffix: string) => {
+const documentFor = (suffix: string, webSuffix = suffix) => {
   const self = `did:webvh:{SCID}:${suffix}`;
   return {
     '@context': ['https://www.w3.org/ns/did/v1'],
@@ -25,27 +26,52 @@ const documentFor = (suffix: string) => {
     ],
     authentication: [`${self}#key-1`],
     assertionMethod: ['#key-1'],
-    alsoKnownAs: [`did:web:${suffix}`, 'https://example.org/me', 'https://example.org/me'],
+    alsoKnownAs: [`did:web:${webSuffix}`, 'https://example.org/me', 'https://example.org/me'],
   };
 };
 
 describe('createParallelDidWeb', () => {
   it.each([
-    ['example.com', undefined, 'https://example.com/.well-known/did.json'],
-    ['example.com%3A8443', 'dids:issuer', 'https://example.com:8443/dids/issuer/did.json'],
-  ])('%s (path=%s) の did.json と配置 URL を作る', async (domain, path, url) => {
+    ['example.com', undefined, 'example.com', 'https://example.com/.well-known/did.json'],
+    [
+      'example.com%3A8443',
+      'dids:issuer',
+      'example.com%3A8443',
+      'https://example.com:8443/dids/issuer/did.json',
+    ],
+    ['Example.com', undefined, 'Example.com', 'https://example.com/.well-known/did.json'],
+    [
+      'b%C3%BCcher.example.com',
+      undefined,
+      'xn--bcher-kva.example.com',
+      'https://xn--bcher-kva.example.com/.well-known/did.json',
+    ],
+    [
+      'B%c3%9cCHER.Example.com%3A8443',
+      'dids:issuer',
+      'xn--bcher-kva.example.com%3A8443',
+      'https://xn--bcher-kva.example.com:8443/dids/issuer/did.json',
+    ],
+    [
+      'jp%E7%B4%8D%E8%B1%86.%E4%BE%8B.jp',
+      undefined,
+      'xn--jp-cd2fp15c.xn--fsq.jp',
+      'https://xn--jp-cd2fp15c.xn--fsq.jp/.well-known/did.json',
+    ],
+  ])('%s (path=%s) の did.json と配置 URL を作る', async (domain, path, webDomain, url) => {
     const suffix = path === undefined ? domain : `${domain}:${path}`;
+    const webSuffix = path === undefined ? webDomain : `${webDomain}:${path}`;
     const { key, did, genesis } = signedGenesis({
       domain,
       ...(path === undefined ? {} : { path }),
-      document: documentFor(suffix),
+      document: documentFor(suffix, webSuffix),
     });
     // `createDidWebVh` は `alsoKnownAs` を state に載せないので、次版で追加する。
-    const { alsoKnownAs } = documentFor(suffix);
+    const { alsoKnownAs } = documentFor(suffix, webSuffix);
     const second = appendSigned([genesis], key, {
       state: { ...genesis.state, alsoKnownAs: alsoKnownAs.map((a) => a.replace('{SCID}', did)) },
     });
-    const web = `did:web:${suffix}`;
+    const web = `did:web:${webSuffix}`;
     const result = createParallelDidWeb({ log: [genesis, second] });
     expect(result.did).toBe(web);
     expect(result.url).toBe(url);
@@ -91,8 +117,38 @@ describe('createParallelDidWeb', () => {
     }
   });
 
-  it('did:web の構文で表せないドメイン（パーセントエンコード）は拒否する', () => {
-    const { genesis } = signedGenesis({ domain: 'b%C3%BCcher.example.com' });
+  it('IDN の場所は、同じ文字列で始まる別の場所の参照を A-label にしない', () => {
+    const domain = 'b%C3%BCcher.example.com';
+    const others = [`${domain}.au`, `${domain}%3A8443`];
+    const { key, genesis } = signedGenesis({ domain });
+    const { scid } = parseWebVh(genesis.state.id);
+    const second = appendSigned([genesis], key, {
+      state: { ...genesis.state, alsoKnownAs: others.map((o) => `did:webvh:${scid}:${o}`) },
+    });
+    const { document } = createParallelDidWeb({ log: [genesis, second] });
+    expect(document.alsoKnownAs).toEqual([...others.map((o) => `did:web:${o}`), genesis.state.id]);
+  });
+
+  it.each([
+    ['ASCII のパーセントエンコード', '%65xample.com'],
+    ['全角英字（ASCII に写る）', '%EF%BD%85xample.com'],
+    ['soft hyphen（除去されて ASCII になる）', 'exa%C2%ADmple.com'],
+    ['全角ドット（ラベル区切りに写る）', 'b%C3%BCcher%E3%80%82example.example.com'],
+    ['全角数字の IPv4', '%EF%BC%91%EF%BC%92%EF%BC%97.0.0.1'],
+    ['IPv4', '127.0.0.1'],
+    ['制御文字', 'exa%00mple.com'],
+    ['空白', 'b%C3%BC%20cher.example.com'],
+    ['区切り文字', 'b%C3%BC%2Fcher.example.com'],
+    ['不正な UTF-8', 'b%C3.example.com'],
+    ['小文字の %3a', 'b%C3%BCcher.example.com%3a8443'],
+  ])('署名が正しくても非正規・不正なホスト（%s）は拒否する', (_, domain) => {
+    const key = generateKey();
+    const { entry } = forgeGenesis({ key, domain });
+    expect(() => createParallelDidWeb({ log: [signEntry(entry, key)] })).toThrow(INVALID_DID);
+  });
+
+  it('path のパーセントエンコードは拒否する', () => {
+    const { genesis } = signedGenesis({ domain: 'b%C3%BCcher.example.com', path: '%C3%BC' });
     expect(() => createParallelDidWeb({ log: [genesis] })).toThrow(INVALID_DID);
   });
 

@@ -4,7 +4,8 @@
  * spec: DIF didwebvh v1.0「Publishing a Parallel `did:web` DID」。
  * 1. 検証した最新版の DID Document を起点にする。
  * 2. 暗黙の `#files` / `#whois` サービスを補う。
- * 3. `did:webvh:<SCID>:` を `did:web:` に文字列置換する。
+ * 3. `did:webvh:<SCID>:` を `did:web:` に文字列置換する。自分の場所のドメインがパーセントエンコードされた IDN なら、
+ *    A-label（`xn--`）にする（SDK の did:web の構文はパーセントエンコードを `%3A<port>` だけ許す）。
  * 4. `alsoKnownAs` に did:webvh の DID を加える。
  * 5. `alsoKnownAs` の重複と、did:web 自身を取り除く。
  *
@@ -17,6 +18,7 @@ import type { DIDDocument } from '../did.js';
 import { assertNetworkDidDocumentShape } from '../did-document-read.js';
 import { didWebToUrl } from '../web/method-web.js';
 import { parseDidLog, replaceInJson, type WebVhLogEntry } from './codec.js';
+import { resolveWebVhHost } from './did-https.js';
 import { parseWebVh } from './did-url.js';
 import { withImplicitServices } from './implicit-services.js';
 import { activeParametersOf } from './parameters.js';
@@ -47,10 +49,37 @@ function invalid(): VericertsError {
 }
 
 /**
+ * did:webvh の domain を did:web の表記にする。パーセントエンコードされた IDN（非 ASCII のバイトだけをエンコードし、
+ * そのラベルがすべて A-label になるもの）は `host` / `host%3Aport` の A-label 表記にする。それ以外は入力のまま返し、
+ * パーセントエンコードが残るものは `didWebToUrl` に拒否させる。
+ *
+ * @param domain `parseWebVh` を通った domain。
+ */
+function toDidWebDomain(domain: string): string {
+  const [name] = domain.split('%3A') as [string];
+  // `%0X`〜`%7X` は ASCII のエンコード（同じ場所の別表記）。
+  if (!name.includes('%') || /%[0-7]/.test(name)) {
+    return domain;
+  }
+  const { host, port } = resolveWebVhHost(domain);
+  const labels = name.split('.');
+  const hostLabels = host.split('.');
+  // UTS46 は全角英数字・全角ドット・soft hyphen などを ASCII や区切りに写すので、IDN でない別表記は変換しない。
+  const isIdn =
+    hostLabels.length === labels.length &&
+    labels.every((label, i) => !label.includes('%') || hostLabels[i]?.startsWith('xn--'));
+  if (!isIdn) {
+    return domain;
+  }
+  return port === undefined ? host : `${host}%3A${port}`;
+}
+
+/**
  * did:webvh の DID Log の最新版から、並列公開する did:web の DID Document を作る。
  *
- * did:web の DID は SDK の did:web の構文（`didWebToUrl`）で表せるものに限る。ドメインや path にパーセント
- * エンコード（`%3A<port>` 以外）を含む did:webvh は拒否する（国際化ドメイン名は A-label で DID を作ること）。
+ * did:web の DID は SDK の did:web の構文（`didWebToUrl`）で表せるものに限る。パーセントエンコードされた IDN の
+ * ドメインは A-label にする。それ以外のドメインのパーセントエンコード（`%3A<port>` を除く）と、path の
+ * パーセントエンコードを含む did:webvh は拒否する。
  *
  * @throws ログが検証できない・witness の承認が足りない・失効している・did:web で表せない場所の場合
  *         （VericertsError、code `2001`）。
@@ -64,7 +93,7 @@ export function createParallelDidWeb(options: WebVhParallelDidWebOptions): WebVh
   const entries = parseDidLog(input.map((entry) => JSON.stringify(entry)).join('\n'));
   const latest = entries[entries.length - 1] as WebVhLogEntry;
   const webVhDid = ownProperty<string>(latest.state, 'id') as string;
-  const { scid } = parseWebVh(webVhDid);
+  const { scid, domain } = parseWebVh(webVhDid);
   const log = verifyChain(entries, webVhDid, scid);
   if (log.witnessRequired.some((required) => required !== undefined)) {
     const witnessFile = ownProperty<readonly WebVhWitnessFileItem[]>(options, 'witnessFile');
@@ -76,9 +105,19 @@ export function createParallelDidWeb(options: WebVhParallelDidWebOptions): WebVh
   const augmented = withImplicitServices(latest.state, webVhDid);
   assertNetworkDidDocumentShape(augmented);
   const prefix = `did:webvh:${scid}:`;
-  const did = webVhDid.replace(prefix, 'did:web:');
+  const webDomain = toDidWebDomain(domain);
+  const did = `did:web:${webDomain}${webVhDid.slice(prefix.length + domain.length)}`;
   const url = didWebToUrl(did);
-  const replaced = replaceInJson(augmented, prefix, 'did:web:');
+  // ドメインを変えるときは、自分の場所の参照を先に置換する（後ろに domain の文字が続くものは別の場所）。
+  const relocated =
+    webDomain === domain
+      ? augmented
+      : replaceInJson(
+          augmented,
+          new RegExp(`${prefix}${domain.replaceAll('.', '\\.')}(?![A-Za-z0-9.%-])`),
+          `did:web:${webDomain}`,
+        );
+  const replaced = replaceInJson(relocated, prefix, 'did:web:');
   const aliases = ownProperty<unknown>(replaced, 'alsoKnownAs') ?? [];
   if (!Array.isArray(aliases)) {
     throw invalid();
