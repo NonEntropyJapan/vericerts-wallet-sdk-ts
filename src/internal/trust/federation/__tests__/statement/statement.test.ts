@@ -16,10 +16,10 @@ import {
   assertStatementTimeValid,
   decodeAndVerifyStatement,
   decodeStatementJws,
-  MAX_JWKS_KEYS,
   parseEntityStatement,
   selfJwksOf,
 } from '../../statement/statement.js';
+import { MAX_JWKS_KEYS } from '../../statement/statement-claims.js';
 import {
   INTERMEDIATE_KEY,
   LEAF_KEY,
@@ -179,29 +179,41 @@ describe('parseEntityStatement', () => {
           sub: ISS,
           iat: 1,
           exp: 2,
-          jwks: { keys: [{}] },
+          jwks: { keys: [{ kty: 'EC' }] },
           authority_hints: ['https://a', 42],
         }),
       ErrorCodes.TRUST_CHAIN_INVALID,
     );
   });
 
-  it('任意クレーム（metadata / metadata_policy / authority_hints）を引き継ぐ', () => {
+  it('Entity Configuration の任意クレーム（metadata / authority_hints）を引き継ぐ', () => {
     const statement = parseEntityStatement({
       iss: ISS,
       sub: ISS,
       iat: 1,
       exp: 2,
-      jwks: { keys: [{}] },
+      jwks: { keys: [{ kty: 'EC' }] },
       authority_hints: ['https://a'],
       metadata: { federation_entity: { federation_fetch_endpoint: 'https://a/fetch' } },
-      metadata_policy: { openid_provider: {} },
     });
     expect(statement.authority_hints).toEqual(['https://a']);
     expect(statement.metadata?.federation_entity?.federation_fetch_endpoint).toBe(
       'https://a/fetch',
     );
+  });
+
+  it('Subordinate Statement の任意クレーム（metadata_policy / constraints）を引き継ぐ', () => {
+    const statement = parseEntityStatement({
+      iss: 'https://a',
+      sub: ISS,
+      iat: 1,
+      exp: 2,
+      jwks: { keys: [{ kty: 'EC' }] },
+      metadata_policy: { openid_provider: {} },
+      constraints: { max_path_length: 1 },
+    });
     expect(statement.metadata_policy).toEqual({ openid_provider: {} });
+    expect(statement.constraints).toEqual({ max_path_length: 1 });
   });
 });
 

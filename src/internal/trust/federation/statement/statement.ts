@@ -1,7 +1,8 @@
 /**
  * Entity Statement（OpenID Federation JWT）のデコード・構造検証・署名検証ヘルパ。
  *
- * OpenID Federation 1.0 §3.1 の Entity Statement を扱う。
+ * OpenID Federation 1.0 §3.1 の Entity Statement を扱う。種別ごとのクレーム・`jwks` の構文検証は
+ * `statement-claims.ts`（OpenID Federation 1.1 §3.2）。
  *
  * `entity-configuration.ts` / `trust-chain.ts` から共有される純粋関数群
  * （1 ファイル 300 行以下のため分割）。JWT 署名検証は既存の `credential/vc/jws.ts`
@@ -21,12 +22,12 @@ import {
   verifyWithJwkOrFalse,
 } from '../../../credential/vc/jws.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
-import type { PublicKeyJwk } from '../../../identity/did.js';
 import { isNonEmptyString } from '../../../prototype-safety/non-empty-string.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { assertNoCriticalExtensions, parseConstraints } from '../constraints/parse.js';
 import type { EntityStatement, JsonWebKeySet } from '../federation-types.js';
 import { parseRevokedKeys } from '../revocation/key-revocation.js';
+import { assertStatementClaims, parseJwks } from './statement-claims.js';
 
 /** Entity Statement JWT の必須 `typ` ヘッダ値（OpenID Federation §3・§3.2）。 */
 const ENTITY_STATEMENT_TYP = 'entity-statement+jwt';
@@ -50,51 +51,18 @@ function isNumericDate(value: unknown): value is number {
 }
 
 /**
- * Entity Statement の `jwks.keys` に許容する鍵数の上限。
- *
- * 自己署名 Entity Configuration の本文は攻撃者が自由に書ける。全鍵に同じ `kid` を付ければ全鍵に対して
- * ECDSA 検証を同期実行させられるため、鍵数に上限が無いと 1 MiB 未満の Statement 1 通で呼び出しスレッドを
- * 数十秒停止できる。実運用の Federation エンティティが公開する署名鍵は数本（ローテーション
- * 中でも 10 本未満）なので 32 で十分余裕がある。
- */
-export const MAX_JWKS_KEYS = 32;
-
-/**
- * `jwks` クレームを JsonWebKeySet として検証・正規化する。
- *
- * @param value payload の `jwks` 値（未検証）。
- * @returns 検証済み JsonWebKeySet。
- * @throws `keys` が非空配列でない / 要素がオブジェクトでない / 鍵数が `MAX_JWKS_KEYS` 超の場合
- *   （TRUST_CHAIN_INVALID）。
- */
-function parseJwks(value: unknown): JsonWebKeySet {
-  if (typeof value !== 'object' || value === null) {
-    throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
-  }
-  const keys = (value as { keys?: unknown }).keys;
-  if (!Array.isArray(keys) || keys.length === 0 || keys.length > MAX_JWKS_KEYS) {
-    throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
-  }
-  for (const key of keys) {
-    if (typeof key !== 'object' || key === null) {
-      throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
-    }
-  }
-  return { keys: keys as readonly PublicKeyJwk[] };
-}
-
-/**
  * デコード済み payload を EntityStatement として構造検証する。
  *
- * 必須クレーム（`iss` / `sub` / `iat` / `exp` / `jwks`）の存在と型を確認し、任意クレーム
- * （`authority_hints` / `metadata` / `metadata_policy` / `revoked_keys`）は型が合う場合のみ引き継ぐ。
+ * 必須クレーム（`iss` / `sub` / `iat` / `exp` / `jwks`）の存在と型を確認し、`assertStatementClaims` で
+ * `iss` と任意クレームの構文・Statement 種別との整合を検証する。任意クレームのうち `authority_hints` /
+ * `metadata` / `metadata_policy` / `revoked_keys` / `constraints` を引き継ぐ。
  * `iat` / `exp` は非負整数の NumericDate のみ受理する（`isNumericDate` の注記を参照）。
  * `revoked_keys`（鍵無効化宣言）は不正な宣言を黙って落とすと防御目的が
  * 崩れるため、`key-revocation.ts` の厳格パーサで検証する。
  *
  * @param payload デコード済み JWT payload。
  * @returns 構造検証済み EntityStatement。
- * @throws 必須クレーム欠落・型不正の場合（VericertsError、TRUST_CHAIN_INVALID）。
+ * @throws 必須クレーム欠落・型不正、または §3.2 の構文・種別違反の場合（VericertsError、TRUST_CHAIN_INVALID）。
  */
 export function parseEntityStatement(payload: Record<string, unknown>): EntityStatement {
   if (!isNonEmptyString(payload.iss) || !isNonEmptyString(payload.sub)) {
@@ -106,6 +74,7 @@ export function parseEntityStatement(payload: Record<string, unknown>): EntitySt
   const jwks = parseJwks(payload.jwks);
   // 理解できない拡張を「理解必須」と宣言する Statement は拒否する。
   assertNoCriticalExtensions(payload);
+  assertStatementClaims(payload);
 
   const statement: {
     iss: string;
@@ -127,18 +96,9 @@ export function parseEntityStatement(payload: Record<string, unknown>): EntitySt
   };
 
   if (payload.authority_hints !== undefined) {
-    if (
-      !Array.isArray(payload.authority_hints) ||
-      !payload.authority_hints.every((hint) => isNonEmptyString(hint))
-    ) {
-      throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
-    }
     statement.authority_hints = payload.authority_hints as readonly string[];
   }
   if (payload.metadata !== undefined) {
-    if (typeof payload.metadata !== 'object' || payload.metadata === null) {
-      throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
-    }
     statement.metadata = payload.metadata as EntityStatement['metadata'];
   }
   if (payload.metadata_policy !== undefined) {
@@ -233,7 +193,8 @@ export function decodeAndVerifyStatementWithKey(
  * @param decoded `decodeStatementJws` の結果。
  * @param jwks 検証に用いる JWK Set。
  * @returns 署名検証を通過した Entity Statement と署名鍵の `kid`。
- * @throws `typ` / `kid` / alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
+ * @throws `typ` / `kid` / alg 不正・`trust_chain` / `peer_trust_chain` ヘッダあり・署名不成立の場合
+ *   （VericertsError、TRUST_CHAIN_INVALID）。
  */
 export function verifyDecodedStatement(
   decoded: DecodedJws,
@@ -250,6 +211,14 @@ export function verifyDecodedStatement(
   if (
     ownProperty<unknown>(decoded.header, 'typ') !== ENTITY_STATEMENT_TYP ||
     !isNonEmptyString(kid)
+  ) {
+    throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
+  }
+  // §4.3・§4.4: Entity Configuration と Subordinate Statement は Trust Chain の構成要素であり、
+  // `trust_chain` / `peer_trust_chain` ヘッダを持ってはならない。値の中身は見ずに拒否する。
+  if (
+    ownProperty<unknown>(decoded.header, 'trust_chain') !== undefined ||
+    ownProperty<unknown>(decoded.header, 'peer_trust_chain') !== undefined
   ) {
     throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
   }
