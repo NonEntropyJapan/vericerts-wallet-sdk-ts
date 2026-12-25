@@ -40,19 +40,32 @@ export const NOW_SECONDS = 1_767_225_600;
 /** `now` 依存注入用（ミリ秒）。 */
 export const nowFn = (): number => NOW_SECONDS * 1000;
 
+/** 固定テスト鍵ごとの既定 `kid`（標準フィクスチャの JWKS と揃える）。 */
+const DEFAULT_KIDS: ReadonlyMap<Uint8Array, string> = new Map([
+  [LEAF_KEY, 'leaf-1'],
+  [INTERMEDIATE_KEY, 'int-1'],
+  [ANCHOR_KEY, 'anchor-1'],
+]);
+
 /**
  * 任意の payload を ES256 で署名した compact JWS を組み立てる。
  *
  * @param privateKey 署名鍵。
  * @param payload JWT payload。
- * @param header 追加ヘッダ（`kid` 等）。既定は `{ alg: 'ES256', typ: 'entity-statement+jwt' }`。
+ * @param header 追加・上書きヘッダ。既定は `{ alg: 'ES256', typ: 'entity-statement+jwt' }` と、
+ *        固定テスト鍵なら対応する `kid`。`undefined` を指定したメンバはヘッダから落ちる。
  */
 export function signStatement(
   privateKey: Uint8Array,
   payload: Record<string, unknown>,
   header: Record<string, unknown> = {},
 ): string {
-  const fullHeader = { alg: 'ES256', typ: 'entity-statement+jwt', ...header };
+  const fullHeader = {
+    alg: 'ES256',
+    typ: 'entity-statement+jwt',
+    kid: DEFAULT_KIDS.get(privateKey),
+    ...header,
+  };
   const headerSeg = Buffer.from(JSON.stringify(fullHeader)).toString('base64url');
   const payloadSeg = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const signingInput = `${headerSeg}.${payloadSeg}`;

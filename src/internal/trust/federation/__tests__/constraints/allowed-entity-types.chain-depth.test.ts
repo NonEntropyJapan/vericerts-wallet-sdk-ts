@@ -48,14 +48,18 @@ async function build(shape: Shape) {
     }
     responses.set(
       `${entityId(i)}/.well-known/openid-federation`,
-      signStatement(keyOf(i), {
-        iss: entityId(i),
-        sub: entityId(i),
-        ...validPeriod(),
-        jwks: jwksOf(i),
-        ...(i === last ? {} : { authority_hints: [entityId(i + 1)] }),
-        metadata,
-      }),
+      signStatement(
+        keyOf(i),
+        {
+          iss: entityId(i),
+          sub: entityId(i),
+          ...validPeriod(),
+          jwks: jwksOf(i),
+          ...(i === last ? {} : { authority_hints: [entityId(i + 1)] }),
+          metadata,
+        },
+        { kid: `k${i}` },
+      ),
     );
   }
   for (let i = 1; i < length; i++) {
@@ -63,14 +67,18 @@ async function build(shape: Shape) {
     const sub = i - 1;
     responses.set(
       `${entityId(i)}/fetch?sub=${encodeURIComponent(entityId(sub))}`,
-      signStatement(keyOf(i), {
-        iss: entityId(i),
-        sub: entityId(sub),
-        ...validPeriod(),
-        jwks: jwksOf(sub),
-        ...(forbiddenInStatementAbout === sub ? { metadata: { [FORBIDDEN]: {} } } : {}),
-        ...(i === issuer ? { constraints: { allowed_entity_types: [ALLOWED] } } : {}),
-      }),
+      signStatement(
+        keyOf(i),
+        {
+          iss: entityId(i),
+          sub: entityId(sub),
+          ...validPeriod(),
+          jwks: jwksOf(sub),
+          ...(forbiddenInStatementAbout === sub ? { metadata: { [FORBIDDEN]: {} } } : {}),
+          ...(i === issuer ? { constraints: { allowed_entity_types: [ALLOWED] } } : {}),
+        },
+        { kid: `k${i}` },
+      ),
     );
   }
   return buildTrustChain(entityId(0), entityId(last), {

@@ -28,6 +28,9 @@ import { assertNoCriticalExtensions, parseConstraints } from '../constraints/par
 import type { EntityStatement, JsonWebKeySet } from '../federation-types.js';
 import { parseRevokedKeys } from '../revocation/key-revocation.js';
 
+/** Entity Statement JWT の必須 `typ` ヘッダ値（OpenID Federation §3・§3.2）。 */
+const ENTITY_STATEMENT_TYP = 'entity-statement+jwt';
+
 /**
  * 値が NumericDate（RFC 7519）として受理できるかを判定する。
  *
@@ -49,8 +52,8 @@ function isNumericDate(value: unknown): value is number {
 /**
  * Entity Statement の `jwks.keys` に許容する鍵数の上限。
  *
- * 自己署名 Entity Configuration の本文は攻撃者が自由に書ける。`kid` 無しヘッダでは全鍵に対して
- * ECDSA 検証を同期実行するため、鍵数に上限が無いと 1 MiB 未満の Statement 1 通で呼び出しスレッドを
+ * 自己署名 Entity Configuration の本文は攻撃者が自由に書ける。全鍵に同じ `kid` を付ければ全鍵に対して
+ * ECDSA 検証を同期実行させられるため、鍵数に上限が無いと 1 MiB 未満の Statement 1 通で呼び出しスレッドを
  * 数十秒停止できる。実運用の Federation エンティティが公開する署名鍵は数本（ローテーション
  * 中でも 10 本未満）なので 32 で十分余裕がある。
  */
@@ -186,13 +189,11 @@ export interface VerifiedStatement {
   /** 構造検証済みの Entity Statement。 */
   readonly statement: EntityStatement;
   /**
-   * 署名の検証が成立した JWKS 内の鍵の `kid`（鍵が `kid` を持たなければ `undefined`）。
+   * 署名の検証が成立した JWKS 内の鍵の `kid`（JOSE ヘッダの `kid` と完全一致する）。
    *
-   * 鍵無効化宣言（`revoked_keys`）との突合に使う。JOSE ヘッダの
-   * `kid` ではなく**実際に検証が成立した鍵**の `kid` を返す。宣言は「subject の JWKS 内の鍵」を
-   * 指すため、突合の相手は JWKS 側の鍵でなければ意味を持たない。
+   * 鍵無効化宣言（`revoked_keys`）との突合に使う。
    */
-  readonly signingKid?: string;
+  readonly signingKid: string;
   /**
    * 検証対象となった生の compact JWT（`header.payload.signature`）。
    *
@@ -213,7 +214,7 @@ export interface VerifiedStatement {
  * @param jwt compact JWS（`header.payload.signature`）。
  * @param jwks 検証に用いる JWK Set。
  * @returns 署名検証を通過した Entity Statement と署名鍵の `kid`。
- * @throws 3 セグメント不正・alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
+ * @throws 3 セグメント不正・`typ` / `kid` / alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
  */
 export function decodeAndVerifyStatementWithKey(
   jwt: string,
@@ -232,7 +233,7 @@ export function decodeAndVerifyStatementWithKey(
  * @param decoded `decodeStatementJws` の結果。
  * @param jwks 検証に用いる JWK Set。
  * @returns 署名検証を通過した Entity Statement と署名鍵の `kid`。
- * @throws alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
+ * @throws `typ` / `kid` / alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
  */
 export function verifyDecodedStatement(
   decoded: DecodedJws,
@@ -242,28 +243,26 @@ export function verifyDecodedStatement(
   if (typeof alg !== 'string' || alg === 'none' || !SUPPORTED_CREDENTIAL_ALGS.has(alg)) {
     throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
   }
-  const kid = typeof decoded.header.kid === 'string' ? decoded.header.kid : undefined;
-
-  // ヘッダに kid が在れば kid 一致鍵**だけ**を試す。「一致が無ければ全鍵を試す」形のフォールバックは
-  // 置かない — 発行者が指した鍵と違う鍵で検証を通してしまえば、kid を付ける意味（鍵の取り違えを
-  // 検知すること）が無くなり、エンティティが JWKS で宣言した鍵用途の分離も破れる。一致鍵が無ければ
-  // 候補が空になり、下の find が undefined を返して TRUST_CHAIN_INVALID になる。
-  // kid が無い場合のみ全鍵を試行する（alg と鍵種別が食い違う鍵は不成立として次へ進む）。
-  const keysToTry =
-    kid !== undefined
-      ? jwks.keys.filter((key) => ownProperty<unknown>(key, 'kid') === kid)
-      : jwks.keys;
-
-  const signingKey = keysToTry.find((key) =>
-    verifyWithJwkOrFalse(alg as CredentialAlg, decoded, key),
+  // §3.2: `typ` は必須。他用途の JWT を Entity Statement として受理しない（RFC 8725 §3.11）。
+  // `kid` は非空文字列が必須で、JWKS 内の一致鍵**だけ**を試す（全鍵へのフォールバックは置かない）。
+  // ヘッダは own に限って読む（`Object.prototype` の汚染値で欠落を埋めさせない）。
+  const kid = ownProperty<unknown>(decoded.header, 'kid');
+  if (
+    ownProperty<unknown>(decoded.header, 'typ') !== ENTITY_STATEMENT_TYP ||
+    !isNonEmptyString(kid)
+  ) {
+    throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
+  }
+  const verified = jwks.keys.some(
+    (key) =>
+      ownProperty<unknown>(key, 'kid') === kid &&
+      verifyWithJwkOrFalse(alg as CredentialAlg, decoded, key),
   );
-  if (signingKey === undefined) {
+  if (!verified) {
     throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
   }
 
-  const statement = parseEntityStatement(decoded.payload);
-  const signingKid = ownProperty<unknown>(signingKey, 'kid');
-  return isNonEmptyString(signingKid) ? { statement, signingKid } : { statement };
+  return { statement: parseEntityStatement(decoded.payload), signingKid: kid };
 }
 
 /**
@@ -273,15 +272,15 @@ export function verifyDecodedStatement(
  * - Entity Configuration（自己署名）は自身の `jwks`（= payload 内）で検証する。
  * - Subordinate Statement は「発行者（上位）の JWKS」で検証する（呼び出し側が上位の鍵集合を渡す）。
  *
- * ヘッダ `kid` があれば一致する鍵**だけ**を試し（一致が無ければ拒否する）、`kid` が無ければ全鍵を
- * 順に試す。`alg=none` および未対応 alg は拒否する。
+ * ヘッダは `typ: entity-statement+jwt` と非空の `kid` が必須で、`kid` が一致する鍵**だけ**を試す
+ * （欠落・不一致は拒否する）。`alg=none` および未対応 alg は拒否する。
  *
  * 署名鍵の `kid` も必要な場合は `decodeAndVerifyStatementWithKey` を使う。
  *
  * @param jwt compact JWS（`header.payload.signature`）。
  * @param jwks 検証に用いる JWK Set。
  * @returns 署名検証を通過した EntityStatement。
- * @throws 3 セグメント不正・alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
+ * @throws 3 セグメント不正・`typ` / `kid` / alg 不正・署名不成立の場合（VericertsError、TRUST_CHAIN_INVALID）。
  */
 export function decodeAndVerifyStatement(jwt: string, jwks: JsonWebKeySet): EntityStatement {
   return decodeAndVerifyStatementWithKey(jwt, jwks).statement;
