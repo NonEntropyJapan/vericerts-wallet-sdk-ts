@@ -35,18 +35,13 @@ describe('createParallelDidWeb', () => {
     ['example.com%3A8443', 'dids:issuer', 'https://example.com:8443/dids/issuer/did.json'],
   ])('%s (path=%s) の did.json と配置 URL を作る', async (domain, path, url) => {
     const suffix = path === undefined ? domain : `${domain}:${path}`;
-    const { key, did, genesis } = signedGenesis({
+    const { did, genesis } = signedGenesis({
       domain,
       ...(path === undefined ? {} : { path }),
       document: documentFor(suffix),
     });
-    // `createDidWebVh` は `alsoKnownAs` を state に載せないので、次版で追加する。
-    const { alsoKnownAs } = documentFor(suffix);
-    const second = appendSigned([genesis], key, {
-      state: { ...genesis.state, alsoKnownAs: alsoKnownAs.map((a) => a.replace('{SCID}', did)) },
-    });
     const web = `did:web:${suffix}`;
-    const result = createParallelDidWeb({ log: [genesis, second] });
+    const result = createParallelDidWeb({ log: [genesis] });
     expect(result.did).toBe(web);
     expect(result.url).toBe(url);
     expect(result.document.id).toBe(web);
@@ -57,7 +52,7 @@ describe('createParallelDidWeb', () => {
     expect(result.document.assertionMethod).toEqual(['#key-1']);
     expect(result.document.alsoKnownAs).toEqual(['https://example.org/me', did]);
     expect(result.document.service?.map((s) => s.id)).toEqual([`${web}#files`, `${web}#whois`]);
-    expect(second.state.id).toBe(did);
+    expect(genesis.state.id).toBe(did);
 
     const fetchFn = (async () =>
       new Response(JSON.stringify(result.document), {

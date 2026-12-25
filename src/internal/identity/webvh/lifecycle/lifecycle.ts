@@ -104,6 +104,7 @@ function buildGenesisState(
   // （＝ 攻撃者の検証鍵が DID の認証手段として確定する）。スナップショット済みなので
   // 再評価は起きない。
   const controller = ownProperty<DIDDocument['controller']>(document, 'controller');
+  const alsoKnownAs = ownProperty<DIDDocument['alsoKnownAs']>(document, 'alsoKnownAs');
   const keyAgreement = ownProperty<DIDDocument['keyAgreement']>(document, 'keyAgreement');
   const capabilityInvocation = ownProperty<DIDDocument['capabilityInvocation']>(
     document,
@@ -122,6 +123,7 @@ function buildGenesisState(
     authentication: ownProperty<DIDDocument['authentication']>(document, 'authentication') ?? [],
     assertionMethod: ownProperty<DIDDocument['assertionMethod']>(document, 'assertionMethod') ?? [],
     ...(controller !== undefined ? { controller } : {}),
+    ...(alsoKnownAs !== undefined ? { alsoKnownAs } : {}),
     ...(keyAgreement !== undefined ? { keyAgreement } : {}),
     ...(capabilityInvocation !== undefined ? { capabilityInvocation } : {}),
     ...(capabilityDelegation !== undefined ? { capabilityDelegation } : {}),
