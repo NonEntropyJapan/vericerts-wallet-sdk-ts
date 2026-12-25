@@ -1,5 +1,5 @@
 /**
- * well-known Metadata の「JSON または JWT」取得（OID4VCI 1.0 §12.2.2 / #4086）。
+ * well-known Metadata の「JSON または JWT」取得（OID4VCI 1.0 §12.2.2）。
  *
  * 署名付き Credential Issuer Metadata を受け取れるよう、`Accept` に `application/jwt` を載せる入口
  * `fetchWellKnownJsonOrJwt` を足した。署名なしの `fetchWellKnownJson` は従来どおり `Accept:

@@ -1,5 +1,5 @@
 /**
- * 署名付き Metadata の入口検査と取得方針の値（OID4VCI 1.0 §12.2.3 / #4086）。
+ * 署名付き Metadata の入口検査と取得方針の値（OID4VCI 1.0 §12.2.3）。
  *
  * 検証済み payload は署名なしと同じ入口検査（`credential_issuer` の一致・エンドポイントの公開 HTTPS）を通る。
  * `signedIssuerMetadata` が `'prefer'` / `'require'` 以外なら、黙って無効化せず取得前に 3004 で拒否する。

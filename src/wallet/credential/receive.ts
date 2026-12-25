@@ -68,7 +68,7 @@ export async function receiveCredentialWith(
   const { hasCustomVerify, verifyReceived } = readVerifyReceived(opts);
   const deps = buildReceiveDeps(opts, { signer, holderDid: did, keyId }, verifyReceived);
   // Issuer Metadata の取得方法（署名付き Metadata の方針）は `createWallet` の信頼材料から選ぶ。
-  // `opts` には載せない（`ReceiveCredentialDeps` に出さない。#4086）。
+  // `opts` には載せない（`ReceiveCredentialDeps` に出さない）。
   const fetchMetadata = issuerMetadataFetcherOf(issuerTrust);
   const received = await receiveCredentialWithMetadata(offerURI, deps, fetchMetadata);
   if (!hasCustomVerify) {

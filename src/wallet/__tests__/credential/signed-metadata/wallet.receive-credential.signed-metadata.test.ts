@@ -1,5 +1,5 @@
 /**
- * `createWallet({ signedIssuerMetadata })` と `Wallet.receiveCredential`（OID4VCI 1.0 §12.2.3 / #4086）。
+ * `createWallet({ signedIssuerMetadata })` と `Wallet.receiveCredential`（OID4VCI 1.0 §12.2.3）。
  *
  * - 署名付き Metadata は `createWallet` の階層だけに出す。`receiveCredential` の `opts` には
  *   出さない: `opts.signedIssuerMetadata` は読まれず、呼び出しごとに要求・緩和できない。

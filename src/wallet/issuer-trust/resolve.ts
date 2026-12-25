@@ -97,7 +97,7 @@ export interface ReceivedIssuerTrust {
    */
   readonly jwtVcIssuerMetadataFetchImpl: FetchLike | undefined;
   /**
-   * 署名付き Credential Issuer Metadata の取得方針（`createWallet({ signedIssuerMetadata })`。#4086）。
+   * 署名付き Credential Issuer Metadata の取得方針（`createWallet({ signedIssuerMetadata })`）。
    *
    * 純データなので `ownProperty` で読み、**未指定でも own プロパティとして載せる**
    * （{@link buildReceivedIssuerTrust}）。省略すると `Object.prototype.signedIssuerMetadata` の汚染値が
