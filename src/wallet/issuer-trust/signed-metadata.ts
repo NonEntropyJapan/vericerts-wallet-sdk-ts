@@ -4,8 +4,8 @@
  * `createWallet({ signedIssuerMetadata })` が指定されていれば署名付き Metadata の取得方針
  * （`internal/auth/eudi/issuance/signed-metadata.ts`）を、未指定なら従来の署名なしのみの取得
  * （`fetchIssuerMetadata`）を返す。`wallet.receiveCredential`・`receivePID`・`receiveEAA` が同じ関数で選ぶので、
- * 経路ごとに方針が食い違わない。方針は `ReceivedIssuerTrust` にだけ載せ、`receiveCredential` の deps
- * （`RECEIVE_DEPS_KEYS`）や拡張の `fetchIssuerMetadata` には出さない（方針は Trust Anchor を持つ `createWallet` の階層で一度だけ決めるため）。
+ * 経路ごとに方針が食い違わない。受領フローの方針は `ReceivedIssuerTrust` にだけ載せ、`receiveCredential` の deps
+ * （`RECEIVE_DEPS_KEYS`）には出さない（方針は Trust Anchor を持つ `createWallet` の階層で一度だけ決めるため）。
  */
 
 import {

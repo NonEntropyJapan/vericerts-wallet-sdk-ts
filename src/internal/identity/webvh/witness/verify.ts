@@ -103,6 +103,21 @@ export function verifyWitnessApprovals(
   items: readonly WebVhWitnessFileItem[],
   scope?: ResolutionWorkBudget,
 ): void {
+  if (firstUnapprovedIndex(log, items, scope) !== undefined) {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
+  }
+}
+
+/**
+ * {@link verifyWitnessApprovals} と同じ検証で、承認が閾値に満たない最初の版の添字を返す（全版が承認済みなら `undefined`）。
+ *
+ * @throws proof 数・署名検証回数が上限を超える場合（VericertsError、code `2001`）。
+ */
+export function firstUnapprovedIndex(
+  log: VerifiedLog,
+  items: readonly WebVhWitnessFileItem[],
+  scope?: ResolutionWorkBudget,
+): number | undefined {
   const indexOfVersion = new Map(log.entries.map((entry, index) => [entry.versionId, index]));
   // 版の添字ごとの proof 群（Log にない `versionId` の項目は捨てる）。
   const proofsByIndex = new Map<number, readonly WebVhProof[]>();
@@ -139,7 +154,8 @@ export function verifyWitnessApprovals(
     }
     const approvals = config.witnesses.filter((id) => (latestApproved.get(id) ?? -1) >= index);
     if (approvals.length < config.threshold) {
-      throw new VericertsError(ErrorCodes.INVALID_DID);
+      return index;
     }
   }
+  return undefined;
 }

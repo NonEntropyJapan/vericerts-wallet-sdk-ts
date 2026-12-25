@@ -10,7 +10,7 @@
  * 警告を出さない。非推奨の API には `markDeprecated` を使い、代替 API を案内する。
  */
 
-import { fetchIssuerMetadata as fetchIssuerMetadataImpl } from '../internal/auth/eudi/issuance/metadata.js';
+import { fetchIssuerMetadataWithOptions } from '../internal/auth/eudi/issuance/signed-metadata.js';
 import {
   presentEAACredential as presentEAACredentialImpl,
   presentPIDCredential as presentPIDCredentialImpl,
@@ -60,6 +60,7 @@ import {
 } from '../wallet/eudi/verified-receive.js';
 
 export type { IssuerEndpoints } from '../internal/auth/eudi/issuance/metadata.js';
+export type { FetchIssuerMetadataOptions } from '../internal/auth/eudi/issuance/signed-metadata.js';
 export type { ReceiveDeps } from '../internal/auth/eudi/issuance/types.js';
 /** `presentPID` / `presentEAA` で EUDI の PID・(Q)EAA を提示する際のオプション。 */
 export type {
@@ -121,7 +122,16 @@ export const presentPIDCredential = markExperimental(
 );
 export const receiveVerifiedEAA = markExperimental('receiveVerifiedEAA', receiveVerifiedEAAImpl);
 export const receiveVerifiedPID = markExperimental('receiveVerifiedPID', receiveVerifiedPIDImpl);
-export const fetchIssuerMetadata = markExperimental('fetchIssuerMetadata', fetchIssuerMetadataImpl);
+/**
+ * Credential Issuer Metadata を取得し、エンドポイント群へ解決する。
+ *
+ * 第 4 引数の `signedIssuerMetadata`（`'prefer'` / `'require'`）と `issuerTrustAnchors` で、署名付き Metadata を
+ * 検証して使える。未指定・`'off'` は署名なしのみを取得する。失敗は VericertsError（code `3004`）。
+ */
+export const fetchIssuerMetadata = markExperimental(
+  'fetchIssuerMetadata',
+  fetchIssuerMetadataWithOptions,
+);
 /**
  * OpenID4VCI 1.1 Interactive Authorization の PoC（SD-JWT VC の提示だけ）。根拠の仕様は
  * Implementers Draft 未到達で、互換性なく変更する。

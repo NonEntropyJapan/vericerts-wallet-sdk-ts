@@ -52,13 +52,17 @@ function buildPaddedChain(pad: () => unknown): Map<string, string> {
       const childId = entityId(i - 1);
       responses.set(
         `${id}/fetch?sub=${encodeURIComponent(childId)}`,
-        signStatement(entityKey(i), {
-          iss: id,
-          sub: childId,
-          ...validPeriod(),
-          jwks: { keys: [toJwk(entityKey(i - 1), `k${i - 1}`)] },
-          pad: pad(),
-        }),
+        signStatement(
+          entityKey(i),
+          {
+            iss: id,
+            sub: childId,
+            ...validPeriod(),
+            jwks: { keys: [toJwk(entityKey(i - 1), `k${i - 1}`)] },
+            pad: pad(),
+          },
+          { kid: `k${i}` },
+        ),
       );
     }
   }

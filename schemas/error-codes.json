@@ -1296,6 +1296,7 @@
       "description": "Trust Chain 不成立",
       "related_apis": [
         "buildTrustChain",
+        "buildTrustChainWithAnchors",
         "verifyCredential",
         "verifySdJwt"
       ],
@@ -1308,7 +1309,8 @@
       "description": "Entity Statement 取得失敗（Entity Configuration / Subordinate Statement）",
       "related_apis": [
         "resolveEntityConfiguration",
-        "buildTrustChain"
+        "buildTrustChain",
+        "buildTrustChainWithAnchors"
       ],
       "fail_safe": "FO-6"
     },
@@ -1319,6 +1321,7 @@
       "description": "無効化宣言された鍵による署名",
       "related_apis": [
         "buildTrustChain",
+        "buildTrustChainWithAnchors",
         "verifyCredential",
         "verifySdJwt",
         "verifyPresentation"

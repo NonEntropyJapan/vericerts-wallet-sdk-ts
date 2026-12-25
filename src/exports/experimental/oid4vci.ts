@@ -2,6 +2,7 @@
 
 export type { DcqlQuery } from '../../internal/auth/dcql/dcql.js';
 export type { IssuerEndpoints } from '../../internal/auth/eudi/issuance/metadata.js';
+export type { FetchIssuerMetadataOptions } from '../../internal/auth/eudi/issuance/signed-metadata.js';
 export type { OAuth2AuthzDetails } from '../../internal/auth/oid4vci/par/index.js';
 export type { TokenResponse } from '../../internal/auth/oid4vci/token/oid4vci-token-http.js';
 export type { SdJwtPresentationInput } from '../../internal/auth/oid4vp/oid4vp.js';

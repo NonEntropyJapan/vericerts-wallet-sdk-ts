@@ -52,10 +52,6 @@ const READ_GROUPS: readonly ReadGroup[] = [
       '返し、Trust Anchor のピン鍵は `isPinnedJwkSet` が own の `keys` 配列を確認済み。`keys` は継承では埋まらない。' +
       '（汚染された Object.prototype.keys は parseJwks / isPinnedJwkSet が own 限定で読むので入口で効かない）',
     reads: [
-      [
-        'src/internal/trust/federation/revocation/trust-chain-revocation.ts',
-        ['child.statement.jwks.keys'],
-      ],
       ['src/internal/credential/issuer-key-revocation.ts', ['node.statement.jwks.keys']],
       ['src/internal/trust/federation/statement/statement.ts', ['jwks.keys']],
       [

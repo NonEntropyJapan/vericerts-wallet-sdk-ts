@@ -207,8 +207,8 @@ export interface WalletOptions {
    * 空・未設定なら、`createWallet` は成功し、**実行時に** `3004`（`signed_metadata_untrusted`）で失敗する。
    * `'prefer'` / `'require'` 以外の値は、取得前に `3004`（`signed_metadata_policy_invalid`）で拒否する。
    *
-   * 本オプションは `createWallet` の階層だけに出る。`receiveCredential` の `opts` や、拡張の `fetchIssuerMetadata` には
-   * 出さない。`receiveCredential` / `receivePID` / `receiveEAA` が同じ方針を使う。
+   * `receiveCredential` / `receivePID` / `receiveEAA` が同じ方針を使う。`receiveCredential` の `opts` には出さない。
+   * 実験的な公開 API `fetchIssuerMetadata` は、同じ方針を自身の引数で受け取る。
    */
   readonly signedIssuerMetadata?: 'prefer' | 'require';
   /**

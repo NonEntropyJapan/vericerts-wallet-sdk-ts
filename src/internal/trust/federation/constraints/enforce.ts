@@ -57,8 +57,8 @@ export interface ConstraintSubjects {
  * - `naming_constraints`: `sub` から Leaf までの全 Entity Identifier のホスト部が、`excluded` に
  *   合致せず、`permitted` があればいずれかに合致すること。
  * - `allowed_entity_types`: 下位の `metadata` の Entity Type が許可リスト（と `federation_entity`）に含まれること。
- *   仕様は不許可 Type の `metadata` を取り除くが、本 SDK は解決後 metadata を返さず、呼び出し側が
- *   `TrustChainNode.statement.metadata` を直接読むため、取り除かずチェーンごと拒否する（fail-closed）。
+ *   仕様は不許可 Type の `metadata` を取り除くが、呼び出し側が `TrustChainNode.statement.metadata` を
+ *   直接読めるため、取り除かずチェーンごと拒否する（fail-closed）。
  *
  * `allowed_entity_types` は 1 度だけ `Set` にして照合する（件数 N の Entity Type × 長さ M の許可リストの
  * 総当たり O(N×M) にしない）。走査・照合の総数は `budget` に計上し、超過は拒否する。

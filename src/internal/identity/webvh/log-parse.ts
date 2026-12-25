@@ -28,6 +28,35 @@ import {
  * @throws 行が JSON 不正・必須メンバ欠落・エントリ 0 件、またはエントリ数・1 行の長さが上限超過の場合（VericertsError、code `2001`）。
  */
 export function parseDidLog(text: string): WebVhLogEntry[] {
+  return parseLines(text, false).entries;
+}
+
+/** {@link parseDidLogPrefix} の結果。 */
+export interface DidLogPrefix {
+  readonly entries: WebVhLogEntry[];
+  /** パースできない行があり、そこで打ち切った。 */
+  readonly truncated: boolean;
+}
+
+/**
+ * {@link parseDidLog} と同じだが、2 行目以降の不正な行（JSON 不正・構造不正）では例外にせず、その手前までを返す。
+ * 件数・長さの上限超過は打ち切らず拒否する。
+ *
+ * @throws 1 行目が不正・エントリ 0 件・上限超過の場合（VericertsError、code `2001`）。
+ */
+export function parseDidLogPrefix(text: string): DidLogPrefix {
+  return parseLines(text, true);
+}
+
+/**
+ * 検証エラーを「不正なエントリ」として打ち切ってよいか。件数・長さ・仕事量の上限超過（`context.reason` を持つ）と、
+ * SDK 以外の例外は打ち切らない（部分的な受理に変えない）。
+ */
+export function isEntryInvalidity(error: unknown): boolean {
+  return error instanceof VericertsError && error.context?.reason === undefined;
+}
+
+function parseLines(text: string, tolerate: boolean): DidLogPrefix {
   // 空行・空白のみの行は読み飛ばす（判定の実体は共有ヘルパ）。
   const lines = text.split('\n').filter(isNonBlankString);
   if (lines.length === 0) {
@@ -38,15 +67,25 @@ export function parseDidLog(text: string): WebVhLogEntry[] {
   const entries: WebVhLogEntry[] = [];
   for (const line of lines) {
     rejectDidLogOversized(line.length, MAX_LOG_ENTRY_CHARS);
-    let parsed: unknown;
     try {
-      parsed = parseJsonWithoutPrototype(line);
-    } catch {
-      throw new VericertsError(ErrorCodes.INVALID_DID);
+      entries.push(toLogEntry(parseLine(line)));
+    } catch (error) {
+      if (tolerate && entries.length > 0 && isEntryInvalidity(error)) {
+        return { entries, truncated: true };
+      }
+      throw error;
     }
-    entries.push(toLogEntry(parsed));
   }
-  return entries;
+  return { entries, truncated: false };
+}
+
+/** 1 行を JSON として読む（不正は `2001`）。 */
+function parseLine(line: string): unknown {
+  try {
+    return parseJsonWithoutPrototype(line);
+  } catch {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
+  }
 }
 
 /**

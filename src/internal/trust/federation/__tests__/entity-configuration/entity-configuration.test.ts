@@ -227,7 +227,7 @@ describe('resolveEntityConfiguration - 検証失敗（5010）', () => {
       iss: ENTITY_ID,
       sub: 'https://other.example.eu',
       ...validPeriod(),
-      jwks: { keys: [toJwk(LEAF_KEY)] },
+      jwks: { keys: [toJwk(LEAF_KEY, 'leaf-1')] },
     });
     await expectRejectCode(
       resolveEntityConfiguration(ENTITY_ID, {
@@ -244,7 +244,7 @@ describe('resolveEntityConfiguration - 検証失敗（5010）', () => {
       iss: otherId,
       sub: otherId,
       ...validPeriod(),
-      jwks: { keys: [toJwk(LEAF_KEY)] },
+      jwks: { keys: [toJwk(LEAF_KEY, 'leaf-1')] },
     });
     await expectRejectCode(
       // fetch は ENTITY_ID の well-known に対して otherId の EC を返す。
@@ -262,7 +262,7 @@ describe('resolveEntityConfiguration - 検証失敗（5010）', () => {
       sub: ENTITY_ID,
       iat: NOW_SECONDS - 7200,
       exp: NOW_SECONDS - 3600,
-      jwks: { keys: [toJwk(LEAF_KEY)] },
+      jwks: { keys: [toJwk(LEAF_KEY, 'leaf-1')] },
     });
     await expectRejectCode(
       resolveEntityConfiguration(ENTITY_ID, {

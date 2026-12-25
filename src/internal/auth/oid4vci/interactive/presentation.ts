@@ -92,7 +92,6 @@ export function parseInteractivePresentationRequest(
  */
 export function buildInteractiveVpToken(
   query: InteractivePresentationQuery,
-  challengeEndpoint: string,
   inputs: readonly SdJwtPresentationInput[],
 ): VpToken {
   if (
@@ -109,15 +108,7 @@ export function buildInteractiveVpToken(
     });
   }
   return buildVPToken(
-    {
-      responseType: 'vp_token',
-      clientId: query.audience,
-      responseMode: IA_RESPONSE_MODE_POST,
-      responseUri: challengeEndpoint,
-      nonce: query.nonce,
-      state: '',
-      dcqlQuery: query.dcqlQuery,
-    },
+    { clientId: query.audience, nonce: query.nonce, dcqlQuery: query.dcqlQuery },
     inputs,
   );
 }

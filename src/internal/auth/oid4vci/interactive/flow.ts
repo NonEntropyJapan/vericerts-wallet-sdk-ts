@@ -235,7 +235,7 @@ export async function requestTokenViaInteractiveAuthorization(
         retriable: false,
       });
     }
-    const vpToken = buildInteractiveVpToken(query, server.challengeEndpoint, inputs);
+    const vpToken = buildInteractiveVpToken(query, inputs);
     response = await postAuthorizationChallenge(
       server.challengeEndpoint,
       new URLSearchParams({

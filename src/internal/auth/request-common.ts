@@ -187,6 +187,38 @@ function assertResponseUriIsSafe(
  */
 export const MIN_NONCE_LENGTH = 22;
 
+/** `nonce` が下限（`MIN_NONCE_LENGTH`）以上の長さかを検査する。短い nonce はリプレイ耐性の前提を欠く。 */
+export function assertRequestNonceLength(nonce: string): void {
+  if (nonce.length < MIN_NONCE_LENGTH) {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: { reason: 'nonce_too_short' },
+    });
+  }
+}
+
+/**
+ * `required_loa` の生値を検証する。未指定は「LoA 判定不要」。告知された不正な値は「未指定」へ丸めず
+ * 拒否する（丸めると `opts.checkLoa` の判定が無言で省かれる）。
+ */
+export function parseRequiredLoA(value: unknown): LoA | undefined {
+  if (value !== undefined && !isLoA(value)) {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: { reason: 'invalid_required_loa' },
+    });
+  }
+  return value;
+}
+
+/** `purpose` の生値を検証する。告知されたが文字列でない値は「未宣言」へ丸めない（purpose 判定が緩むのを避ける）。 */
+export function parsePurpose(value: unknown): string | undefined {
+  if (value !== undefined && typeof value !== 'string') {
+    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
+      context: { reason: 'invalid_purpose' },
+    });
+  }
+  return value;
+}
+
 /** 共通の必須クレーム検証と Request 構造組み立て。 */
 export function buildRequest(params: {
   responseType: unknown;
@@ -223,12 +255,8 @@ export function buildRequest(params: {
       context: { reason: 'unsupported_response_type' },
     });
   }
-  // 上の非空検査で string と確定している。短い nonce はリプレイ耐性（Verifier 側の乱数性）の前提を欠く。
-  if ((nonce as string).length < MIN_NONCE_LENGTH) {
-    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
-      context: { reason: 'nonce_too_short' },
-    });
-  }
+  // 上の非空検査で string と確定している。
+  assertRequestNonceLength(nonce as string);
   // 任意メンバと同じく own 限定で読む（汚染値が「署名検証済み」に化けると `x509_hash:` の fail-closed が破れる）。
   const verifier = ownProperty<VerifierIdentification>(params, 'verifier');
   if (verifier !== undefined && clientId !== `${X509_HASH_PREFIX}${verifier.x509Hash}`) {
@@ -247,26 +275,8 @@ export function buildRequest(params: {
   const presentationDefinition = opt<Record<string, unknown>>('presentationDefinition');
   const clientMetadata = opt<Record<string, unknown>>('clientMetadata');
   const transactionData = opt<readonly EncodedTransactionData[]>('transactionData');
-  // `requiredLoA` は Verifier 由来の生値（クエリパラメータ文字列 / JAR クレーム）であり、
-  // `low` / `substantial` / `high` のいずれでもない値は検証せずキャストしない（own-property.ts の
-  // 注意）。「未指定」（`undefined`）は LoA 判定自体が不要という正当な状態のため許容するが、
-  // **告知はされたが値が不正**（大文字表記・前後空白・別表記ゆれ等）は「未指定」に丸めてしまうと
-  // `opts.checkLoa` の LoA 判定が無言でスキップされ、実質 fail-open になる。
-  // 告知された以上は認識できる値でなければ拒否し、Request パース自体を fail-closed に倒す。
-  const requiredLoARaw = opt<unknown>('requiredLoA');
-  if (requiredLoARaw !== undefined && !isLoA(requiredLoARaw)) {
-    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
-      context: { reason: 'invalid_required_loa' },
-    });
-  }
-  const requiredLoA = requiredLoARaw as LoA | undefined;
-  // 告知されたが文字列でない `purpose` は「未宣言」へ丸めない（purpose 判定が無言で緩むのを避ける）。
-  const purpose = opt<unknown>('purpose');
-  if (purpose !== undefined && typeof purpose !== 'string') {
-    throw new VericertsError(ErrorCodes.OID4VP_REQUEST_PARSE_FAILED, {
-      context: { reason: 'invalid_purpose' },
-    });
-  }
+  const requiredLoA = parseRequiredLoA(opt<unknown>('requiredLoA'));
+  const purpose = parsePurpose(opt<unknown>('purpose'));
   const rpAuthorizedScope = opt<RpAuthorizedScope>('rpAuthorizedScope');
   const requestObject = opt<string>('requestObject');
   const request: PresentationRequest = {
