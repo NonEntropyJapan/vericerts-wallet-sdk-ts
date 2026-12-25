@@ -26,6 +26,7 @@
     "src/exports/oid4vci.ts",
     "src/exports/oid4vp.ts",
     "src/exports/persona.ts",
+    "src/exports/status-list.ts",
     "src/exports/trust.ts"
   ],
   "exclude": ["src/**/*.test.ts"]
