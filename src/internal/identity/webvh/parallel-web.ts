@@ -49,8 +49,19 @@ function invalid(): VericertsError {
 }
 
 /**
+ * エンコードされたラベルが IDN か。全角英数字・soft hyphen などは UTS46 で ASCII に写るので、写した後も非 ASCII が
+ * 残るものに限る（ASCII の別表記や、全角文字で綴った `xn--` を A-label にしない）。
+ */
+function isIdnLabel(label: string): boolean {
+  const mapped = decodeURIComponent(label)
+    .normalize('NFKC')
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
+  return /\P{ASCII}/u.test(mapped);
+}
+
+/**
  * did:webvh の domain を did:web の表記にする。パーセントエンコードされた IDN（非 ASCII のバイトだけをエンコードし、
- * そのラベルがすべて A-label になるもの）は `host` / `host%3Aport` の A-label 表記にする。それ以外は入力のまま返し、
+ * そのラベルがすべて IDN のもの）は `host` / `host%3Aport` の A-label 表記にする。それ以外は入力のまま返し、
  * パーセントエンコードが残るものは `didWebToUrl` に拒否させる。
  *
  * @param domain `parseWebVh` を通った domain。
@@ -63,11 +74,10 @@ function toDidWebDomain(domain: string): string {
   }
   const { host, port } = resolveWebVhHost(domain);
   const labels = name.split('.');
-  const hostLabels = host.split('.');
-  // UTS46 は全角英数字・全角ドット・soft hyphen などを ASCII や区切りに写すので、IDN でない別表記は変換しない。
+  // 全角ドットなどは UTS46 で区切りに写り、ラベル数が変わる。
   const isIdn =
-    hostLabels.length === labels.length &&
-    labels.every((label, i) => !label.includes('%') || hostLabels[i]?.startsWith('xn--'));
+    host.split('.').length === labels.length &&
+    labels.every((label) => !label.includes('%') || isIdnLabel(label));
   if (!isIdn) {
     return domain;
   }

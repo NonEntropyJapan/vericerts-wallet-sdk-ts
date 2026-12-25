@@ -133,6 +133,8 @@ describe('createParallelDidWeb', () => {
     ['ASCII のパーセントエンコード', '%65xample.com'],
     ['全角英字（ASCII に写る）', '%EF%BD%85xample.com'],
     ['soft hyphen（除去されて ASCII になる）', 'exa%C2%ADmple.com'],
+    ['全角文字で綴った A-label', '%EF%BD%98n--bcher-kva.example.com'],
+    ['soft hyphen を挟んだ A-label', 'x%C2%ADn--bcher-kva.example.com'],
     ['全角ドット（ラベル区切りに写る）', 'b%C3%BCcher%E3%80%82example.example.com'],
     ['全角数字の IPv4', '%EF%BC%91%EF%BC%92%EF%BC%97.0.0.1'],
     ['IPv4', '127.0.0.1'],
