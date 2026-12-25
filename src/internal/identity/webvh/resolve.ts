@@ -11,6 +11,10 @@
  *   （`./witness/verify.ts`）。
  * - 失効（`parameters.deactivated: true`）した版の DID Document は返さない。過去の版を指定して解決した場合は
  *   メタデータの `deactivated` が `true` になる（DID の最新状態）。
+ * - 不正なエントリを含むログは全体を拒否する。`allowInvalidLaterEntries` を指定した場合だけ、版を明示した解決で
+ *   最初の不正エントリより前の版を返し、メタデータの `laterInvalidEntry` で知らせる（spec: Read (Resolve) 10・11）。
+ * - 返す DID Document には、暗黙の `#files` / `#whois` サービスを補う（`./implicit-services.ts`）。更新の `state` を
+ *   作るときは、解決結果ではなく最後のログエントリの `state` を起点にする。
  *
  * 例外メッセージ・`context` に DID 文字列・URL・Log 本文・鍵バイトを含めない。
  */
@@ -33,11 +37,19 @@ import {
   webVhLogUrl,
   webVhWitnessUrl,
 } from './codec.js';
-import { parseVersionTime } from './lifecycle/version-time.js';
+import { withImplicitServices } from './implicit-services.js';
+import { parseDidLogPrefix } from './log-parse.js';
 import type { ActiveParameters } from './parameters.js';
-import { type VerifiedLog, verifyChain } from './verify.js';
+import { buildMetadata, selectIndex, type WebVhResolution } from './resolve-metadata.js';
+import { type VerifiedLog, type VerifiedPrefix, verifyChain, verifyChainPrefix } from './verify.js';
 import { parseWitnessFile } from './witness/file.js';
-import { verifyWitnessApprovals } from './witness/verify.js';
+import { firstUnapprovedIndex, verifyWitnessApprovals } from './witness/verify.js';
+
+export type {
+  WebVhDidMetadata,
+  WebVhResolution,
+  WebVhWitnessMetadata,
+} from './resolve-metadata.js';
 
 /** did:webvh の DID 解決オプション。`versionId` / `versionTime` / `versionNumber` はいずれか 1 つ。未指定で最新版を返す。 */
 export interface WebVhResolveOptions {
@@ -55,6 +67,25 @@ export interface WebVhResolveOptions {
    * ピン留めできるのに did:webvh だけがグローバル `fetch` へ素通りする。
    */
   readonly fetchFn?: typeof fetch;
+}
+
+/** メタデータを返す解決のオプション。 */
+export interface WebVhResolveWithMetadataOptions extends WebVhResolveOptions {
+  /**
+   * `true` の場合、後続のエントリが不正（改ざん・署名欠落・JSON 不正・witness の承認不足など）なログでも、
+   * `versionId` / `versionNumber` / `versionTime` で指定した、最初の不正エントリより前の版を解決する。
+   * 監査や過去時点の検証向け。指定なし（最新版）の解決は拒否する。`versionTime` は、次の版も検証できた版だけを返す。
+   * 返した場合はメタデータの `laterInvalidEntry` が付く。既定は `false`（ログ全体を拒否）。
+   */
+  readonly allowInvalidLaterEntries?: boolean;
+}
+
+/** ログと witness の取得元（内部用。watcher からの取得で差し替える）。 */
+export interface WebVhLogSource {
+  readonly logUrl: string;
+  readonly witnessUrl: string;
+  /** 取得した witness の本文を `did-witness.json` の形にする。 */
+  readonly witnessText: (body: string) => string;
 }
 
 /** 解決の途中で呼ばれる内部フック（公開 API ではない。バレル非公開）。拡張の in-flight 予算が witness 用の取得ぶんを確保するための仕組み。 */
@@ -85,95 +116,17 @@ export function createWebVhAttemptLedger(): WebVhAttemptLedger {
   return { units: 0, body: 0 };
 }
 
-/** 解決メタデータの `witness`（`threshold` は文字列。DID Resolution が整数を禁じるため。`{}` は witness なし）。 */
-export interface WebVhWitnessMetadata {
-  readonly threshold?: string;
-  readonly witnesses?: readonly { readonly id: string }[];
-}
-
-/** did:webvh の解決メタデータ（DID Document Metadata）。 */
-export interface WebVhDidMetadata {
-  /** 解決した版の `versionId`。 */
-  readonly versionId: string;
-  /** 解決した版の `versionTime`。 */
-  readonly versionTime: string;
-  /** 初版の `versionTime`。 */
-  readonly created: string;
-  /** 最後の有効な版の `versionTime`。 */
-  readonly updated: string;
-  readonly scid: string;
-  readonly portable: boolean;
-  /** DID が失効しているか（過去の版を指定して解決したときも DID の最新状態）。 */
-  readonly deactivated: boolean;
-  /** キャッシュ秒数（文字列）。 */
-  readonly ttl: string;
-  readonly witness: WebVhWitnessMetadata;
-  readonly watchers: readonly string[];
-}
-
-/** {@link resolveDidWebVhWithMetadata} の結果。 */
-export interface WebVhResolution {
-  readonly document: DIDDocument;
-  readonly metadata: WebVhDidMetadata;
-}
-
-function invalid(): VericertsError {
-  return new VericertsError(ErrorCodes.INVALID_DID);
-}
-
 /**
- * 解決オプションに該当する版の添字を選ぶ（オプションは own 限定で読む。汚染で「最新版の解決」が攻撃者指定の版ピンに化けるのを
- * 防ぐ）。
+ * 検証した先頭の版を `length` 件に切り詰める。有効な版が 1 つも残らなければ拒否する。
  */
-function selectIndex(log: VerifiedLog, options: WebVhResolveOptions | undefined): number {
-  const { entries } = log;
-  const versionId = options ? ownProperty<string>(options, 'versionId') : undefined;
-  const versionTime = options ? ownProperty<string>(options, 'versionTime') : undefined;
-  const versionNumber = options ? ownProperty<number>(options, 'versionNumber') : undefined;
-  const given = [versionId, versionTime, versionNumber].filter((value) => value !== undefined);
-  if (given.length > 1) {
-    throw invalid();
+function truncateLog(log: VerifiedLog, length: number): VerifiedLog {
+  if (length === 0) {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
   }
-  let index = entries.length - 1;
-  if (versionId !== undefined) {
-    index = entries.findIndex((entry) => entry.versionId === versionId);
-  } else if (versionNumber !== undefined) {
-    index =
-      Number.isSafeInteger(versionNumber) && versionNumber >= 1 && versionNumber <= entries.length
-        ? versionNumber - 1
-        : -1;
-  } else if (versionTime !== undefined) {
-    const at = parseVersionTime(versionTime);
-    index = entries.findLastIndex((entry) => parseVersionTime(entry.versionTime) <= at);
-  }
-  if (index < 0) {
-    throw invalid();
-  }
-  return index;
-}
-
-/** 解決メタデータを組み立てる。 */
-function buildMetadata(log: VerifiedLog, index: number): WebVhDidMetadata {
-  const entry = log.entries[index] as VerifiedLog['entries'][number];
-  const last = log.parameters[log.parameters.length - 1] as ActiveParameters;
-  const { witness } = last;
   return {
-    versionId: entry.versionId,
-    versionTime: entry.versionTime,
-    created: (log.entries[0] as VerifiedLog['entries'][number]).versionTime,
-    updated: (log.entries[log.entries.length - 1] as VerifiedLog['entries'][number]).versionTime,
-    scid: last.scid,
-    portable: last.portable,
-    deactivated: last.deactivated,
-    ttl: String(last.ttl),
-    witness:
-      witness === undefined
-        ? {}
-        : {
-            threshold: String(witness.threshold),
-            witnesses: witness.witnesses.map((id) => ({ id })),
-          },
-    watchers: last.watchers,
+    entries: log.entries.slice(0, length),
+    parameters: log.parameters.slice(0, length),
+    witnessRequired: log.witnessRequired.slice(0, length),
   };
 }
 
@@ -191,7 +144,7 @@ function buildMetadata(log: VerifiedLog, index: number): WebVhDidMetadata {
  * に分離する（「取得＝resolution 失敗」と「検証失敗」を区別）。
  *
  * @param did did:webvh 文字列。
- * @param options 解決オプション（versionId / versionTime / versionNumber / fetchFn）。
+ * @param options 解決オプション（versionId / versionTime / versionNumber / fetchFn / allowInvalidLaterEntries）。
  * @param scope 解決スコープ全体の仕事量予算（署名検証・鍵ハッシュを計上する。省略時は計上しない）。
  * @returns 対象版の DID Document と解決メタデータ。
  * @throws 形式不正・チェーン検証失敗・deactivated・該当する版なしの場合（code `2001`）、取得失敗の場合（code `2003`）、
@@ -199,10 +152,19 @@ function buildMetadata(log: VerifiedLog, index: number): WebVhDidMetadata {
  */
 export async function resolveDidWebVhWithMetadata(
   did: string,
-  options?: WebVhResolveOptions,
+  options?: WebVhResolveWithMetadataOptions,
   scope?: ResolutionWorkBudget,
 ): Promise<WebVhResolution> {
-  return resolveWithHooks(did, options, scope, undefined);
+  return resolveWithHooks(did, options, scope, undefined, {
+    allowInvalidLaterEntries: allowsInvalidLaterEntries(options),
+  });
+}
+
+/** `allowInvalidLaterEntries` を own 限定で読む（汚染で既定の fail-closed が緩まないようにする）。 */
+export function allowsInvalidLaterEntries(options: object | undefined): boolean {
+  return (
+    options !== undefined && ownProperty<unknown>(options, 'allowInvalidLaterEntries') === true
+  );
 }
 
 /**
@@ -219,16 +181,24 @@ export async function resolveDidWebVhHooked(
   scope: ResolutionWorkBudget | undefined,
   hooks: WebVhResolveHooks,
 ): Promise<DIDDocument> {
-  return (await resolveWithHooks(did, undefined, scope, hooks)).document;
+  return (await resolveWithHooks(did, undefined, scope, hooks, {})).document;
 }
 
-async function resolveWithHooks(
+/**
+ * 取得・検証・版の選択を行う解決の本体（内部用。公開 API ではない）。
+ *
+ * @param mode.allowInvalidLaterEntries 後続の不正エントリを許す。
+ * @param mode.source ログと witness の取得元（省略時は DID の示す場所）。
+ */
+export async function resolveWithHooks(
   did: string,
   options: WebVhResolveOptions | undefined,
   callerScope: ResolutionWorkBudget | undefined,
   hooks: WebVhResolveHooks | undefined,
+  mode: { readonly allowInvalidLaterEntries?: boolean; readonly source?: WebVhLogSource },
 ): Promise<WebVhResolution> {
   const parsed = parseWebVh(did);
+  const { source } = mode;
   // 取り直しでは 1 回目の課金を残し、2 回目はその分を控除枠にして自分の消費を相殺する（`trackAttempt`。計上は max(1 回目, 2 回目)）。
   const ledger = hooks?.ledger;
   const prior = { units: ledger?.units ?? 0, body: ledger?.body ?? 0 };
@@ -242,11 +212,23 @@ async function resolveWithHooks(
   // 予算が尽きたスコープでは、最大 1 MiB の DID Log 取得（外部 I/O）自体を始めない。本文量が尽きた場合も同じ。
   assertResolutionWorkRemaining(scope, WORK_UNITS_PER_SIGNATURE);
   const text = await fetchDidLog(
-    webVhLogUrl(parsed),
+    source?.logUrl ?? webVhLogUrl(parsed),
     options ? nonObjectPrototypeProperty<typeof fetch>(options, 'fetchFn') : undefined,
     scope,
   );
-  const log = verifyChain(parseDidLog(text), did, parsed.scid, scope);
+  let log: VerifiedLog;
+  // 最初の不正エントリの添字（`allowInvalidLaterEntries` を指定した解決だけが持つ）。
+  let invalidFrom: number | undefined;
+  if (mode.allowInvalidLaterEntries === true) {
+    const lines = parseDidLogPrefix(text);
+    const prefix: VerifiedPrefix = verifyChainPrefix(lines.entries, did, parsed.scid, scope);
+    log = prefix.log;
+    if (lines.truncated || prefix.truncated) {
+      invalidFrom = log.entries.length;
+    }
+  } else {
+    log = verifyChain(parseDidLog(text), did, parsed.scid, scope);
+  }
   // witness は、非 witness の検証（entryHash・署名）を全て終えてから検証する（witness 検証はその代わりにならない）。
   // 承認を要する版が 1 つでもあれば `did-witness.json` を取得する（取得できなければ解決は失敗する）。
   if (log.witnessRequired.some((required) => required !== undefined)) {
@@ -261,24 +243,36 @@ async function resolveWithHooks(
       }
       throw error;
     }
-    const witnessText = await fetchDidLog(
-      webVhWitnessUrl(parsed),
+    const witnessBody = await fetchDidLog(
+      source?.witnessUrl ?? webVhWitnessUrl(parsed),
       options ? nonObjectPrototypeProperty<typeof fetch>(options, 'fetchFn') : undefined,
       scope,
       DID_WITNESS_MEDIA_TYPES,
     );
-    verifyWitnessApprovals(log, parseWitnessFile(witnessText), scope);
+    const items = parseWitnessFile(source?.witnessText(witnessBody) ?? witnessBody);
+    if (mode.allowInvalidLaterEntries === true) {
+      const unapproved = firstUnapprovedIndex(log, items, scope);
+      if (unapproved !== undefined) {
+        log = truncateLog(log, unapproved);
+        invalidFrom = unapproved;
+      }
+    } else {
+      verifyWitnessApprovals(log, items, scope);
+    }
   }
-  const index = selectIndex(log, options);
+  const index = selectIndex(log, options, invalidFrom);
   const target = log.entries[index] as VerifiedLog['entries'][number];
-  if ((log.parameters[index] as ActiveParameters).deactivated) {
-    throw invalid();
-  }
-  if (ownProperty<unknown>(target.state, 'id') !== did) {
-    throw invalid();
+  if (
+    (log.parameters[index] as ActiveParameters).deactivated ||
+    ownProperty<unknown>(target.state, 'id') !== did
+  ) {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
   }
   assertNetworkDidDocumentShape(target.state);
-  return { document: target.state, metadata: buildMetadata(log, index) };
+  return {
+    document: withImplicitServices(target.state, did),
+    metadata: buildMetadata(log, index, invalidFrom),
+  };
 }
 
 /**
@@ -296,5 +290,6 @@ export async function resolveDidWebVh(
   options?: WebVhResolveOptions,
   scope?: ResolutionWorkBudget,
 ): Promise<DIDDocument> {
-  return (await resolveDidWebVhWithMetadata(did, options, scope)).document;
+  // `allowInvalidLaterEntries` はメタデータを返す解決だけが受け付ける（Document だけでは不正エントリを知らせられない）。
+  return (await resolveWithHooks(did, options, scope, undefined, {})).document;
 }
