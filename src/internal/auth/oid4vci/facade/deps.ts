@@ -13,6 +13,7 @@
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { FetchLike } from '../../../fetch-di.js';
+import { bindInjectedFetch } from '../../../http/bind-fetch.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import { isCorrelationContext } from '../../../observability/correlation.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
@@ -181,6 +182,9 @@ function optionalFunction(deps: object, key: string): ((...args: never[]) => unk
  * （`authorize` / `clientId` / `redirectUri`）はここでは検査せず、grant を判別した後に
  * `receive.ts` が検査する（pre-authorized_code の Offer にそれらを要求しないため）。
  *
+ * `fetchImpl` は下流が各自のオプションオブジェクトをレシーバにして呼ぶため、ここで束ねないと `deps`
+ * に届かない（グローバル `fetch` は束ねない。関数でない値は未指定と同じ。`bindInjectedFetch`）。
+ *
  * @param deps 呼び出し側から渡された依存。
  * @returns 検証済みの依存。`format` は未指定なら SD-JWT VC（`dc+sd-jwt`）。
  * @throws 必須依存の欠落・型不正、または `Object.prototype` 由来の汚染がある場合（VericertsError、code `8010`）。
@@ -255,7 +259,7 @@ export function resolveReceiveCredentialDeps(deps: ReceiveCredentialDeps): Resol
       deps,
       'verifyReceived',
     ) as ResolvedReceiveDeps['verifyReceived'],
-    fetchImpl: nonObjectPrototypeProperty<FetchLike>(deps, 'fetchImpl'),
+    fetchImpl: bindInjectedFetch(deps, 'fetchImpl'),
     correlationContext: optionalCorrelationContext(deps),
   };
 }
