@@ -190,20 +190,23 @@ describe('buildTrustChain - 不成立（5010）', () => {
       jwks: leafJwks,
       authority_hints: [aId],
     });
-    const aEc = signStatement(INTERMEDIATE_KEY, {
-      iss: aId,
-      sub: aId,
-      ...validPeriod(),
-      jwks: aJwks,
-      authority_hints: [leafId],
-      metadata: { federation_entity: { federation_fetch_endpoint: aFetch } },
-    });
-    const aAboutLeaf = signStatement(INTERMEDIATE_KEY, {
-      iss: aId,
-      sub: leafId,
-      ...validPeriod(),
-      jwks: leafJwks,
-    });
+    const aEc = signStatement(
+      INTERMEDIATE_KEY,
+      {
+        iss: aId,
+        sub: aId,
+        ...validPeriod(),
+        jwks: aJwks,
+        authority_hints: [leafId],
+        metadata: { federation_entity: { federation_fetch_endpoint: aFetch } },
+      },
+      { kid: 'a-1' },
+    );
+    const aAboutLeaf = signStatement(
+      INTERMEDIATE_KEY,
+      { iss: aId, sub: leafId, ...validPeriod(), jwks: leafJwks },
+      { kid: 'a-1' },
+    );
     const responses = new Map<string, string>();
     responses.set(`${leafId}/.well-known/openid-federation`, leafEc);
     responses.set(`${aId}/.well-known/openid-federation`, aEc);

@@ -29,7 +29,7 @@ import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { PublicKeyJwk } from '../../../identity/did.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { keyMaterialOf } from '../anchor-pin/pinned-jwks.js';
-import type { TrustChain, TrustChainNode } from '../federation-types.js';
+import type { EntityMetadata, TrustChain, TrustChainNode } from '../federation-types.js';
 import { parseTrustAnchors, type TrustAnchorConfig } from '../multi-anchor.js';
 import { FEDERATION_CACHE_MAX_TTL_SECONDS } from './statement-cache.js';
 
@@ -56,6 +56,11 @@ export interface FederationEntityCache {
   readonly trustChain: readonly string[];
   /** Trust Chain 検証結果（`TrustChain.valid`）。 */
   readonly valid: boolean;
+  /**
+   * Leaf の解決済み metadata（`TrustChain.resolvedMetadata`）。キャッシュから Leaf の metadata を使う場合は
+   * これを読む（`entityConfigurationJwt` の `metadata` は `metadata_policy` の適用前）。
+   */
+  readonly resolvedMetadata?: EntityMetadata;
   /** 取得（chain 構築）日時（ISO 8601 / UTC）。 */
   readonly fetchedAt: string;
   /** この結果を信頼してよい期限（ISO 8601 / UTC）。 */
@@ -191,7 +196,9 @@ export function toFederationEntityCache(
   maxTtlSeconds: number = FEDERATION_CACHE_MAX_TTL_SECONDS,
 ): FederationEntityCache {
   const trustChain = chain.nodes.map((node) => requireNodeJwt(node));
+  const resolvedMetadata = ownProperty<EntityMetadata>(chain, 'resolvedMetadata');
   return {
+    ...(resolvedMetadata === undefined ? {} : { resolvedMetadata }),
     entityId: chain.leaf,
     entityConfigurationJwt: requireNodeJwt(chain.nodes[0]),
     trustAnchors: [chain.trustAnchor],
