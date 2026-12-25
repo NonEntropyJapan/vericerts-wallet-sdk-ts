@@ -109,12 +109,16 @@ describe('buildTrustChain - 不成立（5010）', () => {
     const topo = buildValidTopology();
     const intFetch = `${topo.intermediateId}/fetch`;
     // Intermediate ではなく WRONG_KEY で署名（上位鍵で検証不成立）。
-    const badlySigned = signStatement(WRONG_KEY, {
-      iss: topo.intermediateId,
-      sub: topo.leafId,
-      ...validPeriod(),
-      jwks: { keys: [toJwk(LEAF_KEY, 'leaf-1')] },
-    });
+    const badlySigned = signStatement(
+      WRONG_KEY,
+      {
+        iss: topo.intermediateId,
+        sub: topo.leafId,
+        ...validPeriod(),
+        jwks: { keys: [toJwk(LEAF_KEY, 'leaf-1')] },
+      },
+      { kid: 'int-1' },
+    );
     topo.responses.set(`${intFetch}?sub=${encodeURIComponent(topo.leafId)}`, badlySigned);
     await expectRejectCode(
       buildTrustChain(topo.leafId, topo.anchorId, {
@@ -186,20 +190,23 @@ describe('buildTrustChain - 不成立（5010）', () => {
       jwks: leafJwks,
       authority_hints: [aId],
     });
-    const aEc = signStatement(INTERMEDIATE_KEY, {
-      iss: aId,
-      sub: aId,
-      ...validPeriod(),
-      jwks: aJwks,
-      authority_hints: [leafId],
-      metadata: { federation_entity: { federation_fetch_endpoint: aFetch } },
-    });
-    const aAboutLeaf = signStatement(INTERMEDIATE_KEY, {
-      iss: aId,
-      sub: leafId,
-      ...validPeriod(),
-      jwks: leafJwks,
-    });
+    const aEc = signStatement(
+      INTERMEDIATE_KEY,
+      {
+        iss: aId,
+        sub: aId,
+        ...validPeriod(),
+        jwks: aJwks,
+        authority_hints: [leafId],
+        metadata: { federation_entity: { federation_fetch_endpoint: aFetch } },
+      },
+      { kid: 'a-1' },
+    );
+    const aAboutLeaf = signStatement(
+      INTERMEDIATE_KEY,
+      { iss: aId, sub: leafId, ...validPeriod(), jwks: leafJwks },
+      { kid: 'a-1' },
+    );
     const responses = new Map<string, string>();
     responses.set(`${leafId}/.well-known/openid-federation`, leafEc);
     responses.set(`${aId}/.well-known/openid-federation`, aEc);
@@ -238,18 +245,20 @@ describe('buildTrustChain - 最大段数', () => {
       // Anchor 以外（下位を持つ上位）は fetch endpoint を持つ。
       const fetchEndpoint = `${ids[i]}/fetch`;
       payload.metadata = { federation_entity: { federation_fetch_endpoint: fetchEndpoint } };
-      responses.set(`${ids[i]}/.well-known/openid-federation`, signStatement(LEAF_KEY, payload));
+      responses.set(
+        `${ids[i]}/.well-known/openid-federation`,
+        signStatement(LEAF_KEY, payload, { kid: 'k' }),
+      );
     }
     // 各上位 e{i+1} が下位 e{i} についての Subordinate Statement を発行する。
     for (let i = 0; i < n - 1; i++) {
       const parent = ids[i + 1];
       const child = ids[i];
-      const sub = signStatement(LEAF_KEY, {
-        iss: parent,
-        sub: child,
-        ...validPeriod(),
-        jwks,
-      });
+      const sub = signStatement(
+        LEAF_KEY,
+        { iss: parent, sub: child, ...validPeriod(), jwks },
+        { kid: 'k' },
+      );
       responses.set(`${parent}/fetch?sub=${encodeURIComponent(child as string)}`, sub);
     }
     return { leaf: ids[0] as string, anchor: ids[n - 1] as string, responses };

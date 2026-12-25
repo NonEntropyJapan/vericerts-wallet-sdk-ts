@@ -78,9 +78,10 @@ export function assertAnchorPinned(
     }
     const declaredKid = ownProperty<unknown>(declared, 'kid');
     const { kid: _ignored, ...pinnedMaterial } = pinnedKey as Record<string, unknown>;
-    const verifyKey = (typeof declaredKid === 'string'
-      ? { ...pinnedMaterial, kid: declaredKid }
-      : pinnedMaterial) as unknown as JsonWebKeySet['keys'][number];
+    const verifyKey = {
+      ...pinnedMaterial,
+      kid: declaredKid,
+    } as unknown as JsonWebKeySet['keys'][number];
     try {
       verifyDecodedStatement(decoded, { keys: [verifyKey] });
       return;

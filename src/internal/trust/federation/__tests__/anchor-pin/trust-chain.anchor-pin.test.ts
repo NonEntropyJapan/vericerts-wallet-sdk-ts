@@ -57,12 +57,16 @@ function forgedAnchorTopology() {
   const intermediateJwks = { keys: [toJwk(new Uint8Array(32).fill(13), 'int-1')] };
   topo.responses.set(
     `${anchorFetch}?sub=${encodeURIComponent(topo.intermediateId)}`,
-    signStatement(WRONG_KEY, {
-      iss: topo.anchorId,
-      sub: topo.intermediateId,
-      ...validPeriod(),
-      jwks: intermediateJwks,
-    }),
+    signStatement(
+      WRONG_KEY,
+      {
+        iss: topo.anchorId,
+        sub: topo.intermediateId,
+        ...validPeriod(),
+        jwks: intermediateJwks,
+      },
+      { kid: 'anchor-1' },
+    ),
   );
   return topo;
 }
