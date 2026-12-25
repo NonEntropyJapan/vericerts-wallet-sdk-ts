@@ -13,6 +13,19 @@ export {
   type LoaCheck,
   type PresentationMetadata,
 } from '../internal/auth/create-presentation/index.js';
+export {
+  buildDcApiVPToken,
+  createDcApiErrorResponse,
+  createDcApiResponse,
+  type DcApiErrorData,
+  type DcApiPresentationRequest,
+  type DcApiProtocol,
+  type DcApiRequestInput,
+  type DcApiRequestOptions,
+  type DcApiResponseData,
+  type DcApiResponseMode,
+  parseDcApiRequest,
+} from '../internal/auth/dc-api/index.js';
 export { createDcqlWorkBudget } from '../internal/auth/dcql/budget.js';
 export {
   type CredentialMatch,
@@ -51,6 +64,12 @@ export {
   toQueryableFromVc,
   verifyIDToken,
 } from '../internal/auth/index.js';
+export type {
+  JwtVcPresentationInput,
+  PresentationInput,
+  SdJwtPresentationInput,
+} from '../internal/auth/oid4vp/oid4vp.js';
+export type { DcqlVpToken } from '../internal/auth/oid4vp/vp-token.js';
 export type { PresentationRequest } from '../internal/auth/request.js';
 
 import type { WorkBudget } from '../internal/primitives/work-budget.js';

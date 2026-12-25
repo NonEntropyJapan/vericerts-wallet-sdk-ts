@@ -108,6 +108,12 @@ export interface SdJwtPresentationInput {
 /** `buildVPToken` の提示クレデンシャル入力（format 判別ユニオン）。 */
 export type PresentationInput = JwtVcPresentationInput | SdJwtPresentationInput;
 
+/** VP Token の構成が要求から読むメンバ（redirect 系と DC API 系で共有する）。 */
+export type VpTokenRequest = Pick<
+  PresentationRequest,
+  'nonce' | 'clientId' | 'dcqlQuery' | 'transactionData'
+>;
+
 /**
  * 提示入力が SD-JWT VC（`dc+sd-jwt` / 移行期間の `vc+sd-jwt`）形式かを判定する。
  *
@@ -129,7 +135,7 @@ function isSdJwtPresentationInput(input: PresentationInput): input is SdJwtPrese
  * @throws SD-JWT / VP 構造不正・署名失敗時（VericertsError、各プリミティブ由来）。
  */
 function buildVPTokenEntry(
-  request: PresentationRequest,
+  request: VpTokenRequest,
   input: PresentationInput,
   transactionData: readonly TransactionDataEntry[],
 ): string {
@@ -279,7 +285,7 @@ function toDcqlVpToken(
  *         `transaction_data` 不正（`8030`）、VP / SD-JWT 構造不正・署名失敗時（各プリミティブ由来）。
  */
 export function buildVPToken(
-  request: PresentationRequest,
+  request: VpTokenRequest,
   inputs: readonly PresentationInput[],
 ): VpToken {
   if (inputs.length === 0) {
