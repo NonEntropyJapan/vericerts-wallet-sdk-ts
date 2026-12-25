@@ -37,6 +37,7 @@ import {
   MAX_LOG_ENTRIES,
   rejectDidLogOversized,
 } from './limits.js';
+import { isEntryInvalidity } from './log-parse.js';
 import { isSha256MultihashBase58 } from './multihash.js';
 import {
   type ActiveParameters,
@@ -129,6 +130,38 @@ export function verifyChain(
   scid: string,
   scope?: ResolutionWorkBudget,
 ): VerifiedLog {
+  return verifyEntries(entries, did, scid, scope, false).log;
+}
+
+/** {@link verifyChainPrefix} の結果。 */
+export interface VerifiedPrefix {
+  /** 最初の不正エントリより前の検証済みの版。 */
+  readonly log: VerifiedLog;
+  /** 不正なエントリがあり、そこで打ち切った。 */
+  readonly truncated: boolean;
+}
+
+/**
+ * {@link verifyChain} と同じ検証を行うが、2 版目以降が不正なら、その手前までを返す。上限超過は打ち切らず拒否する。
+ *
+ * @throws 初版が不正・有効な版の `state.id` に解決対象の DID が無い・上限超過の場合（VericertsError、code `2001`）。
+ */
+export function verifyChainPrefix(
+  entries: readonly WebVhLogEntry[],
+  did: string,
+  scid: string,
+  scope?: ResolutionWorkBudget,
+): VerifiedPrefix {
+  return verifyEntries(entries, did, scid, scope, true);
+}
+
+function verifyEntries(
+  entries: readonly WebVhLogEntry[],
+  did: string,
+  scid: string,
+  scope: ResolutionWorkBudget | undefined,
+  tolerate: boolean,
+): VerifiedPrefix {
   // 署名検証・ハッシュ計算の前に件数だけで拒否する。
   rejectDidLogOversized(entries.length, MAX_LOG_ENTRIES);
   // ログ全体の署名検証回数の予算。proof の件数上限はエントリ単位なので、全エントリに不正 proof を
@@ -137,9 +170,10 @@ export function verifyChain(
   // 事前コミット検証の鍵ハッシュ計算も総数で縛る。1 エントリの件数上限だけでは全エントリに並べられる。
   const keyHashBudget = createKeyHashBudget(scope);
   // parameters は（`parseDidLog` を通らない呼び出しに備えて）ハッシュ・署名検証の前に全版ぶん検査する（件数上限を含む）。
-  const deltas: ParameterDelta[] = entries.map((entry, index) =>
-    readParameterDelta(ownProperty<unknown>(entry, 'parameters'), index === 0),
-  );
+  // 打ち切りを許す場合は、不正な版の手前を残すために版ごとに検査する。
+  const readDelta = (entry: WebVhLogEntry, index: number): ParameterDelta =>
+    readParameterDelta(ownProperty<unknown>(entry, 'parameters'), index === 0);
+  const deltas: ParameterDelta[] | undefined = tolerate ? undefined : entries.map(readDelta);
   const parameters: ActiveParameters[] = [];
   const witnessRequired: (WebVhWitnessConfig | undefined)[] = [];
   let previousId = scid;
@@ -149,8 +183,8 @@ export function verifyChain(
   let didIdMatchCount = 0;
   const now = Date.now();
 
-  for (const [index, entry] of entries.entries()) {
-    const delta = deltas[index] as ParameterDelta;
+  const verifyEntry = (entry: WebVhLogEntry, index: number): void => {
+    const delta = deltas?.[index] ?? readDelta(entry, index);
     const previous = parameters[index - 1];
     // 失効（deactivated）後の追記は、updateKey 漏えいによる失効の取り消し（再有効化）に当たるため拒否する。
     // 版番号は 1 から連続し、`<n>-<entryHash>` の entryHash は SHA-256 multihash であること。
@@ -175,9 +209,6 @@ export function verifyChain(
         previousStateId as string,
       );
     }
-    if (stateId === did) {
-      didIdMatchCount += 1;
-    }
     // versionTime は前版より厳密に大きく、未来であってはならない。
     previousTime = assertVersionTimeAdvances(entry.versionTime, previousTime, now);
 
@@ -199,10 +230,29 @@ export function verifyChain(
     previousId = entry.versionId;
     previousLocation = location;
     previousStateId = stateId as string;
+    if (stateId === did) {
+      didIdMatchCount += 1;
+    }
+  };
+
+  let truncated = false;
+  for (const [index, entry] of entries.entries()) {
+    try {
+      verifyEntry(entry, index);
+    } catch (error) {
+      if (!tolerate || index === 0 || !isEntryInvalidity(error)) {
+        throw error;
+      }
+      truncated = true;
+      break;
+    }
   }
   // 解決対象の DID と一致する `state.id` が 1 つも無いログは拒否する（spec: Read (Resolve) の最後）。
   if (didIdMatchCount === 0) {
     throw invalid();
   }
-  return { entries, parameters, witnessRequired };
+  return {
+    log: { entries: entries.slice(0, parameters.length), parameters, witnessRequired },
+    truncated,
+  };
 }
