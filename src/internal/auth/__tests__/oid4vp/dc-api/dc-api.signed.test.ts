@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { ErrorCodes } from '../../../../errors.js';
 import { parseDcApiRequest } from '../../../dc-api/index.js';
 import { jarClaims, makeJarSigner, signJar } from '../../../jar/__tests__/jar-fixtures.js';
 import {
@@ -86,6 +87,12 @@ describe('parseDcApiRequest: openid4vp-v1-signed', () => {
     [{ x5c: undefined }, 'missing_x5c'],
   ])('ヘッダ %j を拒否する', async (header, reason) => {
     await expectRejected(parseDcApiRequest(signed(signer, {}, header), trust), reason);
+  });
+
+  it('crit を持つ署名を拒否する', async () => {
+    await expect(
+      parseDcApiRequest(signed(signer, {}, { crit: ['x'], x: 1 }), trust),
+    ).rejects.toMatchObject({ code: ErrorCodes.OID4VP_REQUEST_PARSE_FAILED });
   });
 
   it('payload の改竄を拒否する', async () => {
@@ -229,6 +236,8 @@ describe('parseDcApiRequest: openid4vp-v1-multisigned', () => {
       { ...data, signatures: ['x'] },
       { ...data, signatures: [{ protected: entry?.protected }] },
       { ...data, signatures: [{ ...entry, protected: '!!!' }] },
+      // JWS JSON は `data` 自体であり、`data.request` に入れ子にしない。
+      { request: data },
     ]) {
       await expectRejected(parseDcApiRequest(multisigned(invalid), trust), 'invalid_jws_json');
     }

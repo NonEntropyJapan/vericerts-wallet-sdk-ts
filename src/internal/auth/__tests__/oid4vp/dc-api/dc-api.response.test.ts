@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import { decodeCompactJws } from '../../../../credential/vc/jws.js';
-import { ErrorCodes } from '../../../../errors.js';
+import { type ErrorCode, ErrorCodes } from '../../../../errors.js';
 import {
   buildDcApiVPToken,
   createDcApiErrorResponse,
@@ -25,7 +25,16 @@ import {
   decryptJwe,
   RECIPIENT_SECRET,
 } from '../direct-post-jwt/direct-post-jwt.fixtures.js';
-import { expectRejected, NONCE, ORIGIN, params, signed, unsigned, VCT } from './dc-api.fixtures.js';
+import {
+  DCQL_QUERY,
+  expectRejected,
+  NONCE,
+  ORIGIN,
+  params,
+  signed,
+  unsigned,
+  VCT,
+} from './dc-api.fixtures.js';
 
 const AUDIENCE = `origin:${ORIGIN}`;
 const input = (): PresentationInput => ({
@@ -52,6 +61,29 @@ describe('buildDcApiVPToken', () => {
         aud: AUDIENCE,
         nonce: NONCE,
       });
+    }
+  });
+
+  it.each<[string, string, ErrorCode | undefined]>([
+    [`${VCT}:n`, 'age', undefined],
+    [`${VCT}:other`, 'age', ErrorCodes.RP_ACCESS_SCOPE_VIOLATION],
+    [`${VCT}:n`, 'marketing', ErrorCodes.RP_ACCESS_PURPOSE_VIOLATION],
+  ])('認可スコープ %s に purpose=%s の要求を判定する', async (attribute, purpose, code) => {
+    const signer = makeJarSigner({ scope: { attributes: [attribute], purposes: ['age'] } });
+    const [query] = DCQL_QUERY.credentials;
+    const verified = await parseDcApiRequest(
+      signed(signer, {
+        purpose,
+        dcql_query: { credentials: [{ ...query, claims: [{ path: ['n'] }] }] },
+      }),
+      { trustAnchors: signer.anchors },
+    );
+    if (code === undefined) {
+      expect(keyBindingOf(buildDcApiVPToken(verified, [input()])).aud).toBe(AUDIENCE);
+    } else {
+      expect(() => buildDcApiVPToken(verified, [input()])).toThrow(
+        expect.objectContaining({ code }),
+      );
     }
   });
 
@@ -94,6 +126,16 @@ describe('createDcApiResponse', () => {
     await expectRejected(
       createDcApiResponse(target, buildDcApiVPToken(target, [input()])),
       'client_metadata_missing',
+      ErrorCodes.VP_RESPONSE_ENCRYPTION_UNSUPPORTED,
+    );
+  });
+
+  it('enc の指定を省いた要求（仕様の既定は A128GCM）は 8036 で失敗する', async () => {
+    const { jwks } = clientMetadataV1(['A256GCM']);
+    const target = await request({ response_mode: 'dc_api.jwt', client_metadata: { jwks } });
+    await expectRejected(
+      createDcApiResponse(target, buildDcApiVPToken(target, [input()])),
+      'unsupported_response_encryption_alg',
       ErrorCodes.VP_RESPONSE_ENCRYPTION_UNSUPPORTED,
     );
   });

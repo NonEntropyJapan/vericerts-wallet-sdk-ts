@@ -59,8 +59,8 @@ export type DcApiRequestOptions = Partial<
 /**
  * 解析・検証済みの DC API 提示要求。
  *
- * 利用者の同意・`requiredLoA`・`purpose`・`rpAuthorizedScope`（要求属性の認可判定。`authorizeClaims`）の
- * 確認は呼び出し側の責務で、`buildDcApiVPToken` は強制しない。
+ * 利用者の同意と `requiredLoA` の確認は呼び出し側の責務。`rpAuthorizedScope` による要求属性と `purpose` の
+ * 認可判定は `buildDcApiVPToken` が署名前に行う。
  *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */

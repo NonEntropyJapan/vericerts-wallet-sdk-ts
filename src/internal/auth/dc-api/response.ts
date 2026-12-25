@@ -16,6 +16,7 @@ import { buildEncryptedResponse, resolveResponseEncryption } from '../jwe/respon
 import { buildVPToken, type PresentationInput } from '../oid4vp/oid4vp.js';
 import type { PresentationErrorCode } from '../oid4vp/oid4vp-error-mapping.js';
 import { type DcqlVpToken, vpTokenPresentations } from '../oid4vp/vp-token.js';
+import { authorizeRequestedClaims } from '../rp-authorization/authorize-requested-claims.js';
 import type { DcApiErrorData, DcApiPresentationRequest, DcApiResponseData } from './types.js';
 
 /** 応答の audience（`origin:<Origin>`）。 */
@@ -27,12 +28,16 @@ function audienceOf(request: DcApiPresentationRequest): string {
  * DC API の要求に答える VP Token を構成する。KB-JWT / JWT-VP の `aud` は `origin:<Origin>`。
  * 提示入力と失敗の扱いは `buildVPToken` と同じ。
  *
+ * `rpAuthorizedScope` を持つ要求は、要求属性が認可スコープ外（`10310`）・`purpose` が不整合（`10311`）なら
+ * 1 件も署名せず拒否する。
+ *
  * @experimental 挙動・シグネチャが変わり得る（v1.0 で `@stable` 昇格予定）。
  */
 export function buildDcApiVPToken(
   request: DcApiPresentationRequest,
   inputs: readonly PresentationInput[],
 ): DcqlVpToken {
+  authorizeRequestedClaims(request);
   // `dcqlQuery` を持つ要求への `buildVPToken` は常に DCQL 形を返す。
   return buildVPToken(
     {
