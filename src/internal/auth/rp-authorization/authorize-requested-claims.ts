@@ -78,7 +78,9 @@ function claimPathsOf(credential: DcqlCredential): string[] {
  * 要求 claim（`dcql_query` 由来）を `RequestedClaim` にする。`dcql_query` を持たない要求は空。
  * 重複する `claimPath` は 1 件にまとめる。
  */
-export function requestedClaimsOf(request: PresentationRequest): RequestedClaim[] {
+export function requestedClaimsOf(
+  request: Pick<PresentationRequest, 'dcqlQuery' | 'purpose'>,
+): RequestedClaim[] {
   const dcqlQuery = ownProperty<DcqlQuery>(request, 'dcqlQuery');
   const credentials =
     dcqlQuery === undefined
@@ -108,7 +110,7 @@ export function requestedClaimsOf(request: PresentationRequest): RequestedClaim[
  *         `context.claimPaths` に拒否された要求 claim 名）。
  */
 export function authorizeRequestedClaims(
-  request: PresentationRequest,
+  request: Pick<PresentationRequest, 'dcqlQuery' | 'purpose' | 'rpAuthorizedScope'>,
 ): RequestedClaimsAuthorization {
   const scope = ownProperty<NonNullable<PresentationRequest['rpAuthorizedScope']>>(
     request,

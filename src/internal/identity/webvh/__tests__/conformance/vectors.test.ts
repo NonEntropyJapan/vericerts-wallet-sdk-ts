@@ -21,6 +21,7 @@ import {
   type WebVhLogEntry,
   type WebVhProof,
 } from '../../codec.js';
+import { parseWebVh, webVhLogUrl } from '../../did-url.js';
 import { resolveDidWebVhWithMetadata } from '../../method-webvh.js';
 import {
   documentHashOf,
@@ -34,7 +35,13 @@ import { parseWitnessFile } from '../../witness/file.js';
 import { verifyWitnessProof } from '../../witness/verify.js';
 import { INVALID_DID, resolveWithWitnessFile } from '../v1/log-builders.js';
 import { restoreFetch } from '../webvh-fixtures.js';
-import { didOnlyVectors, loadCases, type VectorCase } from './vector-fixtures.js';
+import {
+  didOnlyVectors,
+  loadCases,
+  negativeScenarios,
+  urlVectors,
+  type VectorCase,
+} from './vector-fixtures.js';
 
 afterEach(() => {
   restoreFetch();
@@ -55,8 +62,26 @@ const COMPARED_METADATA = [
   'watchers',
 ];
 
-/** 解決側が補う暗黙のサービス（仕様の「at risk」要件。SDK は補わない）。 */
-const IMPLICIT_SERVICE = /#(files|whois)$/;
+/**
+ * Rust 実装の出力は暗黙の `#files` の `serviceEndpoint` に末尾の `/` が無い（仕様の例と他の実装は有り。SDK も有り）。
+ */
+function withTrailingSlash(
+  document: Record<string, unknown>,
+  implementation: string,
+): Record<string, unknown> {
+  if (implementation !== 'rust') {
+    return document;
+  }
+  const services = document.service as { id: string; serviceEndpoint: string }[];
+  return {
+    ...document,
+    service: services.map((service) =>
+      service.id.endsWith('#files')
+        ? { ...service, serviceEndpoint: `${service.serviceEndpoint.replace(/\/$/, '')}/` }
+        : service,
+    ),
+  };
+}
 
 function proofsOf(entry: WebVhLogEntry): readonly WebVhProof[] {
   return entry.proof ?? [];
@@ -190,19 +215,10 @@ describe('公式ベクタ: 正のベクタは、署名し直さずそのまま�
     const expectedDocument = expected.didDocument as NonNullable<typeof expected.didDocument>;
     const { document, metadata } = await resolve(c, entries, expectedDocument.id);
 
-    // 解決側が補う暗黙のサービスを除いて、DID Document が一致する。
-    const services = (expectedDocument.service as { id: string }[] | undefined)?.filter(
-      (service) =>
-        !IMPLICIT_SERVICE.test(service.id) || document.service?.some((s) => s.id === service.id),
+    // 暗黙の `#files` / `#whois` サービスを含めて、DID Document が一致する。
+    expect(JSON.parse(JSON.stringify(document))).toEqual(
+      withTrailingSlash(expectedDocument, c.implementation),
     );
-    const normalized = {
-      ...expectedDocument,
-      ...(services === undefined ? {} : { service: services }),
-    };
-    if (normalized.service?.length === 0) {
-      delete (normalized as { service?: unknown }).service;
-    }
-    expect(JSON.parse(JSON.stringify(document))).toEqual(normalized);
     // Rust 実装の出力は watchers が無いとき `null`、Java は `deactivated` を省略する（仕様の既定値は `[]` / `false`）。
     const subset = (record: Record<string, unknown>) =>
       Object.fromEntries(
@@ -245,5 +261,32 @@ describe('公式ベクタ: 負のベクタは、拒否される', () => {
     }) as unknown as typeof fetch;
     await expect(resolveDidWebVhWithMetadata(did)).rejects.toThrow(INVALID_DID);
     expect(fetched).toBe(0);
+  });
+});
+
+describe('公式ベクタ: 負のベクタの全シナリオ', () => {
+  it('19 件すべてが、ログか DID のどちらかの拒否テストの対象になっている', () => {
+    const covered = new Set([
+      ...NEGATIVE.map((c) => c.scenario),
+      ...didOnlyVectors().map((vector) => vector.scenario),
+    ]);
+    expect(negativeScenarios()).toHaveLength(19);
+    expect([...covered].sort()).toEqual(negativeScenarios());
+  });
+});
+
+// `*-probe`（相互運用の調査。適合判定ではない）は対象外。実行結果は `didwebvh-test-suite/README.md` に記録する。
+describe('公式ベクタ: DID → HTTPS 変換の期待 URL（IDN・LDH ラベル）', () => {
+  const cases = urlVectors().filter((vector) => !vector.probe);
+
+  it('IDN・LDH のシナリオを読み込めている', () => {
+    expect([...new Set(cases.map((c) => c.scenario))]).toEqual([
+      'idn-did-to-https',
+      'ldh-label-edge-cases',
+    ]);
+  });
+
+  it.each(cases.map((c) => [`${c.scenario}: ${c.did}`, c] as const))('%s', (_name, c) => {
+    expect(webVhLogUrl(parseWebVh(c.did))).toBe(c.url);
   });
 });

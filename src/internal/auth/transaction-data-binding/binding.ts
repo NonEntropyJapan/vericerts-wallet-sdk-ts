@@ -32,14 +32,14 @@ export function transactionDataBindingFailure(reason: string): VericertsError {
 }
 
 /** 要求が `transaction_data` を持つか（持たなければ従来どおりの提示）。 */
-export function hasTransactionData(request: PresentationRequest): boolean {
+export function hasTransactionData(request: Pick<PresentationRequest, 'transactionData'>): boolean {
   const raw = ownProperty<readonly string[]>(request, 'transactionData');
   return raw !== undefined && raw.length > 0;
 }
 
 /** 1 件の提示入力がどの DCQL クレデンシャル要件に対応するか（`id`）を決める。決められなければ `undefined`。 */
 function resolveCredentialQueryId(
-  request: PresentationRequest,
+  request: Pick<PresentationRequest, 'dcqlQuery'>,
   explicitId: string | undefined,
 ): string | undefined {
   if (explicitId !== undefined) {
@@ -60,7 +60,7 @@ function resolveCredentialQueryId(
  * @throws 束縛できない場合（VericertsError、code `8035`）、`transaction_data` 不正（code `8030`）。
  */
 export function resolveTransactionDataBindings(
-  request: PresentationRequest,
+  request: Pick<PresentationRequest, 'dcqlQuery' | 'transactionData'>,
   inputs: readonly object[],
   isSdJwt: (input: object) => boolean,
 ): readonly (readonly TransactionDataEntry[])[] {

@@ -69,14 +69,7 @@ export async function requireX509HashBinding(
   anchors: readonly QtspServiceCertificate[],
   options: object,
 ): Promise<string> {
-  const hash = clientId.slice(X509_HASH_PREFIX.length);
-  if (!X509_HASH_PATTERN.test(hash)) {
-    throw jarFailure('jar_x509_hash_malformed');
-  }
-  // base64url は大文字小文字を区別する。文字列の完全一致で比べる。
-  if (hash !== base64urlnopad.encode(sha256(chain.leafDer))) {
-    throw jarFailure('jar_x509_hash_mismatch');
-  }
+  const hash = requireX509HashMatch(clientId, chain.leafDer);
   const expectedClientId = ownProperty<unknown>(options, 'expectedClientId');
   if (isNonBlankString(expectedClientId) && expectedClientId !== clientId) {
     // deep link の相手と署名した相手が違う。
@@ -90,6 +83,25 @@ export async function requireX509HashBinding(
     requireResponseUriOriginMatchesSan(responseUri, chain.leafDer);
   }
   await requireNoTrustAnchorHygieneViolation(chain, anchors);
+  return hash;
+}
+
+/**
+ * `client_id` の hash が形式を満たし、x5c リーフ証明書 DER の SHA-256 と一致することを確かめる。
+ *
+ * @param clientId `x509_hash:` で始まることが確認済みの `client_id`。
+ * @returns `client_id` の hash（`x509_hash:` 以降）。
+ * @throws 形式不正 / 不一致の場合（8030）。
+ */
+export function requireX509HashMatch(clientId: string, leafDer: Uint8Array): string {
+  const hash = clientId.slice(X509_HASH_PREFIX.length);
+  if (!X509_HASH_PATTERN.test(hash)) {
+    throw jarFailure('jar_x509_hash_malformed');
+  }
+  // base64url は大文字小文字を区別する。文字列の完全一致で比べる。
+  if (hash !== base64urlnopad.encode(sha256(leafDer))) {
+    throw jarFailure('jar_x509_hash_mismatch');
+  }
   return hash;
 }
 
@@ -112,7 +124,7 @@ function requireResponseUriOriginMatchesSan(responseUri: string, leafDer: Uint8A
  * `trustAnchors` だけで、`federationTrustAnchor` / `arfTrustAnchor` のみの構成（`trustAnchors` が空）では
  * 混入を検査できない（自己署名リーフの拒否は影響を受けない）。
  */
-async function requireNoTrustAnchorHygieneViolation(
+export async function requireNoTrustAnchorHygieneViolation(
   chain: X5cChain,
   anchors: readonly QtspServiceCertificate[],
 ): Promise<void> {
