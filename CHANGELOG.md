@@ -4,6 +4,7 @@
 
 ### Added
 
+- The experimental `fetchIssuerMetadata` (`./experimental` and `./experimental/oid4vci`) accepts an optional fourth argument `{ signedIssuerMetadata?: 'off' | 'prefer' | 'require', issuerTrustAnchors? }` (type `FetchIssuerMetadataOptions`, exported from both entries) to fetch and verify signed Credential Issuer Metadata with the same fail-closed rules as `createWallet`. Omitted or `'off'` keeps the previous behaviour (unsigned JSON only, no `Accept: application/jwt`).
 - `BatchCredentialManager` (and the types `BatchCredentialManagerOptions` and `ReceiveDeps`) are now exported from `./eudi`. It is the Batch Issuance receiving and consuming logic behind `Wallet.requestBatchIssuance` / `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials`, usable without `createWallet`: you pass the pool (`BatchPoolStore`), the short-lived key provider (`BatchKeyProvider`), the attestation catalogue, the issuer trust (`buildReceivedIssuerTrust`) and a `receiveDeps(opts)` function that returns the receive-flow dependencies (holder signer, `fetchImpl`, ...). The behaviour, error codes and all-or-nothing rules are the same as the `Wallet` methods (`Wallet` now delegates to this class). Bundling `./eudi` alone pulls in only `@noble/curves`, `@noble/hashes` and `@scure/base`: no `cbor-x`, `ethers`, `viem` or `permissionless`, and no reference to Node's `Buffer`, so it can be used from a browser extension background script. Use one instance per pool: two instances writing the same pool are not serialized against each other.
 
 ### Fixed
