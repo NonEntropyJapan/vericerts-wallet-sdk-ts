@@ -14,6 +14,7 @@
 import type { CredentialSigner } from '../../../credential/vc/signer.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import type { FetchLike } from '../../../fetch-di.js';
+import { bindInjectedFetch } from '../../../http/bind-fetch.js';
 import type { CorrelationContext } from '../../../observability/correlation.js';
 import { isCorrelationContext } from '../../../observability/correlation.js';
 import { isNonBlankString } from '../../../prototype-safety/non-empty-string.js';
@@ -37,7 +38,7 @@ export interface ResolvedFlowDeps {
   readonly keyId: string;
   /** 認可 URL を開いて `code` / `state` / `iss` を受領する関数（`iss` は必須。欠落・不一致は Token Request 前に拒否）。 */
   readonly authorize: (authorizationUrl: string) => Promise<AuthorizationRedirect>;
-  /** HTTP 差し替えシーム（未注入なら `undefined`）。 */
+  /** HTTP 差し替えシーム（未注入なら `undefined`）。取り出し元をレシーバに束ね直してある。 */
   readonly fetchImpl: FetchLike | undefined;
   /** `htu` ごとの DPoP proof 生成（未指定なら `undefined`）。 */
   readonly createDpopProof: DpopProofFactory | undefined;
@@ -83,7 +84,8 @@ function optionalCorrelationContext(deps: object): CorrelationContext | undefine
  *
  * 関数値は取り出し元 `deps` をレシーバに束ね直して返す（裸で呼ぶと、インスタンス状態に
  * Custom Tab のハンドルや署名鍵を持つクラスベース実装が `this` を失って壊れる。`fetch-di.ts`
- * と同じ規則）。
+ * と同じ規則）。`fetchImpl` は下流が各自のオプションオブジェクトをレシーバにして呼ぶため、
+ * ここで束ねないと `deps` に届かない（グローバル `fetch` は束ねない。`bindInjectedFetch`）。
  *
  * `authorize` は**必須**である。未指定を「認可をスキップする」と解釈すると、ユーザーの同意も
  * 認可コードも無いまま Token Request へ進む経路が生まれるため fail-closed に落とす。
@@ -157,7 +159,7 @@ export function resolveFlowDeps(deps: AuthorizationCodeFlowDeps): ResolvedFlowDe
     holderDid,
     keyId,
     authorize,
-    fetchImpl: nonObjectPrototypeProperty<FetchLike>(deps, 'fetchImpl'),
+    fetchImpl: bindInjectedFetch(deps, 'fetchImpl'),
     createDpopProof,
     keyAttestationProvider,
     getClientAttestation,
