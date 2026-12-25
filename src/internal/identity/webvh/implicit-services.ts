@@ -9,6 +9,7 @@
  * （`docs/webvh-spec-tracking.md`）。SDK は `did:webvh:1.0` だけを受理するので、常に補う。
  */
 
+import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { DIDDocument, Service } from '../did.js';
 import { servicesOf } from '../did-document-read.js';
 import { parseWebVh, webVhLogUrl } from './did-url.js';
@@ -33,7 +34,7 @@ function webVhRootUrl(did: string): string {
  */
 export function withImplicitServices(document: DIDDocument, did: string): DIDDocument {
   const services = servicesOf(document);
-  const declared = new Set(services.map((service) => service.id));
+  const declared = new Set(services.map((service) => ownProperty<unknown>(service, 'id')));
   const missing = (name: string) => !declared.has(`#${name}`) && !declared.has(`${did}#${name}`);
   const added: Service[] = [];
   if (missing('files')) {

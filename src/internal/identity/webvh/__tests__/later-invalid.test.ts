@@ -100,6 +100,34 @@ describe('allowInvalidLaterEntries', () => {
     );
   });
 
+  it('Object.prototype の汚染で、不正ログの受理や取得先の差し替えが起きない', async () => {
+    const { did, log } = tampered();
+    const requested: string[] = [];
+    const fetchFn = (async (url: string) => {
+      requested.push(url);
+      return new Response(toJsonl(log), { headers: { 'content-type': 'text/jsonl' } });
+    }) as unknown as typeof fetch;
+    const polluted = {
+      allowInvalidLaterEntries: true,
+      missingVersionIsNotFound: true,
+      source: { logUrl: 'https://attacker.example/did.jsonl', witnessUrl: 'x', witnessText: 'x' },
+    };
+    for (const [name, value] of Object.entries(polluted)) {
+      Object.defineProperty(Object.prototype, name, { value, configurable: true });
+    }
+    try {
+      for (const resolve of [resolveDidWebVh, resolveDidWebVhWithMetadata]) {
+        await expect(resolve(did, { versionNumber: 1, fetchFn })).rejects.toThrow(INVALID_DID);
+      }
+    } finally {
+      for (const name of Object.keys(polluted)) {
+        delete (Object.prototype as Record<string, unknown>)[name];
+      }
+    }
+    expect(requested).toHaveLength(2);
+    expect(requested.every((url) => url.endsWith('/.well-known/did.jsonl'))).toBe(true);
+  });
+
   it('witness の承認が無い版以降を打ち切り、初版が未承認なら拒否する', async () => {
     const witness = witnessKey();
     const { key, did, genesis } = signedGenesis({

@@ -88,6 +88,16 @@ export interface WebVhLogSource {
   readonly witnessText: (body: string) => string;
 }
 
+/** {@link resolveWithHooks} の動作の切り替え（内部用）。 */
+export interface WebVhResolveMode {
+  /** 後続の不正エントリを許す。 */
+  readonly allowInvalidLaterEntries?: boolean;
+  /** 指定した版が無いときを `DID_NOT_FOUND`（仕様の `notFound`）にする（DID URL の解決）。既定は `INVALID_DID`。 */
+  readonly missingVersionIsNotFound?: boolean;
+  /** ログと witness の取得元（省略時は DID の示す場所）。 */
+  readonly source?: WebVhLogSource;
+}
+
 /** 解決の途中で呼ばれる内部フック（公開 API ではない。バレル非公開）。拡張の in-flight 予算が witness 用の取得ぶんを確保するための仕組み。 */
 export interface WebVhResolveHooks {
   /**
@@ -184,21 +194,19 @@ export async function resolveDidWebVhHooked(
   return (await resolveWithHooks(did, undefined, scope, hooks, {})).document;
 }
 
-/**
- * 取得・検証・版の選択を行う解決の本体（内部用。公開 API ではない）。
- *
- * @param mode.allowInvalidLaterEntries 後続の不正エントリを許す。
- * @param mode.source ログと witness の取得元（省略時は DID の示す場所）。
- */
+/** 取得・検証・版の選択を行う解決の本体（内部用。公開 API ではない）。 */
 export async function resolveWithHooks(
   did: string,
   options: WebVhResolveOptions | undefined,
   callerScope: ResolutionWorkBudget | undefined,
   hooks: WebVhResolveHooks | undefined,
-  mode: { readonly allowInvalidLaterEntries?: boolean; readonly source?: WebVhLogSource },
+  mode: WebVhResolveMode,
 ): Promise<WebVhResolution> {
   const parsed = parseWebVh(did);
-  const { source } = mode;
+  // `mode` も own 限定で読む（汚染で fail-closed が緩む・取得先が差し替わるのを防ぐ）。
+  const source = ownProperty<WebVhLogSource>(mode, 'source');
+  const allowInvalid = ownProperty<unknown>(mode, 'allowInvalidLaterEntries') === true;
+  const notFound = ownProperty<unknown>(mode, 'missingVersionIsNotFound') === true;
   // 取り直しでは 1 回目の課金を残し、2 回目はその分を控除枠にして自分の消費を相殺する（`trackAttempt`。計上は max(1 回目, 2 回目)）。
   const ledger = hooks?.ledger;
   const prior = { units: ledger?.units ?? 0, body: ledger?.body ?? 0 };
@@ -219,7 +227,7 @@ export async function resolveWithHooks(
   let log: VerifiedLog;
   // 最初の不正エントリの添字（`allowInvalidLaterEntries` を指定した解決だけが持つ）。
   let invalidFrom: number | undefined;
-  if (mode.allowInvalidLaterEntries === true) {
+  if (allowInvalid) {
     const lines = parseDidLogPrefix(text);
     const prefix: VerifiedPrefix = verifyChainPrefix(lines.entries, did, parsed.scid, scope);
     log = prefix.log;
@@ -250,7 +258,7 @@ export async function resolveWithHooks(
       DID_WITNESS_MEDIA_TYPES,
     );
     const items = parseWitnessFile(source?.witnessText(witnessBody) ?? witnessBody);
-    if (mode.allowInvalidLaterEntries === true) {
+    if (allowInvalid) {
       const unapproved = firstUnapprovedIndex(log, items, scope);
       if (unapproved !== undefined) {
         log = truncateLog(log, unapproved);
@@ -260,7 +268,7 @@ export async function resolveWithHooks(
       verifyWitnessApprovals(log, items, scope);
     }
   }
-  const index = selectIndex(log, options, invalidFrom);
+  const index = selectIndex(log, options, invalidFrom, notFound);
   const target = log.entries[index] as VerifiedLog['entries'][number];
   if (
     (log.parameters[index] as ActiveParameters).deactivated ||
@@ -268,11 +276,10 @@ export async function resolveWithHooks(
   ) {
     throw new VericertsError(ErrorCodes.INVALID_DID);
   }
-  assertNetworkDidDocumentShape(target.state);
-  return {
-    document: withImplicitServices(target.state, did),
-    metadata: buildMetadata(log, index, invalidFrom),
-  };
+  // 暗黙サービスを足した後の文書を検査する（足した結果が SDK の件数上限を超える文書を返さない）。
+  const document = withImplicitServices(target.state, did);
+  assertNetworkDidDocumentShape(document);
+  return { document, metadata: buildMetadata(log, index, invalidFrom) };
 }
 
 /**

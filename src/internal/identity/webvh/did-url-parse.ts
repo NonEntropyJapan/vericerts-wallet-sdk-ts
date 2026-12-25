@@ -65,15 +65,33 @@ function assertSafePath(path: string): void {
   }
 }
 
-/** query を版指定にする。`+` は `+` のまま扱う（`versionTime` のオフセット）。 */
+/** どの版にも当たり得ない版指定（仕様の `notFound`）。 */
+function noSuchVersion(): VericertsError {
+  return new VericertsError(ErrorCodes.DID_NOT_FOUND);
+}
+
+/**
+ * query を版指定にする。`+` は `+` のまま扱う（`versionTime` のオフセット）。異なる版指定の併用と `versionNumber=0` は
+ * 公式の解決スイートと同じく `notFound`、未知の名前・同じ名前の重複・不正な値は `invalidDid`。
+ */
 function parseQuery(query: string): WebVhDidUrlQuery {
-  const pairs = query.split('&');
-  if (pairs.length !== 1) {
+  const selectors = query.split('&').map(parseSelector);
+  const names = new Set(selectors.flatMap((selector) => Object.keys(selector)));
+  if (names.size !== selectors.length) {
     throw invalid();
   }
-  const separator = query.indexOf('=');
-  const name = query.slice(0, separator);
-  const value = separator < 0 ? '' : decode(query.slice(separator + 1));
+  const [selector] = selectors;
+  if (selectors.length !== 1 || selector?.versionNumber === 0) {
+    throw noSuchVersion();
+  }
+  return selector as WebVhDidUrlQuery;
+}
+
+/** `name=value` の 1 組を版指定にする。 */
+function parseSelector(pair: string): WebVhDidUrlQuery {
+  const separator = pair.indexOf('=');
+  const name = pair.slice(0, separator);
+  const value = separator < 0 ? '' : decode(pair.slice(separator + 1));
   if (value.length === 0) {
     throw invalid();
   }
@@ -84,7 +102,7 @@ function parseQuery(query: string): WebVhDidUrlQuery {
     parseVersionTime(value);
     return { versionTime: value };
   }
-  if (name === 'versionNumber' && /^[1-9][0-9]*$/.test(value)) {
+  if (name === 'versionNumber' && /^(?:0|[1-9][0-9]*)$/.test(value)) {
     const versionNumber = Number(value);
     if (Number.isSafeInteger(versionNumber)) {
       return { versionNumber };
@@ -96,8 +114,8 @@ function parseQuery(query: string): WebVhDidUrlQuery {
 /**
  * did:webvh の DID / DID URL を分解する。
  *
- * @throws DID 本体が不正・path / query / fragment が不正（空・未知の query・重複・複数の版指定を含む）の場合
- *         （VericertsError、code `2001`）。
+ * @throws DID 本体が不正・path / query / fragment が不正（空・未知の query・重複を含む）の場合
+ *         （VericertsError、code `2001`）。版指定の併用・`versionNumber=0` は code `2003`。
  */
 export function parseDidWebVhUrl(didUrl: string): ParsedWebVhDidUrl {
   if (typeof didUrl !== 'string') {

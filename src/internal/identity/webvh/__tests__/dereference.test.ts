@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import {
+  createParallelDidWeb,
   dereferenceDidWebVh,
   parseDidWebVhUrl,
   resolveDidWebVhWithMetadata,
@@ -114,15 +115,52 @@ describe('dereferenceDidWebVh: fragment', () => {
     expect(files.kind === 'service' && files.service.serviceEndpoint).toBe('https://example.com/');
   });
 
-  it('存在しない fragment と、複数に当たる fragment は拒否する', async () => {
+  it('存在しない fragment は 2003、複数に当たる fragment は 2001', async () => {
     const { deref } = host({
       document: {
         ...DOCUMENT,
         service: [{ id: '#key-1', type: 'x', serviceEndpoint: 'https://example.org' }],
       },
     });
-    await expect(deref('#missing')).rejects.toThrow(INVALID_DID);
+    await expect(deref('#missing')).rejects.toThrow(NOT_FOUND);
     await expect(deref('#key-1')).rejects.toThrow(INVALID_DID);
+  });
+});
+
+describe('暗黙サービスと件数上限', () => {
+  const services = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `#s${i}`,
+      type: 'x',
+      serviceEndpoint: 'https://example.org',
+    }));
+
+  it('足した後に上限（256）を超える文書は返さない', async () => {
+    const atLimit = host({ document: { ...DOCUMENT, service: services(254) } });
+    const { document } = await resolveDidWebVhWithMetadata(atLimit.did, {
+      fetchFn: atLimit.fetchFn,
+    });
+    expect(document.service).toHaveLength(256);
+    const over = host({ document: { ...DOCUMENT, service: services(255) } });
+    await expect(resolveDidWebVhWithMetadata(over.did, { fetchFn: over.fetchFn })).rejects.toThrow(
+      new VericertsError(ErrorCodes.DID_DOC_INVALID),
+    );
+    expect(() => createParallelDidWeb({ log: [over.genesis] })).toThrow(
+      new VericertsError(ErrorCodes.DID_DOC_INVALID),
+    );
+  });
+});
+
+describe('dereferenceDidWebVh: 版指定', () => {
+  it.each([
+    '?versionNumber=0',
+    '?versionNumber=2',
+    '?versionId=1-invalid',
+    '?versionTime=2000-01-01T00:00:00Z',
+    '?versionNumber=1&versionId=1-invalid',
+  ])('どの版にも当たらない %s は 2003', async (suffix) => {
+    const { deref } = host();
+    await expect(deref(suffix)).rejects.toThrow(NOT_FOUND);
   });
 });
 
@@ -226,6 +264,7 @@ describe('DID URL の構文', () => {
     '?versionNumber=1.5',
     '?versionTime=yesterday',
     '?versionNumber=1&versionNumber=1',
+    '?versionNumber=1&versionTime=yesterday',
     '?versionNumber=1&foo=2',
     '#',
     '#a#b',

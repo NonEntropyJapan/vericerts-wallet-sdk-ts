@@ -20,7 +20,7 @@ import { ErrorCodes, VericertsError } from '../../errors.js';
 import { declaresOversizedBody, discardBody, readBytesWithinLimit } from '../../http/body-limit.js';
 import { isPublicHttpsUrl } from '../../http/public-https-url.js';
 import { fetchFollowingPublicRedirects } from '../../http/public-redirect-fetch.js';
-import { nonObjectPrototypeProperty } from '../../prototype-safety/own-property.js';
+import { nonObjectPrototypeProperty, ownProperty } from '../../prototype-safety/own-property.js';
 import type { DIDDocument, Service, VerificationMethod } from '../did.js';
 import {
   RELATIONSHIP_KEYS,
@@ -80,10 +80,13 @@ function withFragment<T extends { readonly id: string }>(
   did: string,
   fragment: string,
 ): T[] {
-  return items.filter((item) => item.id === `#${fragment}` || item.id === `${did}#${fragment}`);
+  return items.filter((item) => {
+    const id = ownProperty<unknown>(item, 'id');
+    return id === `#${fragment}` || id === `${did}#${fragment}`;
+  });
 }
 
-/** fragment を DID Document の中の 1 つのリソースにする。該当が無い・複数ある場合は拒否する。 */
+/** fragment を DID Document の中の 1 つのリソースにする。該当が無ければ `2003`、複数あれば `2001`。 */
 function selectFragment(
   document: DIDDocument,
   did: string,
@@ -96,7 +99,7 @@ function selectFragment(
   const methods = withFragment([...verificationMethodsOf(document), ...embedded], did, fragment);
   const services = withFragment(servicesOf(document), did, fragment);
   if (methods.length + services.length !== 1) {
-    throw invalid();
+    throw methods.length + services.length === 0 ? notFound() : invalid();
   }
   const [verificationMethod] = methods;
   return verificationMethod !== undefined
@@ -108,7 +111,10 @@ function selectFragment(
 function resourceUrl(document: DIDDocument, did: string, path: string): string {
   const whois = path === '/whois';
   const matches = withFragment(servicesOf(document), did, whois ? 'whois' : 'files');
-  const endpoint = matches.length === 1 ? (matches[0] as Service).serviceEndpoint : undefined;
+  const endpoint =
+    matches.length === 1
+      ? ownProperty<unknown>(matches[0] as Service, 'serviceEndpoint')
+      : undefined;
   // 対応するのは https の文字列 1 つだけ（それ以外の scheme・形は仕様の `invalidDid`）。
   if (typeof endpoint !== 'string' || !endpoint.startsWith('https://')) {
     throw invalid();
@@ -177,8 +183,9 @@ async function fetchResource(
  * DID Log の検証は `resolveDidWebVhWithMetadata` と同じ。失効した版は拒否する。
  *
  * @param didUrl DID または DID URL（`?versionId=` / `?versionTime=` / `?versionNumber=`、path、fragment）。
- * @throws DID URL が不正・該当する版やリソースが無い・path と fragment の併用・サービスの endpoint が非対応の場合
- *         （VericertsError、code `2001`）、DID Log や path のリソースを取得できない場合（code `2003`）。
+ * @throws DID URL が不正・path と fragment の併用・fragment が複数に当たる・サービスの endpoint が非対応の場合
+ *         （VericertsError、code `2001`）。指定した版や fragment が無い・版指定がどの版にも当たり得ない・DID Log や
+ *         path のリソースを取得できない場合（code `2003`、仕様の `notFound`）。
  */
 export async function dereferenceDidWebVh(
   didUrl: string,
@@ -197,7 +204,10 @@ export async function dereferenceDidWebVh(
     { ...query, ...(fetchFn === undefined ? {} : { fetchFn }) },
     undefined,
     undefined,
-    { allowInvalidLaterEntries: allowsInvalidLaterEntries(options) },
+    {
+      allowInvalidLaterEntries: allowsInvalidLaterEntries(options),
+      missingVersionIsNotFound: true,
+    },
   );
   if (fragment !== undefined) {
     return selectFragment(document, did, fragment, metadata);

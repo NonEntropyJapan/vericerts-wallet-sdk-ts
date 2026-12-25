@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { ErrorCodes, VericertsError } from '../../../../errors.js';
 import { parseDidWebVhUrl } from '../../did-url-parse.js';
 import { dereferenceDidWebVh } from '../../method-webvh.js';
 import { INVALID_DID } from '../v1/log-builders.js';
@@ -22,7 +23,14 @@ interface SuiteCase {
   readonly did_url: string;
   readonly status: 'ok' | 'error';
   readonly didDocumentMetadata?: Record<string, unknown>;
+  readonly didResolutionMetadata?: { readonly error: 'notFound' | 'invalidDid' };
 }
+
+/** スイートの `error` に対応する SDK のエラー。 */
+const ERRORS = {
+  notFound: new VericertsError(ErrorCodes.DID_NOT_FOUND),
+  invalidDid: INVALID_DID,
+};
 
 const CASES = JSON.parse(readFileSync(join(ROOT, 'resolver-suite.json'), 'utf8')) as SuiteCase[];
 /** 後続が不正なログ。 */
@@ -77,13 +85,21 @@ describe('resolver-suite: 版指定の解決（オプトイン指定あり）', 
   });
 
   it.each(named(CASES.filter((c) => c.status === 'error')))('%s は拒否する', async (_name, c) => {
-    await expect(resolve(c, true)).rejects.toThrow(INVALID_DID);
+    const error = c.didResolutionMetadata?.error as keyof typeof ERRORS;
+    await expect(resolve(c, true)).rejects.toThrow(ERRORS[error]);
   });
 });
 
 describe('resolver-suite: 既定は、不正なエントリを含むログ全体を拒否する', () => {
   it.each(named(CASES.filter((c) => BROKEN_LOGS.includes(c.log))))('%s', async (_name, c) => {
     await expect(resolve(c, false)).rejects.toThrow(INVALID_DID);
+  });
+
+  it('suite の全ケースを照合している', () => {
+    expect(CASES).toHaveLength(22);
+    expect(CASES.every((c) => c.status === 'ok' || c.didResolutionMetadata !== undefined)).toBe(
+      true,
+    );
   });
 
   it('不正なエントリの無いログは、オプトインしなくても版指定で解決できる', async () => {

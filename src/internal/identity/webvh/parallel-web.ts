@@ -63,7 +63,7 @@ export function createParallelDidWeb(options: WebVhParallelDidWebOptions): WebVh
   // 解決側と同じパース（上限を含む）を通した写しを検証・変換する。
   const entries = parseDidLog(input.map((entry) => JSON.stringify(entry)).join('\n'));
   const latest = entries[entries.length - 1] as WebVhLogEntry;
-  const webVhDid = latest.state.id;
+  const webVhDid = ownProperty<string>(latest.state, 'id') as string;
   const { scid } = parseWebVh(webVhDid);
   const log = verifyChain(entries, webVhDid, scid);
   if (log.witnessRequired.some((required) => required !== undefined)) {
@@ -73,11 +73,12 @@ export function createParallelDidWeb(options: WebVhParallelDidWebOptions): WebVh
   if (activeParametersOf(entries).deactivated) {
     throw invalid();
   }
-  assertNetworkDidDocumentShape(latest.state);
+  const augmented = withImplicitServices(latest.state, webVhDid);
+  assertNetworkDidDocumentShape(augmented);
   const prefix = `did:webvh:${scid}:`;
   const did = webVhDid.replace(prefix, 'did:web:');
   const url = didWebToUrl(did);
-  const replaced = replaceInJson(withImplicitServices(latest.state, webVhDid), prefix, 'did:web:');
+  const replaced = replaceInJson(augmented, prefix, 'did:web:');
   const aliases = ownProperty<unknown>(replaced, 'alsoKnownAs') ?? [];
   if (!Array.isArray(aliases)) {
     throw invalid();

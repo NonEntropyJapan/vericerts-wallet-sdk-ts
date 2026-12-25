@@ -62,6 +62,7 @@ export function selectIndex(
   log: VerifiedLog,
   options: WebVhResolveOptions | undefined,
   invalidFrom: number | undefined,
+  missingIsNotFound: boolean,
 ): number {
   const { entries } = log;
   const versionId = options ? ownProperty<string>(options, 'versionId') : undefined;
@@ -90,7 +91,10 @@ export function selectIndex(
     }
   }
   if (index < 0) {
-    throw invalid();
+    // 不正エントリで打ち切ったログは、指定の版が「無い」のではなく「有効でない」。
+    throw missingIsNotFound && invalidFrom === undefined
+      ? new VericertsError(ErrorCodes.DID_NOT_FOUND)
+      : invalid();
   }
   return index;
 }
