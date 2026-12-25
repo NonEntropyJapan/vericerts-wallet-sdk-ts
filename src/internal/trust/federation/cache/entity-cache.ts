@@ -26,6 +26,7 @@
 import { createTtlCache, systemNowSeconds, type TtlCache } from '../../../cache/index.js';
 import { parseIsoDateTimeMs } from '../../../cache/iso-datetime.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
+import type { PublicKeyJwk } from '../../../identity/did.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import { keyMaterialOf } from '../anchor-pin/pinned-jwks.js';
 import type { TrustChain, TrustChainNode } from '../federation-types.js';
@@ -165,7 +166,9 @@ export function federationEntityCacheKey(
     entityId,
     ...parseTrustAnchors(trustAnchors).map((anchor) => [
       anchor.entityId,
-      anchor.pinned?.keys.map((key) => keyMaterialOf(key)).sort() ?? null,
+      anchor.pinned === undefined
+        ? null
+        : ownProperty<readonly PublicKeyJwk[]>(anchor.pinned, 'keys')?.map(keyMaterialOf).sort(),
     ]),
   ]);
 }

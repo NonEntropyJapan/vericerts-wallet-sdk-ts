@@ -27,6 +27,7 @@
  * - 例外メッセージや `context` に `kid`・entity_id・URL・JWT を含めない。
  */
 
+import type { PublicKeyJwk } from '../../../identity/did.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import type {
   JsonWebKeySet,
@@ -77,7 +78,7 @@ export function assertChildKeysNotRevoked(
   if (revocations.length === 0) {
     return;
   }
-  for (const key of childJwks.keys) {
+  for (const key of ownProperty<readonly PublicKeyJwk[]>(childJwks, 'keys') ?? []) {
     const kid = (key as { kid?: unknown }).kid;
     if (typeof kid !== 'string' || kid.length === 0) {
       continue;

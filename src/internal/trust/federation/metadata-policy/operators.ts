@@ -12,16 +12,20 @@
  */
 
 import { ErrorCodes, VericertsError } from '../../../errors.js';
+import { ownProperty } from '../../../prototype-safety/own-property.js';
 
-/** 1 パラメータの policy（標準演算子のみ。`value: null` は「削除」を表すので存在と区別する）。 */
+/**
+ * 1 パラメータの policy（標準演算子のみ）。指定の無い演算子は `undefined`（`value: null` は「削除」）。
+ * 全メンバを常に own プロパティとして持つので、読みが `Object.prototype` の汚染値を拾わない。
+ */
 export interface ParameterPolicy {
-  value?: unknown;
-  add?: readonly unknown[];
-  default?: unknown;
-  one_of?: readonly unknown[];
-  subset_of?: readonly unknown[];
-  superset_of?: readonly unknown[];
-  essential?: boolean;
+  readonly value: unknown;
+  readonly add: readonly unknown[] | undefined;
+  readonly default: unknown;
+  readonly one_of: readonly unknown[] | undefined;
+  readonly subset_of: readonly unknown[] | undefined;
+  readonly superset_of: readonly unknown[] | undefined;
+  readonly essential: boolean | undefined;
 }
 
 /** 空白区切りの文字列を配列として扱うパラメータ（§6.1.3.1.8）。 */
@@ -129,35 +133,52 @@ function assertCombinable(policy: ParameterPolicy): void {
  *
  * @param parameter メタデータパラメータ名。
  * @param raw 未検証の演算子群。
- * @returns プロトタイプを持たないオブジェクト（`Object.prototype` の汚染値を演算子と読まない）。
+ * @returns 読み込んだ policy。
  * @throws 形・値の型・組み合わせが不正な場合（TRUST_CHAIN_INVALID）。
  */
 export function parseParameterPolicy(parameter: string, raw: unknown): ParameterPolicy {
   if (!isJsonObject(raw)) {
     return policyError();
   }
-  const policy: ParameterPolicy = Object.create(null);
-  for (const [operator, operand] of Object.entries(raw)) {
-    switch (operator) {
-      case 'value':
-        policy.value = toPolicyValue(parameter, operand);
-        break;
-      case 'default':
-        policy.default = operand === null ? policyError() : toPolicyValue(parameter, operand);
-        break;
-      case 'add':
-      case 'one_of':
-      case 'subset_of':
-      case 'superset_of':
-        policy[operator] = requireArray(operand);
-        break;
-      case 'essential':
-        policy.essential = typeof operand === 'boolean' ? operand : policyError();
-        break;
-    }
+  // JSON に `undefined` は無いので、`undefined` は「指定なし」。
+  const value = ownProperty<unknown>(raw, 'value');
+  const fallback = ownProperty<unknown>(raw, 'default');
+  const essential = ownProperty<unknown>(raw, 'essential');
+  const arrayOperand = (operator: string): readonly unknown[] | undefined => {
+    const operand = ownProperty<unknown>(raw, operator);
+    return operand === undefined ? undefined : requireArray(operand);
+  };
+  if (fallback === null || (essential !== undefined && typeof essential !== 'boolean')) {
+    return policyError();
   }
+  const policy: ParameterPolicy = {
+    value: toPolicyValue(parameter, value),
+    add: arrayOperand('add'),
+    default: toPolicyValue(parameter, fallback),
+    one_of: arrayOperand('one_of'),
+    subset_of: arrayOperand('subset_of'),
+    superset_of: arrayOperand('superset_of'),
+    essential,
+  };
   assertCombinable(policy);
   return policy;
+}
+
+/** 片方だけの指定はそのまま採り、両方にあれば `merge` でまとめる。 */
+function combine<T>(
+  superior: T | undefined,
+  subordinate: T | undefined,
+  merge: (upper: T, lower: T) => T,
+): T | undefined {
+  if (superior === undefined) {
+    return subordinate;
+  }
+  return subordinate === undefined ? superior : merge(superior, subordinate);
+}
+
+/** `value` / `default` は等しい値どうしだけマージできる。 */
+function requireEqual(upper: unknown, lower: unknown): unknown {
+  return keyOf(upper) === keyOf(lower) ? upper : policyError();
 }
 
 /**
@@ -169,33 +190,18 @@ export function mergeParameterPolicy(
   superior: ParameterPolicy,
   subordinate: ParameterPolicy,
 ): ParameterPolicy {
-  const merged: ParameterPolicy = Object.assign(Object.create(null), superior, subordinate);
-  for (const operator of ['value', 'default'] as const) {
-    if (
-      superior[operator] !== undefined &&
-      subordinate[operator] !== undefined &&
-      keyOf(superior[operator]) !== keyOf(subordinate[operator])
-    ) {
-      policyError();
-    }
-  }
-  for (const operator of ['add', 'superset_of'] as const) {
-    const upper = superior[operator];
-    const lower = subordinate[operator];
-    if (upper !== undefined && lower !== undefined) {
-      merged[operator] = union(upper, lower);
-    }
-  }
-  if (superior.subset_of !== undefined && subordinate.subset_of !== undefined) {
-    merged.subset_of = intersection(superior.subset_of, subordinate.subset_of);
-  }
-  if (superior.one_of !== undefined && subordinate.one_of !== undefined) {
-    const common = intersection(superior.one_of, subordinate.one_of);
-    merged.one_of = common.length === 0 ? policyError() : common;
-  }
-  if (superior.essential === true) {
-    merged.essential = true;
-  }
+  const merged: ParameterPolicy = {
+    value: combine(superior.value, subordinate.value, requireEqual),
+    add: combine(superior.add, subordinate.add, union),
+    default: combine(superior.default, subordinate.default, requireEqual),
+    one_of: combine(superior.one_of, subordinate.one_of, (upper, lower) => {
+      const common = intersection(upper, lower);
+      return common.length === 0 ? policyError() : common;
+    }),
+    subset_of: combine(superior.subset_of, subordinate.subset_of, intersection),
+    superset_of: combine(superior.superset_of, subordinate.superset_of, union),
+    essential: combine(superior.essential, subordinate.essential, (upper, lower) => upper || lower),
+  };
   assertCombinable(merged);
   return merged;
 }
@@ -242,7 +248,7 @@ export function applyParameterPolicy(
   policy: ParameterPolicy,
 ): unknown {
   // 標準演算子が 1 つも無い（標準外だけ・空）policy は値に触れない。
-  if (Object.keys(policy).length === 0) {
+  if (Object.values(policy).every((operand) => operand === undefined)) {
     return current;
   }
   // `null` はどの演算子も対象にできない（仕様は metadata の null 値自体を禁じる）。

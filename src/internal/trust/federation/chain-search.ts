@@ -101,7 +101,7 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
         return config;
       }
       // 中間ノードとして FO-6（stale キャッシュ）で通過したものは Trust Anchor に使わず、取り直す。
-      if (config.warnings !== undefined) {
+      if (ownProperty<unknown>(config, 'warnings') !== undefined) {
         config = await resolveEntityConfiguration(
           entityId,
           anchorEntityConfigurationDeps(deps),
