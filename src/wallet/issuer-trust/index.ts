@@ -7,7 +7,7 @@
  * - resolve.ts:            Issuer 鍵の解決経路の分岐順序と、その信頼材料（`ReceivedIssuerTrust`）。
  * - x5c.ts:                `x5c` → ETSI TSL Trust Anchor 経路（分岐 1）。
  * - jwt-vc-issuer.ts: opt-in の JWT VC Issuer Metadata 経路（分岐 2）。
- * - signed-metadata.ts:    受領フローが使う Issuer Metadata の取得方法（署名付き Metadata の方針。#4086）。
+ * - signed-metadata.ts:    受領フローが使う Issuer Metadata の取得方法（署名付き Metadata の方針）。
  * - unresolvable.ts:       経路をまたいで共有する「鍵を解決できなかった」内部例外。
  *
  * 両受領経路（`wallet/credential/receive.ts` と `wallet/eudi/receive-verify.ts`）がここだけを参照

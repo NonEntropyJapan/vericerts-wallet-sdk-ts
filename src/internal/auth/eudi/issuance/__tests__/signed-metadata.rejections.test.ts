@@ -1,5 +1,5 @@
 /**
- * 署名付き Credential Issuer Metadata の検証失敗（OID4VCI 1.0 §12.2.3 / HAIP §4.1・§7 / #4086）。
+ * 署名付き Credential Issuer Metadata の検証失敗（OID4VCI 1.0 §12.2.3 / HAIP §4.1・§7）。
  *
  * 信頼を確立できない署名付き Metadata は、`prefer` でも `require` でも `3004` で拒否する。
  * 平文 JSON への取り直し・再取得はしない（取得 = `fetchImpl` の呼び出しは 1 回）。`reason` は固定値で、

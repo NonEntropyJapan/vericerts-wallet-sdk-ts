@@ -1,6 +1,6 @@
 /**
  * `createWallet({ signedIssuerMetadata })` による署名付き Credential Issuer Metadata の受領
- * （OID4VCI 1.0 §12.2.3 / HAIP §4.1 / #4086）。
+ * （OID4VCI 1.0 §12.2.3 / HAIP §4.1）。
  *
  * `receivePID` / `receiveEAA` が Metadata を `Accept: application/jwt` で取り、`x5c` →
  * `issuerTrustAnchors` で検証して使う。検証失敗は `prefer` でも 3004（平文へ取り直さない）。

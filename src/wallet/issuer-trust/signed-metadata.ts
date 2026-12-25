@@ -1,5 +1,5 @@
 /**
- * 受領フローが使う Issuer Metadata の取得方法を、`createWallet` の信頼材料から選ぶ（#4086）。
+ * 受領フローが使う Issuer Metadata の取得方法を、`createWallet` の信頼材料から選ぶ。
  *
  * `createWallet({ signedIssuerMetadata })` が指定されていれば署名付き Metadata の取得方針
  * （`internal/auth/eudi/issuance/signed-metadata.ts`）を、未指定なら従来の署名なしのみの取得

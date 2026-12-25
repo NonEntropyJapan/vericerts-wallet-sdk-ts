@@ -79,7 +79,7 @@ describe('buildReceivedIssuerTrust: 純データメンバの own プロパティ
     expect(trust.jwtVcIssuerMetadataResolution).toBe(true);
   });
 
-  it('signedIssuerMetadata（#4086）も own プロパティで、汚染値を拾わず、明示値だけを載せる', () => {
+  it('signedIssuerMetadata も own プロパティで、汚染値を拾わず、明示値だけを載せる', () => {
     const omitted = withPollutedPrototype({ signedIssuerMetadata: 'require' }, () =>
       buildReceivedIssuerTrust({}, RESOLVER, undefined),
     );

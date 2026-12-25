@@ -1,5 +1,5 @@
 /**
- * 署名付き Credential Issuer Metadata の取得方針（OID4VCI 1.0 §12.2.2・§12.2.3 / HAIP 1.0 §4.1 / #4086）。
+ * 署名付き Credential Issuer Metadata の取得方針（OID4VCI 1.0 §12.2.2・§12.2.3 / HAIP 1.0 §4.1）。
  *
  * `signedIssuerMetadata: 'prefer' | 'require'` を指定したとき（`createWallet`、または公開の
  * `fetchIssuerMetadata` の `options`）だけ、Metadata の取得に `Accept: application/jwt` を付け、

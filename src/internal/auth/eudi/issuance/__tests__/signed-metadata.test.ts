@@ -1,5 +1,5 @@
 /**
- * 署名付き Credential Issuer Metadata の取得方針（OID4VCI 1.0 §12.2.2・§12.2.3 / HAIP §4.1 / #4086）。
+ * 署名付き Credential Issuer Metadata の取得方針（OID4VCI 1.0 §12.2.2・§12.2.3 / HAIP §4.1）。
  *
  * `prefer` / `require` で `Accept: application/jwt` を付け、`application/jwt` の応答を `x5c` →
  * Trust Anchor で検証して使う。署名なし（`application/json`）の扱いは `prefer` が従来どおり、`require` は

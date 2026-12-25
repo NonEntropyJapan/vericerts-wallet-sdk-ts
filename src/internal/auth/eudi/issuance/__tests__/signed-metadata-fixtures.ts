@@ -1,5 +1,5 @@
 /**
- * 署名付き Credential Issuer Metadata（OID4VCI 1.0 §12.2.3 / HAIP §4.1・§7 / #4086）のテスト用フィクスチャ。
+ * 署名付き Credential Issuer Metadata（OID4VCI 1.0 §12.2.3 / HAIP §4.1・§7）のテスト用フィクスチャ。
  *
  * CA・中間 CA・leaf の X.509 v3 証明書は `trust/rp-access` のテストビルダで本物の DER を作り、leaf の
  * 秘密鍵で Metadata JWT に ES256 署名する。モック検証器は使わない（チェーン・SAN・署名のどれかを素通り
