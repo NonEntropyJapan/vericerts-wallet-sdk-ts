@@ -129,6 +129,12 @@ const PURPOSE_ENTRY_SYMBOLS = {
   oid4vci: ['parseCredentialOffer', 'requestCredential', 'PRE_AUTHORIZED_CODE_GRANT'],
   oid4vp: ['evaluateDcql', 'parsePresentationRequest', 'FORMAT_SD_JWT_VC'],
   persona: ['PersonaManager', 'personaKeyPath'],
+  'status-list': [
+    'createStatusListCache',
+    'createStatusListResolver',
+    'evaluateStatusEntry',
+    'verifyStatusListToken',
+  ],
   trust: ['evaluateTrust', 'entityConfigurationUrl'],
 };
 const PURPOSE_ENTRIES = Object.keys(PURPOSE_ENTRY_SYMBOLS);
@@ -151,6 +157,7 @@ const PURPOSE_ENTRY_FAILURES = {
   oid4vci: (m) => m.parseCredentialOffer('x'),
   oid4vp: (m) => m.parsePresentationRequest('x'),
   persona: (m) => m.personaKeyPath(-1, 'x'),
+  'status-list': (m) => m.verifyStatusListToken('x', 'x', {}),
   trust: (m) => m.entityConfigurationUrl('x'),
 };
 for (const name of PURPOSE_ENTRIES) {
@@ -225,10 +232,10 @@ assert.throws(
     error.code === sdk.ErrorCodes.SIOPV2_REQUEST_PARSE_FAILED,
 );
 
-// ./aa と ./bitstring-status-list から到達する全チャンクに ethers / viem / permissionless が入っていないこと
+// ./aa・./bitstring-status-list・./status-list から到達する全チャンクに ethers / viem / permissionless が入っていないこと
 // （ビルドの metafile と、出力したチャンク本体の import 文で確かめる）。
 // ./aa: 内部バレル internal/aa/index.ts を経由すると UserOpHash 計算・Bundler 送信の依存が混入する。
-// ./bitstring-status-list: 内部バレル internal/issuer/index.ts を経由すると IssuerModule 等が引く依存が混入する。
+// ./bitstring-status-list と ./status-list: 内部バレル internal/issuer/index.ts を経由すると IssuerModule 等が引く依存が混入する。
 // `ethers` はビルドで external（`--external ethers`）にしている。bun の metafile は external の import を
 // `imports` に載せず `inputs` にも現れないため、metafile だけでは混入を検出できない。そこで到達した各チャンクの
 // 出力本体から `from "ethers"` などの import 文も読む。
@@ -275,6 +282,21 @@ assert.deepEqual(
   bitstringDeps.heavy,
   [],
   'smoke failed: ./bitstring-status-list chunks include ethers / viem / permissionless',
+);
+const statusListDeps = heavyDependencies('exports/status-list.js');
+assert.deepEqual(
+  statusListDeps.heavy,
+  [],
+  'smoke failed: ./status-list chunks include ethers / viem / permissionless',
+);
+// ./status-list はブラウザ / Service Worker 向けなので、到達チャンクが Node の `Buffer` も参照しないこと。
+assert.deepEqual(
+  [...statusListDeps.reachable].filter((file) => /\bBuffer\b/.test(readDist(file))),
+  [],
+  'smoke failed: ./status-list chunks reference Buffer',
+);
+console.log(
+  `smoke: ./status-list reaches ${statusListDeps.reachable.size} chunk(s) with no ethers / viem / permissionless / Buffer`,
 );
 const anchorDeps = heavyDependencies('exports/anchor.js');
 assert.deepEqual(

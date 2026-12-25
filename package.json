@@ -156,6 +156,16 @@
       "require": "./dist/exports/persona.cjs",
       "default": "./dist/exports/persona.js"
     },
+    "./status-list": {
+      "types": {
+        "import": "./dist/exports/status-list.d.ts",
+        "require": "./dist/cjs-types/exports/status-list.d.ts",
+        "default": "./dist/exports/status-list.d.ts"
+      },
+      "import": "./dist/exports/status-list.js",
+      "require": "./dist/exports/status-list.cjs",
+      "default": "./dist/exports/status-list.js"
+    },
     "./trust": {
       "types": {
         "import": "./dist/exports/trust.d.ts",
@@ -224,7 +234,7 @@
   "scripts": {
     "build": "bun run build:clean && bun run build:js && bun run build:cjs && bun run build:types",
     "build:clean": "rm -rf ./dist",
-    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/anchor.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
+    "build:js": "bun build ./src/index.ts ./src/exports/experimental.ts ./src/exports/experimental/eudi.ts ./src/exports/experimental/oid4vci.ts ./src/exports/otel.ts ./src/exports/aa.ts ./src/exports/anchor.ts ./src/exports/asset.ts ./src/exports/bitstring-status-list.ts ./src/exports/common.ts ./src/exports/credential.ts ./src/exports/eudi.ts ./src/exports/gdpr.ts ./src/exports/identity.ts ./src/exports/keymanager.ts ./src/exports/oid4vci.ts ./src/exports/oid4vp.ts ./src/exports/persona.ts ./src/exports/status-list.ts ./src/exports/trust.ts --root ./src --outdir ./dist --target browser --format esm --splitting --external @opentelemetry/api --external @opentelemetry/api-logs --external ethers --metafile=./.build-meta-esm.json",
     "build:cjs": "bun scripts/build-cjs-shared.mjs && bun build ./src/exports/otel.ts --outfile ./dist/exports/otel.cjs --target node --format cjs --external @opentelemetry/api --external @opentelemetry/api-logs --metafile=./.build-meta-otel.json && node scripts/emit-cjs-pickers.mjs",
     "build:types": "tsc -p tsconfig.build.json && node scripts/emit-cjs-types.mjs",
     "check": "biome check --config-path=./biome.json .",

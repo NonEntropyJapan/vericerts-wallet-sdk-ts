@@ -135,6 +135,9 @@ const readDist = (relativePath) =>
 const bitstringPath = require.resolve('@vericerts/vericerts-wallet-sdk/bitstring-status-list');
 const bitstring = require('@vericerts/vericerts-wallet-sdk/bitstring-status-list');
 for (const [name, value] of Object.entries(bitstring)) assert.equal(value, sdk[name], name);
+const statusListPath = require.resolve('@vericerts/vericerts-wallet-sdk/status-list');
+const statusList = require('@vericerts/vericerts-wallet-sdk/status-list');
+for (const [name, value] of Object.entries(statusList)) assert.equal(value, sdk[name], name);
 
 const cjsOutputs = JSON.parse(
   require('node:fs').readFileSync(path.join(__dirname, '..', '.build-meta-cjs.json'), 'utf8'),
@@ -183,6 +186,16 @@ assert.deepEqual(
   bitstringDeps.heavy,
   [],
   'smoke failed: CJS ./bitstring-status-list reaches ethers / viem / permissionless',
+);
+// `./status-list` も専用の CJS 出力で、重い依存に到達しない。
+const statusListDeps = reachableHeavyPackages(require.cache[statusListPath]);
+assert.deepEqual(
+  statusListDeps.heavy,
+  [],
+  'smoke failed: CJS ./status-list reaches ethers / viem / permissionless',
+);
+console.log(
+  `cjs smoke: ./status-list reaches ${statusListDeps.files} file(s) with no ethers / viem / permissionless`,
 );
 // 対照: 検査が機能していること。メインの entry は同じ検査で 3 つとも検出する。
 const mainDeps = reachableHeavyPackages(require.cache[distPath]);

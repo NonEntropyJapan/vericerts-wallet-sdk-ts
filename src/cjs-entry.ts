@@ -8,7 +8,7 @@
  * が**無警告で壊れる**（SDK のエラーハンドリング契約そのものが破れる）。
  *
  * そこで CJS のメインと用途別サーフェスはこのバンドルから同じ実装を参照する。
- * bitstring-status-list と aa は専用出力を共有し、VericertsError は _errors.cjs から取得する。
+ * bitstring-status-list と status-list と aa は専用出力を共有し、VericertsError は _errors.cjs から取得する。
  * `./aa` の専用出力（`dist/exports/aa.cjs`）は ethers / viem / permissionless を読まない。
  * `dist/index.cjs` と `dist/exports/<name>.cjs` は、そこから該当サーフェスを取り出すだけの
  * 薄い picker として `scripts/emit-cjs-pickers.mjs` が生成する。これで内部実体は 1 つに保たれ、
@@ -38,6 +38,7 @@ import * as keymanagerNs from './exports/keymanager.js';
 import * as oid4vciNs from './exports/oid4vci.js';
 import * as oid4vpNs from './exports/oid4vp.js';
 import * as personaNs from './exports/persona.js';
+import * as statusListNs from './exports/status-list.js';
 import * as trustNs from './exports/trust.js';
 import * as mainNs from './index.js';
 
@@ -63,4 +64,5 @@ export const keymanager = { ...keymanagerNs };
 export const oid4vci = { ...oid4vciNs };
 export const oid4vp = { ...oid4vpNs };
 export const persona = { ...personaNs };
+export const statusList = { ...statusListNs };
 export const trust = { ...trustNs };

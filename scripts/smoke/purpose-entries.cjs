@@ -37,6 +37,12 @@ const PURPOSE_ENTRY_SYMBOLS = {
   oid4vci: ['parseCredentialOffer', 'requestCredential', 'PRE_AUTHORIZED_CODE_GRANT'],
   oid4vp: ['evaluateDcql', 'parsePresentationRequest', 'FORMAT_SD_JWT_VC'],
   persona: ['PersonaManager', 'personaKeyPath'],
+  'status-list': [
+    'createStatusListCache',
+    'createStatusListResolver',
+    'evaluateStatusEntry',
+    'verifyStatusListToken',
+  ],
   trust: ['evaluateTrust', 'entityConfigurationUrl'],
 };
 const PURPOSE_ENTRIES = Object.keys(PURPOSE_ENTRY_SYMBOLS);
@@ -58,6 +64,7 @@ const PURPOSE_ENTRY_FAILURES = {
   oid4vci: (m) => m.parseCredentialOffer('x'),
   oid4vp: (m) => m.parsePresentationRequest('x'),
   persona: (m) => m.personaKeyPath(-1, 'x'),
+  'status-list': (m) => m.verifyStatusListToken('x', 'x', {}),
   trust: (m) => m.entityConfigurationUrl('x'),
 };
 
