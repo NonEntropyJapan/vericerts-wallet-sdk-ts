@@ -32,6 +32,7 @@ import {
   resolveBinding as resolveBindingImpl,
   verifyJarSignature as verifyJarSignatureImpl,
 } from '../internal/auth/index.js';
+import { requestTokenViaInteractiveAuthorization as requestTokenViaInteractiveAuthorizationImpl } from '../internal/auth/oid4vci/interactive/flow.js';
 import {
   buildDerivedCredential as buildDerivedCredentialImpl,
   ChainVerificationCache as ChainVerificationCacheImpl,
@@ -131,6 +132,25 @@ export const fetchIssuerMetadata = markExperimental(
   'fetchIssuerMetadata',
   fetchIssuerMetadataWithOptions,
 );
+/**
+ * OpenID4VCI 1.1 Interactive Authorization の PoC（SD-JWT VC の提示だけ）。根拠の仕様は
+ * Implementers Draft 未到達で、互換性なく変更する。
+ */
+export const requestTokenViaInteractiveAuthorization = markExperimental(
+  'requestTokenViaInteractiveAuthorization',
+  requestTokenViaInteractiveAuthorizationImpl,
+);
+export type {
+  InteractiveAuthorizationDeps,
+  InteractiveAuthorizationIssuerCheck,
+  InteractiveAuthorizationIssuerVerifier,
+  InteractiveAuthorizationOptions,
+  InteractiveAuthorizationPresentationRequest,
+  InteractiveAuthorizationPresenter,
+  InteractiveAuthorizationWebHandler,
+  InteractiveAuthorizationWebRequest,
+  InteractiveAuthorizationWebResult,
+} from '../internal/auth/oid4vci/interactive/types.js';
 
 /** 元のクレデンシャルから派生クレデンシャルを構築する。 */
 export const buildDerivedCredential = markExperimental(
