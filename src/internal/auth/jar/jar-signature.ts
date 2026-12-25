@@ -55,8 +55,7 @@ import { decodeCompactJwsOrThrow } from '../../credential/vc/jws.js';
 import { ErrorCodes } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { ArfTrustAnchorSet } from '../../trust/arf/index.js';
-import { parseCertificate, type QtspServiceCertificate } from '../../trust/etsi-tsl/index.js';
-import { verifySignature } from '../../trust/etsi-tsl/verify.js';
+import type { QtspServiceCertificate } from '../../trust/etsi-tsl/index.js';
 import type { RpAuthorizedScope } from '../../trust/rp-access/index.js';
 import { extractX5cChain } from '../../trust/x509/index.js';
 import type { VerifierIdentification } from '../request-common.js';
@@ -64,7 +63,7 @@ import { jarFailure } from './jar-failure.js';
 import { requireIdentityBinding } from './jar-identity-binding.js';
 import { requireRequestObjectValidity } from './jar-request-validity.js';
 import type { JarFederationTrustAnchorOption } from './jar-trust-evaluation.js';
-import { requireTrustedSigner } from './jar-trust-evaluation.js';
+import { requireFiniteNow, requireTrustedSignature } from './jar-trusted-signature.js';
 import { requireSupportedAlg } from './jar-x5c.js';
 import {
   isX509HashClientId,
@@ -231,12 +230,7 @@ export async function verifyJarSignatureOutcome(
   options: JarTrustOptions,
 ): Promise<JarSignatureOutcome> {
   const anchors = requireJarTrustAnchors(options);
-  // 非有限 `now`（NaN / Infinity）は下流の各層（Trust Anchor 評価・RP Cert・Request Object 有効期間）で
-  // 扱いが食い違い、素の RangeError が漏れる。入口で 1 度だけ弾き 8030 に揃える。
-  const now = ownProperty<unknown>(options, 'now');
-  if (now !== undefined && !(typeof now === 'number' && Number.isFinite(now))) {
-    throw jarFailure('invalid_now');
-  }
+  requireFiniteNow(options);
   const decoded = decodeCompactJwsOrThrow(jarJwt, ErrorCodes.OID4VP_REQUEST_PARSE_FAILED);
   const certAlg = requireSupportedAlg(decoded.header, options);
   const chain = extractX5cChain(decoded.header);
@@ -248,31 +242,13 @@ export async function verifyJarSignatureOutcome(
   const x509Hash = isX509HashClientId(clientId)
     ? await requireX509HashBinding(clientId, decoded.payload, chain, anchors, options)
     : undefined;
-  const rpAuthorizedScope = await requireTrustedSigner(
-    chain.leafDer,
-    chain.intermediatesDer,
+  const rpAuthorizedScope = await requireTrustedSignature(
+    decoded,
+    chain,
+    certAlg,
     anchors,
     options,
   );
-  let spki: Uint8Array;
-  try {
-    spki = parseCertificate(chain.leafDer).spki;
-  } catch {
-    // `requireTrustedSigner` を通った証明書はパースできるはずだが、鎖の途中で例外を
-    // 「検証成功」に読み替えないため明示的に拒否する。
-    throw jarFailure('invalid_x5c');
-  }
-  // `verifySignature` は fail-closed（import / verify の失敗は false）。ECDSA の JWS 署名は
-  // raw(P1363・64B) で、DER 併用の正規化も同関数が担う。
-  const signatureValid = await verifySignature(
-    certAlg,
-    spki,
-    decoded.signature,
-    decoded.signingInput,
-  );
-  if (!signatureValid) {
-    throw jarFailure('jar_signature_invalid');
-  }
   if (x509Hash === undefined) {
     requireIdentityBinding(decoded.payload, chain.leafDer, options);
   }
