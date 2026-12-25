@@ -65,9 +65,14 @@ function assertSafePath(path: string): void {
   }
 }
 
-/** どの版にも当たり得ない版指定（仕様の `notFound`）。 */
-function noSuchVersion(): VericertsError {
-  return new VericertsError(ErrorCodes.DID_NOT_FOUND);
+/**
+ * DID URL が指す版・リソースが無い（仕様の `notFound`）。取得失敗の `2003`（再試行で直り得る）と区別できるように
+ * `context.reason` を付ける。
+ */
+export function didUrlResourceNotFound(): VericertsError {
+  return new VericertsError(ErrorCodes.DID_NOT_FOUND, {
+    context: { reason: 'resource_not_found' },
+  });
 }
 
 /**
@@ -82,7 +87,7 @@ function parseQuery(query: string): WebVhDidUrlQuery {
   }
   const [selector] = selectors;
   if (selectors.length !== 1 || selector?.versionNumber === 0) {
-    throw noSuchVersion();
+    throw didUrlResourceNotFound();
   }
   return selector as WebVhDidUrlQuery;
 }

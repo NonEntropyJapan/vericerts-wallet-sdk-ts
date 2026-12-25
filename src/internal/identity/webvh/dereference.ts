@@ -28,7 +28,7 @@ import {
   servicesOf,
   verificationMethodsOf,
 } from '../did-document-read.js';
-import { parseDidWebVhUrl } from './did-url-parse.js';
+import { didUrlResourceNotFound, parseDidWebVhUrl } from './did-url-parse.js';
 import { allowsInvalidLaterEntries, resolveWithHooks } from './resolve.js';
 import type { WebVhDidMetadata } from './resolve-metadata.js';
 
@@ -86,7 +86,7 @@ function withFragment<T extends { readonly id: string }>(
   });
 }
 
-/** fragment を DID Document の中の 1 つのリソースにする。該当が無ければ `2003`、複数あれば `2001`。 */
+/** fragment を DID Document の中の 1 つのリソースにする。該当が無ければ `2003`（`resource_not_found`）、複数あれば `2001`。 */
 function selectFragment(
   document: DIDDocument,
   did: string,
@@ -99,7 +99,7 @@ function selectFragment(
   const methods = withFragment([...verificationMethodsOf(document), ...embedded], did, fragment);
   const services = withFragment(servicesOf(document), did, fragment);
   if (methods.length + services.length !== 1) {
-    throw methods.length + services.length === 0 ? notFound() : invalid();
+    throw methods.length + services.length === 0 ? didUrlResourceNotFound() : invalid();
   }
   const [verificationMethod] = methods;
   return verificationMethod !== undefined
@@ -140,7 +140,7 @@ function resourceUrl(document: DIDDocument, did: string, path: string): string {
   return url;
 }
 
-/** path のリソースを取得する。取得できない（404 を含む）・上限超過は `2003`。 */
+/** path のリソースを取得する。取得できない・上限超過は `2003`。404 は `context.reason: 'resource_not_found'` を付ける。 */
 async function fetchResource(
   url: string,
   accept: string,
@@ -168,7 +168,7 @@ async function fetchResource(
       throw notFound();
     }
     if (body === undefined) {
-      throw notFound();
+      throw response.status === 404 ? didUrlResourceNotFound() : notFound();
     }
     return { contentType: response.headers.get('content-type'), body };
   } finally {
@@ -185,7 +185,8 @@ async function fetchResource(
  * @param didUrl DID または DID URL（`?versionId=` / `?versionTime=` / `?versionNumber=`、path、fragment）。
  * @throws DID URL が不正・path と fragment の併用・fragment が複数に当たる・サービスの endpoint が非対応の場合
  *         （VericertsError、code `2001`）。指定した版や fragment が無い・版指定がどの版にも当たり得ない・DID Log や
- *         path のリソースを取得できない場合（code `2003`、仕様の `notFound`）。
+ *         path のリソースを取得できない場合（code `2003`、仕様の `notFound`）。版・fragment・path のリソースが無い
+ *         （404）場合は `context.reason: 'resource_not_found'` が付き、取得失敗と区別できる。
  */
 export async function dereferenceDidWebVh(
   didUrl: string,

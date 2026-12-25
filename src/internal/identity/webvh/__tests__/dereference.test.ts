@@ -164,6 +164,42 @@ describe('dereferenceDidWebVh: 版指定', () => {
   });
 });
 
+describe('dereferenceDidWebVh: 不在と取得失敗の区別（context.reason）', () => {
+  const reasonOf = (promise: Promise<unknown>) =>
+    promise.then(
+      () => 'resolved',
+      (error: VericertsError) => [error.code, error.context?.reason],
+    );
+  const ABSENT = [NOT_FOUND.code, 'resource_not_found'];
+
+  it.each([
+    '?versionNumber=0',
+    '?versionNumber=2',
+    '#missing',
+    '/missing.json',
+    '/whois',
+  ])('無いもの %s は resource_not_found', async (suffix) => {
+    const { deref } = host();
+    expect(await reasonOf(deref(suffix))).toEqual(ABSENT);
+  });
+
+  it('DID Log や path のリソースの取得失敗には reason を付けない', async () => {
+    const { did, genesis } = signedGenesis({ domain: 'example.com' });
+    const failing = (serveLog: boolean) =>
+      (async (url: string) =>
+        serveLog && url.endsWith('/did.jsonl')
+          ? new Response(toJsonl([genesis]), { headers: { 'content-type': 'text/jsonl' } })
+          : new Response('', { status: 503 })) as unknown as typeof fetch;
+    for (const [suffix, serveLog] of [
+      ['', false],
+      ['/a.txt', true],
+    ] as const) {
+      const promise = dereferenceDidWebVh(`${did}${suffix}`, { fetchFn: failing(serveLog) });
+      expect(await reasonOf(promise)).toEqual([NOT_FOUND.code, undefined]);
+    }
+  });
+});
+
 describe('dereferenceDidWebVh: path', () => {
   it.each([
     [{}, '/governance/issuers.json', 'https://example.com/governance/issuers.json'],

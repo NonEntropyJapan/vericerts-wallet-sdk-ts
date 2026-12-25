@@ -7,6 +7,7 @@
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import type { DIDDocument } from '../did.js';
+import { didUrlResourceNotFound } from './did-url-parse.js';
 import { parseVersionTime } from './lifecycle/version-time.js';
 import type { ActiveParameters } from './parameters.js';
 import type { WebVhResolveOptions } from './resolve.js';
@@ -92,9 +93,7 @@ export function selectIndex(
   }
   if (index < 0) {
     // 不正エントリで打ち切ったログは、指定の版が「無い」のではなく「有効でない」。
-    throw missingIsNotFound && invalidFrom === undefined
-      ? new VericertsError(ErrorCodes.DID_NOT_FOUND)
-      : invalid();
+    throw missingIsNotFound && invalidFrom === undefined ? didUrlResourceNotFound() : invalid();
   }
   return index;
 }
