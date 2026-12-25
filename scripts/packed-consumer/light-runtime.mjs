@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import { createRequire } from 'node:module';
+import { deflateSync } from 'node:zlib';
 
 const require = createRequire(import.meta.url);
 const cjs = process.argv[2] === 'cjs';
@@ -10,6 +11,9 @@ const credentialModule = cjs
 const statusListModule = cjs
   ? require('@vericerts/vericerts-wallet-sdk/bitstring-status-list')
   : await import('@vericerts/vericerts-wallet-sdk/bitstring-status-list');
+const tokenStatusListModule = cjs
+  ? require('@vericerts/vericerts-wallet-sdk/status-list')
+  : await import('@vericerts/vericerts-wallet-sdk/status-list');
 const aaModule = cjs
   ? require('@vericerts/vericerts-wallet-sdk/aa')
   : await import('@vericerts/vericerts-wallet-sdk/aa');
@@ -54,6 +58,33 @@ assert.deepEqual([active.valid, active.value], [true, 0]);
 console.log(
   `light consumer: ${cjs ? 'CJS' : 'ESM'} verifyWithJwk true/false/false; BitstringStatusList create/encode/decode/checkBitstringStatus passed`,
 );
+
+// ./status-list: 署名した Status List Token を解決し、idx 7 は失効、idx 0 は有効になること。
+const tokenUri = 'https://status.example/token/1';
+const tokenInput = `${segment(JSON.stringify({ alg: 'ES256', typ: 'statuslist+jwt' }))}.${segment(
+  JSON.stringify({
+    iss: 'did:example:issuer',
+    sub: tokenUri,
+    iat: Math.floor(Date.now() / 1000),
+    status_list: { bits: 1, lst: segment(deflateSync(Uint8Array.of(0x80, 0))) },
+  }),
+)}`;
+const statusToken = `${tokenInput}.${segment(
+  sign('sha256', Buffer.from(tokenInput), { key: privateKey, dsaEncoding: 'ieee-p1363' }),
+)}`;
+const resolver = tokenStatusListModule.createStatusListResolver({
+  fetchToken: async () => statusToken,
+  purpose: 'revocation',
+  issuerPublicKey: jwk,
+});
+for (const [idx, state] of [
+  [7, 'revoked'],
+  [0, 'valid'],
+]) {
+  const result = await resolver.resolve({ status_list: { idx, uri: tokenUri } });
+  assert.equal(tokenStatusListModule.evaluateStatusEntry(result), state);
+}
+console.log(`light consumer: ${cjs ? 'CJS' : 'ESM'} ./status-list resolves revoked / valid`);
 
 // ./aa（ESM・CJS とも ethers なしで読める専用出力）が実際に動く: 正しい WebAuthn assertion の DER 署名から
 // UserOperation の署名を組み立て、検証者アドレスの封筒に入ること。不正入力は VericertsError で拒否する。

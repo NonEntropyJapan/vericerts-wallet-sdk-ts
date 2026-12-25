@@ -17,6 +17,7 @@ import * as keymanager from '../keymanager';
 import * as oid4vci from '../oid4vci';
 import * as oid4vp from '../oid4vp';
 import * as persona from '../persona';
+import * as statusList from '../status-list';
 import * as trust from '../trust';
 import { PURPOSE_ENTRIES, toSurfaceName } from './purpose/purpose-entries.fixtures';
 
@@ -40,6 +41,7 @@ const purposeBarrels = {
   oid4vci,
   oid4vp,
   persona,
+  'status-list': statusList,
   trust,
 };
 
@@ -60,8 +62,8 @@ const surfaces: Record<string, [surface: object, barrel: object]> = {
 };
 
 describe('cjs-entry surfaces', () => {
-  test('用途別 entry 14 本をすべて検査対象にしている', () => {
-    expect(PURPOSE_ENTRIES).toHaveLength(14);
+  test('用途別 entry 15 本をすべて検査対象にしている', () => {
+    expect(PURPOSE_ENTRIES).toHaveLength(15);
     expect(Object.keys(purposeBarrels).sort()).toEqual([...PURPOSE_ENTRIES].sort());
   });
 

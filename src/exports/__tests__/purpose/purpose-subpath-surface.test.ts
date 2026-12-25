@@ -13,6 +13,7 @@ import * as keymanagerEntry from '../../keymanager';
 import * as oid4vciEntry from '../../oid4vci';
 import * as oid4vpEntry from '../../oid4vp';
 import * as personaEntry from '../../persona';
+import * as statusListEntry from '../../status-list';
 import * as trustEntry from '../../trust';
 import { EXPERIMENTAL_CALLABLES, EXPERIMENTAL_CONSTANTS } from '../experimental-names.fixtures';
 import {
@@ -23,7 +24,7 @@ import {
 } from './purpose-entries.fixtures';
 
 /**
- * 用途別 entry（`./aa` … `./trust` の 14 本）の公開サーフェスの契約を固定する回帰テスト。
+ * 用途別 entry（`./aa` … `./trust` の 15 本）の公開サーフェスの契約を固定する回帰テスト。
  *
  * 再公開分はメインと同一参照。 /common、 /oid4vp、 /oid4vci の
  * 追加値、 /aa と /asset の personalSignMessageBytes はサブパス専用である。
@@ -46,6 +47,7 @@ const PURPOSE_ENTRY_MODULES: Record<(typeof PURPOSE_ENTRIES)[number], Record<str
   oid4vci: oid4vciEntry,
   oid4vp: oid4vpEntry,
   persona: personaEntry,
+  'status-list': statusListEntry,
   trust: trustEntry,
 };
 

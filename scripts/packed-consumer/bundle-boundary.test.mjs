@@ -21,6 +21,10 @@ const manifest = {
       import: './dist/exports/bitstring-status-list.js',
       require: './dist/exports/bitstring-status-list.cjs',
     },
+    './status-list': {
+      import: './dist/exports/status-list.js',
+      require: './dist/exports/status-list.cjs',
+    },
   },
 };
 
@@ -29,6 +33,8 @@ function layout({ aa = 'export const aa = 1;', aaCjs = 'exports.aa = 1;' } = {})
   write('dist/exports/aa.cjs', aaCjs);
   write('dist/exports/bitstring-status-list.js', 'export const list = 1;');
   write('dist/exports/bitstring-status-list.cjs', 'exports.list = 1;');
+  write('dist/exports/status-list.js', 'export const status = 1;');
+  write('dist/exports/status-list.cjs', 'exports.status = 1;');
   // The main entry shows all three: ethers as an import, permissionless as a require, viem as bundled code.
   write('dist/chunk.js', '// node_modules/viem/_esm/index.js\nexport const v = 1;');
   write(
@@ -45,7 +51,20 @@ test('light entries pass and the main entry reveals all three heavy packages', (
     'cjs ./aa',
     'esm ./bitstring-status-list',
     'cjs ./bitstring-status-list',
+    'esm ./status-list',
+    'cjs ./status-list',
   ]);
+});
+
+test('a heavy import fails the ./status-list entry in either format', () => {
+  for (const [file, source] of [
+    ['dist/exports/status-list.js', 'import { Interface } from "ethers";'],
+    ['dist/exports/status-list.cjs', 'const v = require("viem");'],
+  ]) {
+    layout();
+    write(file, source);
+    expect(() => checkBundleBoundary(root, manifest)).toThrow('./status-list reaches');
+  }
 });
 
 test('a bare import of ethers, a subpath import and a bundled viem input each fail the light entry', () => {

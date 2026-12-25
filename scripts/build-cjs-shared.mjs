@@ -11,6 +11,7 @@ const sharedModules = new Map([
     'dist/exports/bitstring-status-list.cjs',
   ],
   [resolve('src/exports/aa.js'), 'dist/exports/aa.cjs'],
+  [resolve('src/exports/status-list.js'), 'dist/exports/status-list.cjs'],
 ]);
 const metadata = { inputs: {}, outputs: {} };
 
@@ -28,7 +29,10 @@ async function bundle(entry, output) {
         name: 'shared-status-list-modules',
         setup(build) {
           build.onResolve(
-            { filter: /(?:^|\/)(?:errors|bitstring-status-list\/index|exports\/aa)\.js$/ },
+            {
+              filter:
+                /(?:^|\/)(?:errors|bitstring-status-list\/index|exports\/aa|status-list)\.js$/,
+            },
             (args) => {
               const target = sharedModules.get(resolve(dirname(args.importer), args.path));
               if (!target || target === output) return;
@@ -51,5 +55,6 @@ async function bundle(entry, output) {
 await bundle('src/internal/errors.ts', 'dist/_errors.cjs');
 await bundle('src/exports/bitstring-status-list.ts', 'dist/exports/bitstring-status-list.cjs');
 await bundle('src/exports/aa.ts', 'dist/exports/aa.cjs');
+await bundle('src/exports/status-list.ts', 'dist/exports/status-list.cjs');
 await bundle('src/cjs-entry.ts', 'dist/_shared.cjs');
 writeFileSync('.build-meta-cjs.json', JSON.stringify(metadata));

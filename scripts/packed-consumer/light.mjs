@@ -16,7 +16,7 @@ import { strictTypeModes } from './types.mjs';
 // Measured 27 MB on 2026-12-07 (167 MB when every dependency was installed).
 export const LIGHT_INSTALL_LIMIT_BYTES = 35 * 1024 * 1024;
 const ABSENT = [/^ethers$/, /^viem$/, /^permissionless$/, /^ox$/, /^@zxcvbn-ts\//, /^@scure\//];
-const subpaths = ['credential', 'bitstring-status-list'];
+const subpaths = ['credential', 'bitstring-status-list', 'status-list'];
 /** ESM で ethers を import する entry。README の一覧と同じで、light-runtime.mjs が過不足を検査する。 */
 export const ESM_ENTRIES_NEEDING_ETHERS = ['.', './identity', './asset'];
 
@@ -61,11 +61,17 @@ function checkLightTypes(pkg, consumer, execute) {
   const fixture = `${namespaces}
 import { decodeCompactJws, verifyWithJwk, type DecodedJws } from '${pkg.name}/credential';
 import { BitstringStatusList, checkBitstringStatus } from '${pkg.name}/bitstring-status-list';
+import { createStatusListResolver, type StatusListResolver } from '${pkg.name}/status-list';
 const decoded: DecodedJws = decodeCompactJws('a.b.c');
 const valid: boolean = verifyWithJwk('ES256', decoded, { kty: 'EC', crv: 'P-256', x: '', y: '' });
 const list: BitstringStatusList = BitstringStatusList.create('revocation', 1, 131072);
 const status: { valid: boolean } = checkBitstringStatus({}, list);
-void [valid, status];
+const resolver: StatusListResolver = createStatusListResolver({
+  fetchToken: async () => '',
+  purpose: 'revocation',
+  issuerPublicKey: { kty: 'EC', crv: 'P-256', x: '', y: '' },
+});
+void [valid, status, resolver];
 `;
   for (const extension of ['mts', 'cts'])
     writeFileSync(join(consumer, `light.${extension}`), fixture);
@@ -95,7 +101,7 @@ void [valid, status];
 }
 
 /**
- * optional peer（ethers）を入れない軽い consumer。`./credential` と `./bitstring-status-list` だけが、
+ * optional peer（ethers）を入れない軽い consumer。`./credential`・`./bitstring-status-list`・`./status-list` だけが、
  * 重い依存なしで入って動くことを実 tarball で確かめる。最後に、ethers が無いときの ESM `./identity` の
  * 失敗（ethers を名指しする）と、ethers を入れたときの成功を対照として確かめる。
  */

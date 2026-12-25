@@ -154,6 +154,21 @@ describe('experimental subpath contract', () => {
     expect(pickers).not.toMatch(/^\s*'aa',$/m);
   });
 
+  test('the CJS build emits ./status-list as its own bundle and no picker for it', () => {
+    const builder = readFileSync(
+      new URL('../scripts/build-cjs-shared.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(builder).toContain(
+      "bundle('src/exports/status-list.ts', 'dist/exports/status-list.cjs')",
+    );
+    const pickers = readFileSync(
+      new URL('../scripts/emit-cjs-pickers.mjs', import.meta.url),
+      'utf8',
+    );
+    expect(pickers).not.toMatch(/^\s*'status-list',$/m);
+  });
+
   /**
    * ESM は `--splitting` で共有チャンクを切り出すため、チャンク名に内容ハッシュが入る
    * （`dist/index-<hash>.js`）。`dist` を消さずに再ビルドすると**古いハッシュのチャンクが残り**、

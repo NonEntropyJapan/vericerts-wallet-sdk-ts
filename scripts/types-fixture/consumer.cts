@@ -100,6 +100,13 @@ import * as oid4vp from '@vericerts/vericerts-wallet-sdk/oid4vp';
 import * as otel from '@vericerts/vericerts-wallet-sdk/otel';
 import type { PersonaStorage } from '@vericerts/vericerts-wallet-sdk/persona';
 import * as persona from '@vericerts/vericerts-wallet-sdk/persona';
+import * as statusList from '@vericerts/vericerts-wallet-sdk/status-list';
+import {
+  STATUS_LIST_TOKEN_TYP,
+  type StatusListResolver,
+  type StatusListResolverOptions,
+  type VerifiedStatusListToken,
+} from '@vericerts/vericerts-wallet-sdk/status-list';
 import * as trust from '@vericerts/vericerts-wallet-sdk/trust';
 
 // 型のみのシンボルが d.ts に載り、サブパスから解決できること（実行時に消えるため import type で検査する）。
@@ -290,6 +297,15 @@ const bitstringSignOptions: bitstringStatusList.BitstringStatusListCredentialOpt
 };
 void [bitstringEntryType, bitstringCheck, bitstringSignOptions];
 
+// /status-list。typ 定数のリテラル型と、解決器・検証結果の型が `.d.ts` に残ること。
+const statusListTokenTyp: 'statuslist+jwt' = STATUS_LIST_TOKEN_TYP;
+const statusListResolverFactory: (options: StatusListResolverOptions) => StatusListResolver =
+  statusList.createStatusListResolver;
+const verifiedStatusList: (
+  ...args: Parameters<typeof statusList.verifyStatusListToken>
+) => VerifiedStatusListToken = statusList.verifyStatusListToken;
+void [statusListTokenTyp, statusListResolverFactory, verifiedStatusList];
+
 export const entries = {
   main,
   aa,
@@ -309,5 +325,6 @@ export const entries = {
   oid4vp,
   otel,
   persona,
+  statusList,
   trust,
 };
