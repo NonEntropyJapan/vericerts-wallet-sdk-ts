@@ -274,7 +274,10 @@ export const verifyWalletUnitAttestation = markExperimental(
   verifyWalletUnitAttestationImpl,
 );
 export const verifyWscdBinding = markExperimental('verifyWscdBinding', verifyWscdBindingImpl);
-export type { JarFederationTrustAnchorOption } from '../internal/auth/jar/jar-trust-oidf.js';
+export type {
+  JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+} from '../internal/auth/jar/jar-trust-oidf.js';
 export type {
   ClientAttestationContext,
   ClientAttestationProvider,

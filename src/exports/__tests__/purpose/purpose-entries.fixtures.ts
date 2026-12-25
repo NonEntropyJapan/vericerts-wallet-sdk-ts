@@ -320,6 +320,7 @@ export const PURPOSE_ENTRY_VALUES = {
     'verifyQualifiedCertificate',
     'verifyRpAccessCertificate',
     'verifyTrustAnchor',
+    'verifyTrustAnchors',
     'verifyXmlDsig',
   ],
 } as const;

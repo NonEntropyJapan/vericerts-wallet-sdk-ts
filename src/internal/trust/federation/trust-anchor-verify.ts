@@ -1,8 +1,12 @@
 /**
- * 信頼アンカー検証（`verifyTrustAnchor`。`trust-chain.ts` から 1 ファイル行数上限のため分離）。
+ * 信頼アンカー検証（`verifyTrustAnchor` / `verifyTrustAnchors`。`trust-chain.ts` から 1 ファイル
+ * 行数上限のため分離）。
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import { hasArrayHole } from '../../prototype-safety/array-hole.js';
+import type { TrustChain } from './federation-types.js';
+import { buildTrustChainWithAnchors, type TrustAnchorConfig } from './multi-anchor.js';
 import {
   type BuildTrustChainDeps,
   type BuildTrustChainOptions,
@@ -41,14 +45,47 @@ export async function verifyTrustAnchor(
   deps: BuildTrustChainDeps = {},
   options: BuildTrustChainOptions = {},
 ): Promise<boolean> {
+  return isUnderAnchor(buildTrustChain(entityId, trustAnchor, deps, options));
+}
+
+/**
+ * Leaf が指定した Trust Anchor の**いずれか**の配下にあることを検証する。
+ *
+ * `buildTrustChainWithAnchors` を使う（配列順が優先順位。各 Anchor は自分の `trustAnchorJwks` で
+ * ピン留めする）。どれかで成立すれば `true`。どれでも Trust Chain 不成立、鍵無効化宣言に該当
+ * （FEDERATION_KEY_REVOKED。後ろの Anchor は試さない）、または Anchor 設定が不正（空配列・重複・
+ * `null` 要素・配列の穴・不正なピン留め鍵など。取得は行わない）なら `false`。取得失敗を含んで成立しなければ
+ * FEDERATION_FETCH_FAILED を送出する。
+ *
+ * ピン留めの扱いは `verifyTrustAnchor` と同じで、ピン留めの無い Anchor による `true` は自己署名と
+ * TLS だけを根拠にする。どの Anchor で成立したかが要る場合は `buildTrustChainWithAnchors` を使う。
+ *
+ * @param entityId Leaf の Entity Identifier。
+ * @param trustAnchors 信頼する Trust Anchor（優先順。1 件以上 `MAX_TRUST_ANCHORS` 件以下）。
+ * @param deps 依存注入。
+ * @returns いずれかの Trust Anchor 配下であれば `true`。
+ * @throws 再試行可能なエラー（VericertsError、FEDERATION_FETCH_FAILED）。
+ */
+export async function verifyTrustAnchors(
+  entityId: string,
+  trustAnchors: readonly TrustAnchorConfig[],
+  deps: BuildTrustChainDeps = {},
+): Promise<boolean> {
+  if (hasArrayHole(trustAnchors)) {
+    return false;
+  }
+  return isUnderAnchor(buildTrustChainWithAnchors(entityId, trustAnchors, deps));
+}
+
+/** Trust Chain 構築の結果を `verifyTrustAnchor` 系の真偽値へ写す。 */
+async function isUnderAnchor(building: Promise<TrustChain>): Promise<boolean> {
   // 「Trust Anchor 配下でない」ことが確定するコード。いずれも false（例外ではない）で返す。
   const notUnderAnchor: readonly string[] = [
     ErrorCodes.TRUST_CHAIN_INVALID,
     ErrorCodes.FEDERATION_KEY_REVOKED,
   ];
   try {
-    const chain = await buildTrustChain(entityId, trustAnchor, deps, options);
-    return chain.valid;
+    return (await building).valid;
   } catch (error) {
     if (error instanceof VericertsError && notUnderAnchor.includes(error.code)) {
       return false;
