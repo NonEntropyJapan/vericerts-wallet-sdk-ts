@@ -52,7 +52,7 @@ describe('subpath-only barrels', () => {
     anchor: 5,
     common: 30,
     oid4vci: 32,
-    oid4vp: 39,
+    oid4vp: 54,
   };
 
   for (const name of SUBPATH_ONLY_ENTRIES) {

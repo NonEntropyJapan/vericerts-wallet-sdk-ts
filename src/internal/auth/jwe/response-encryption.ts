@@ -56,8 +56,8 @@ export interface ResponseEncryptionParams {
 export interface EncryptedResponsePayload {
   /** VP Token（単一なら文字列、複数なら文字列配列）。 */
   readonly vpToken: VpToken;
-  /** リクエストの `state`（そのまま返却する）。 */
-  readonly state: string;
+  /** リクエストの `state`（そのまま返却する）。DC API（`dc_api.jwt`）は `state` を持たないため省略する。 */
+  readonly state?: string;
   /** PEx v2 Presentation Submission（DCQL 提示では省略する）。 */
   readonly presentationSubmission?: Readonly<Record<string, unknown>>;
   /** WUA と WUA-PoP（`<WUA>~<WUA-PoP>`。`wallet_attestation` として載せる）。添付しない提示では省略する。 */
@@ -293,9 +293,10 @@ function serializePayload(payload: EncryptedResponsePayload | EncryptedErrorPayl
   // へ送る応答本文）に混入する。
   const presentationSubmission = ownProperty<unknown>(success, 'presentationSubmission');
   const walletAttestation = ownProperty<unknown>(success, 'walletAttestation');
+  const state = ownProperty<unknown>(success, 'state');
   return JSON.stringify({
     vp_token: success.vpToken,
-    state: success.state,
+    ...(state !== undefined ? { state } : {}),
     ...(presentationSubmission !== undefined
       ? { presentation_submission: presentationSubmission }
       : {}),

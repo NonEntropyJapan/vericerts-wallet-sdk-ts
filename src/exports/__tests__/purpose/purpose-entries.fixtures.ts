@@ -233,11 +233,15 @@ export const PURPOSE_ENTRY_VALUES = {
   oid4vp: [
     'FORMAT_SD_JWT_VC',
     'FORMAT_SD_JWT_VC_DC',
+    'buildDcApiVPToken',
+    'createDcApiErrorResponse',
+    'createDcApiResponse',
     'createDcqlWorkBudget',
     'createPresentation',
     'evaluateDcql',
     'findMatchingCredentialIndexes',
     'generateIDToken',
+    'parseDcApiRequest',
     'parsePresentationRequest',
     'parseSIOPv2Request',
     'planDcqlPresentation',
@@ -326,7 +330,15 @@ export const COMMON_SUBPATH_ONLY_VALUES: readonly string[] = [
 /** メインバレルとの同一参照を要求しないサブパス専用値。 */
 export const PURPOSE_SUBPATH_ONLY_VALUES = {
   anchor: ['createAnchorConnection'],
-  oid4vp: ['createDcqlWorkBudget', 'createPresentation', 'findMatchingCredentialIndexes'],
+  oid4vp: [
+    'buildDcApiVPToken',
+    'createDcApiErrorResponse',
+    'createDcApiResponse',
+    'createDcqlWorkBudget',
+    'createPresentation',
+    'findMatchingCredentialIndexes',
+    'parseDcApiRequest',
+  ],
 } as const;
 
 export const PURPOSE_ENTRIES = Object.keys(
