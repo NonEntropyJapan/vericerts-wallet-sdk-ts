@@ -59,6 +59,7 @@ import { type BuildTrustChainOptions, parsePinnedJwks } from './anchor-pin/ancho
 import { createChainSession, searchTrustChain } from './chain-search.js';
 import type { BuildTrustChainDeps } from './fail-open/trust-chain-anchor-deps.js';
 import type { EntityConfiguration, TrustChain } from './federation-types.js';
+import { runWithSearchDeadline } from './search-deadline.js';
 
 export type { BuildTrustChainOptions } from './anchor-pin/anchor-pin.js';
 export { MAX_TRUST_CHAIN_LENGTH } from './chain-search.js';
@@ -95,12 +96,14 @@ export async function measureTrustChainBuild(
  *
  * @param entityId Leaf の Entity Identifier（HTTPS URL）。
  * @param trustAnchor Trust Anchor の Entity Identifier（HTTPS URL）。
- * @param deps 依存注入（`fetchFn` / `now` / `metrics`）。省略時はランタイム既定。
+ * @param deps 依存注入（`fetchFn` / `now` / `metrics` / 探索全体の `timeoutMs`・`signal`）。
+ *        省略時はランタイム既定・探索全体の上限なし。
  * @param options `trustAnchorJwks`: Trust Anchor の公開鍵をピン留めする（未指定なら従来どおり
  *        自己署名のみで、戻り値の `anchorPinned` が `false`）。
  * @returns 構築・検証済み Trust Chain（`valid === true`）。
  * @throws 到達不能・署名/鍵/期限/policy 不整合の場合（VericertsError、TRUST_CHAIN_INVALID）、
- *         Entity Configuration 取得失敗の場合（FEDERATION_FETCH_FAILED）。
+ *         Entity Configuration 取得失敗の場合と `deps.timeoutMs` / `deps.signal` で打ち切った場合
+ *         （FEDERATION_FETCH_FAILED）、その指定が不正な場合（VC_SCHEMA_INVALID）。
  */
 export async function buildTrustChain(
   entityId: string,
@@ -111,11 +114,13 @@ export async function buildTrustChain(
   return measureTrustChainBuild(deps, async () => {
     // ピン留め鍵は取得より前に検証する（不正な設定を「未指定」へ倒さない）。
     const pinned = parsePinnedJwks(options);
-    return searchTrustChain(
-      createChainSession(deps),
-      entityId,
-      { entityId: trustAnchor, pinned },
-      selectAuthorityHint,
+    return runWithSearchDeadline(deps, (deadline) =>
+      searchTrustChain(
+        createChainSession(deps, deadline),
+        entityId,
+        { entityId: trustAnchor, pinned },
+        selectAuthorityHint,
+      ),
     );
   });
 }

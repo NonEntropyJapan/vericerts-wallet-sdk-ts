@@ -145,6 +145,7 @@ function subordinateStatementUrl(fetchEndpoint: string, subject: string): string
  * @param nowSeconds 現在時刻（エポック秒）。
  * @param deps 依存注入（`fetchFn` / キャッシュ）。
  * @param budget Trust Chain 構築 1 回ぶんの Statement 本文量の予算（省略時は計上しない）。
+ * @param signal 探索全体の打ち切り（進行中の取得を中断する）。
  * @returns 検証済み Subordinate Statement と、その署名を検証した鍵の `kid`。
  * @throws 取得失敗の場合（VericertsError、FEDERATION_FETCH_FAILED）、
  *         検証失敗の場合（VericertsError、TRUST_CHAIN_INVALID）、
@@ -158,6 +159,7 @@ export async function verifySubordinate(
   nowSeconds: number,
   deps: ResolveEntityConfigurationDeps,
   budget?: StatementBudget,
+  signal?: AbortSignal,
 ): Promise<VerifiedStatement> {
   const endpoint = requireFetchEndpoint(parent);
   // `sub` を含む URL 全体をキャッシュキーにする（別 subject と共有させない）。
@@ -174,7 +176,7 @@ export async function verifySubordinate(
       kind: 'subordinate-statement',
       deps,
       nowSeconds,
-      fetchJwt: () => fetchStatementJwt(url, fetchFn),
+      fetchJwt: () => fetchStatementJwt(url, fetchFn, signal),
       verify: (jwt) => {
         // Subordinate Statement は「上位（parent）の鍵」で署名される。どの鍵で成立したかは
         // 鍵無効化宣言との突合（trust-chain.ts）に必要なため取りこぼさない。

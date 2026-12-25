@@ -19,6 +19,8 @@
  *   チェーンが見つかれば、探索していない経路の宣言は見ない。
  * - すべて失敗した場合、取得失敗が 1 件でもあれば `FEDERATION_FETCH_FAILED`（再試行で成立し得る）、
  *   無ければ `TRUST_CHAIN_INVALID`。
+ * - `deps.timeoutMs` / `deps.signal` で打ち切った場合は、それまでの失敗に関わらず残りの経路・
+ *   Trust Anchor を試さず `FEDERATION_FETCH_FAILED` を送出する（予算は呼び出し 1 回で共有する）。
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
@@ -33,6 +35,7 @@ import {
 } from './chain-search.js';
 import type { BuildTrustChainDeps } from './fail-open/trust-chain-anchor-deps.js';
 import type { EntityConfiguration, TrustChain } from './federation-types.js';
+import { runWithSearchDeadline } from './search-deadline.js';
 import { measureTrustChainBuild } from './trust-chain.js';
 
 /** 1 回の呼び出しで指定できる Trust Anchor の上限（探索量を縛る）。 */
@@ -94,7 +97,9 @@ function allAuthorityHints(config: EntityConfiguration, trustAnchor: string): It
  * @param deps 依存注入（`buildTrustChain` と同じ）。
  * @returns 構築・検証済み Trust Chain。
  * @throws どの Trust Anchor へも成立しない場合（VericertsError、TRUST_CHAIN_INVALID または
- *         FEDERATION_FETCH_FAILED）、鍵無効化宣言に該当する場合（FEDERATION_KEY_REVOKED）。
+ *         FEDERATION_FETCH_FAILED）、鍵無効化宣言に該当する場合（FEDERATION_KEY_REVOKED）、
+ *         `deps.timeoutMs` / `deps.signal` で打ち切った場合（FEDERATION_FETCH_FAILED）、
+ *         その指定が不正な場合（VC_SCHEMA_INVALID）。
  */
 export async function buildTrustChainWithAnchors(
   entityId: string,
@@ -104,15 +109,17 @@ export async function buildTrustChainWithAnchors(
   return measureTrustChainBuild(deps, async () => {
     // 全 Anchor の設定は取得より前に検証する。
     const anchors = parseTrustAnchors(trustAnchors);
-    const session = createChainSession(deps);
-    let failure: VericertsError | undefined;
-    for (const anchor of anchors) {
-      try {
-        return await searchTrustChain(session, entityId, anchor, allAuthorityHints);
-      } catch (error) {
-        failure = keepFailure(failure, error);
+    return runWithSearchDeadline(deps, async (deadline) => {
+      const session = createChainSession(deps, deadline);
+      let failure: VericertsError | undefined;
+      for (const anchor of anchors) {
+        try {
+          return await searchTrustChain(session, entityId, anchor, allAuthorityHints);
+        } catch (error) {
+          failure = keepFailure(failure, error);
+        }
       }
-    }
-    throw failure;
+      throw failure;
+    });
   });
 }
