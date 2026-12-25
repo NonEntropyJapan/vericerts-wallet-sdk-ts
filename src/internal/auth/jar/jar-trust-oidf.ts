@@ -2,7 +2,8 @@
  * OIDF 層（OpenID Federation Trust Chain）の Trust Anchor 判定（`jar-trust-evaluation.ts` から
  * 分割した実体。Linterly 300 行/ファイル上限）。
  *
- * `trust/federation` の `buildTrustChain` をそのまま呼び出す。x5c 先頭証明書は、構築された
+ * `trust/federation` の `buildTrustChain`（単一の Trust Anchor）または
+ * `buildTrustChainWithAnchors`（複数）をそのまま呼び出す。x5c 先頭証明書は、構築された
  * Trust Chain の Leaf ノードが宣言する `jwks` のいずれかの鍵が埋め込む `x5c`
  * （RFC 7517 §4.7、標準 base64 の DER 1 要素）と一致する場合にのみ「この Federation Trust
  * Chain が起点である」とみなす（鍵種の変換は行わず、証明書バイト列の一致だけで判定する）。
@@ -11,8 +12,8 @@
  * Request Object 本体の `iss` / `client_id` は署名検証前は攻撃者が選べる値であり、これを
  * Entity Configuration 取得先に使うと任意 URL への GET を誘発できてしまう（`fetchJAR` が
  * `request_uri` について払っている注意と同じ）。したがって `expectedClientId` を渡さない
- * 呼び出しでは、`JarFederationTrustAnchorOption` を渡していても OIDF 層は評価しない
- * （呼び出し元 `jar-trust-evaluation.ts` が担う。黙って通さない）。
+ * 呼び出しでは、`JarFederationTrustAnchorOption` / `JarFederationTrustAnchorsOption` を渡していても
+ * OIDF 層は評価しない（呼び出し元 `jar-trust-evaluation.ts` が担う。黙って通さない）。
  */
 
 import { base64 } from '@scure/base';
@@ -24,8 +25,12 @@ import { derEquals } from '../../trust/etsi-tsl/index.js';
 import {
   type BuildTrustChainDeps,
   buildTrustChain,
+  buildTrustChainWithAnchors,
   type JsonWebKeySet,
+  type TrustAnchorConfig,
+  type TrustChain,
 } from '../../trust/federation/index.js';
+import { parseTrustAnchors } from '../../trust/federation/multi-anchor.js';
 import { certValidityStatus, tryParseRpAccessCertificate } from './jar-trust-cert-status.js';
 
 /**
@@ -45,17 +50,35 @@ export interface JarFederationTrustAnchorOption {
    * 拒否する（OIDF 層は `pass` にならない）。
    */
   readonly trustAnchorJwks?: JsonWebKeySet;
+  /** 複数指定（`JarFederationTrustAnchorsOption`）とは併用できない。 */
+  readonly trustAnchors?: never;
+}
+
+/** 複数の OIDF Trust Anchor を起点にする場合の設定（`JarTrustOptions.federationTrustAnchor`）。 */
+export interface JarFederationTrustAnchorsOption {
+  /**
+   * 信頼する Trust Anchor（1 件以上 `MAX_TRUST_ANCHORS` 件以下）。配列順が優先順位で、ピン留め鍵は
+   * 各要素の `trustAnchorJwks` に指定する（扱いは `buildTrustChainWithAnchors` と同じ）。空配列・
+   * 重複・`null` 要素・不正なピン留め鍵などは取得せずに拒否する（OIDF 層は `pass` にならない）。
+   */
+  readonly trustAnchors: readonly TrustAnchorConfig[];
+  /** Trust Chain 構築への依存注入（`fetchFn` / `now` / `metrics`）。省略時はランタイム既定。 */
+  readonly deps?: BuildTrustChainDeps;
+  /** 単一指定（`JarFederationTrustAnchorOption`）とは併用できない。 */
+  readonly trustAnchorEntityId?: never;
+  /** 単一指定（`JarFederationTrustAnchorOption`）とは併用できない。 */
+  readonly trustAnchorJwks?: never;
 }
 
 /**
- * OIDF 層の `LayerStatus`。leaf 証明書の有効期間・失効を検査したうえで `buildTrustChain` を呼び、
+ * OIDF 層の `LayerStatus`。leaf 証明書の有効期間・失効を検査したうえで Trust Chain を構築し、
  * 成立すれば Leaf の `jwks` に x5c 先頭証明書と一致する鍵があるかを確かめる（鍵種の変換は行わず、
  * 鍵が埋め込む `x5c`（RFC 7517 §4.7）の DER バイト列を比較するだけ）。
  */
 export async function federationLayerStatus(
   leafDer: Uint8Array,
   entityId: string,
-  option: JarFederationTrustAnchorOption,
+  option: JarFederationTrustAnchorOption | JarFederationTrustAnchorsOption,
   revokedSerials: ReadonlySet<string> | undefined,
   now: number | undefined,
 ): Promise<LayerStatus> {
@@ -67,11 +90,19 @@ export async function federationLayerStatus(
   if (validity !== undefined) {
     return validity;
   }
-  // `option` は own 限定で読む。`trustAnchorEntityId` が
+  // `option` は own 限定で読む。`trustAnchorEntityId` / `trustAnchors` が
   // `Object.prototype` 汚染値に化けると、OIDF の Trust Anchor そのものが攻撃者の Entity に
   // なり得る（本来 undefined 送出になるべき呼び出しが攻撃者の Entity Identifier を掴む）。
   const trustAnchorEntityId = ownProperty<string>(option, 'trustAnchorEntityId');
-  if (!isNonBlankString(trustAnchorEntityId)) {
+  const trustAnchors = ownProperty<readonly TrustAnchorConfig[]>(option, 'trustAnchors');
+  // 単一指定と複数指定の併用は、どちらを信頼するのかが曖昧なので拒否する。
+  const configured =
+    trustAnchors === undefined
+      ? isNonBlankString(trustAnchorEntityId)
+      : trustAnchorEntityId === undefined &&
+        ownProperty<unknown>(option, 'trustAnchorJwks') === undefined &&
+        isTrustAnchorList(trustAnchors);
+  if (!configured) {
     return 'error';
   }
   // `deps` は DI コンテナ/クラスインスタンスであり得るため own 限定ではなく `Object.prototype`
@@ -79,16 +110,20 @@ export async function federationLayerStatus(
   // 正当な `deps` が「未指定」に化け、既定のランタイム実装（グローバル `fetch` 等）へ黙って
   // フォールバックしてしまう。
   const deps = nonObjectPrototypeProperty<BuildTrustChainDeps>(option, 'deps') ?? {};
-  let chain: Awaited<ReturnType<typeof buildTrustChain>>;
+  let chain: TrustChain;
   try {
-    // own 限定で読み、指定された場合のみピン留めする（継承値でピン留め鍵を差し替えさせない）。
-    const trustAnchorJwks = ownProperty<JsonWebKeySet>(option, 'trustAnchorJwks');
-    chain = await buildTrustChain(
-      entityId,
-      trustAnchorEntityId,
-      deps,
-      trustAnchorJwks === undefined ? {} : { trustAnchorJwks },
-    );
+    if (trustAnchors === undefined) {
+      // own 限定で読み、指定された場合のみピン留めする（継承値でピン留め鍵を差し替えさせない）。
+      const trustAnchorJwks = ownProperty<JsonWebKeySet>(option, 'trustAnchorJwks');
+      chain = await buildTrustChain(
+        entityId,
+        trustAnchorEntityId as string,
+        deps,
+        trustAnchorJwks === undefined ? {} : { trustAnchorJwks },
+      );
+    } else {
+      chain = await buildTrustChainWithAnchors(entityId, trustAnchors, deps);
+    }
   } catch (error) {
     if (error instanceof VericertsError) {
       if (error.code === ErrorCodes.FEDERATION_KEY_REVOKED) {
@@ -108,6 +143,18 @@ export async function federationLayerStatus(
   }
   const matches = leafNode.statement.jwks.keys.some((key) => jwkEmbedsCert(key, leafDer));
   return matches ? 'pass' : 'not-found';
+}
+
+/**
+ * 複数指定が取得前に拒否すべき不正値でないか。構築時の 5010 は「到達しない」（`not-found`）と
+ * 区別できないため、設定の誤りは先にここで判定して `error` にする。
+ */
+function isTrustAnchorList(trustAnchors: readonly TrustAnchorConfig[]): boolean {
+  try {
+    return parseTrustAnchors(trustAnchors).every((anchor) => isNonBlankString(anchor.entityId));
+  } catch {
+    return false;
+  }
 }
 
 /** JWK が埋め込む `x5c`（RFC 7517 §4.7・標準 base64）の先頭要素が `leafDer` と一致するか。 */

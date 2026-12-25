@@ -32,13 +32,17 @@ import {
   MAX_EXTERNAL_DEREFERENCES,
 } from '../did-signing.js';
 import type { UnpackMessageOptions } from '../didcomm.js';
-import type { JarFederationTrustAnchorOption as EudiJarFederationTrustAnchorOption } from '../experimental/eudi.js';
+import type {
+  JarFederationTrustAnchorOption as EudiJarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption as EudiJarFederationTrustAnchorsOption,
+} from '../experimental/eudi.js';
 import type {
   ClientAttestationContext,
   ClientAttestationProvider,
   DpopProofContext,
   DpopProofFactory,
   JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
   KeyAttestationContext,
   KeyAttestationProvider,
   MatchCredentialsOptions,
@@ -324,4 +328,6 @@ export type PublicSignatureTypes = [
   KeyAttestationProvider,
   JarFederationTrustAnchorOption,
   EudiJarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+  EudiJarFederationTrustAnchorsOption,
 ];

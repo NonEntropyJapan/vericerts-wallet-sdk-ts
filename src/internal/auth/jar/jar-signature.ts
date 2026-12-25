@@ -62,7 +62,10 @@ import type { VerifierIdentification } from '../request-common.js';
 import { jarFailure } from './jar-failure.js';
 import { requireIdentityBinding } from './jar-identity-binding.js';
 import { requireRequestObjectValidity } from './jar-request-validity.js';
-import type { JarFederationTrustAnchorOption } from './jar-trust-evaluation.js';
+import type {
+  JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+} from './jar-trust-evaluation.js';
 import { requireFiniteNow, requireTrustedSignature } from './jar-trusted-signature.js';
 import { requireSupportedAlg } from './jar-x5c.js';
 import {
@@ -92,9 +95,10 @@ export interface JarTrustOptions {
   readonly trustAnchors: readonly QtspServiceCertificate[];
   /**
    * `x5c` チェーンの起点として OpenID Federation Trust Chain を使う場合の設定。
-   * 詳細は `JarFederationTrustAnchorOption` を参照。
+   * Trust Anchor が 1 つなら `JarFederationTrustAnchorOption`、複数なら
+   * `JarFederationTrustAnchorsOption` を渡す。
    */
-  readonly federationTrustAnchor?: JarFederationTrustAnchorOption;
+  readonly federationTrustAnchor?: JarFederationTrustAnchorOption | JarFederationTrustAnchorsOption;
   /**
    * `x5c` チェーンの起点として ARF Trust Anchor Catalogue を使う場合の設定。
    *

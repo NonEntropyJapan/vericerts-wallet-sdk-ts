@@ -13,9 +13,10 @@
  *   要求属性がまだ解析されていない**ためである（属性の権限判定は DCQL 評価後に
  *   `verifyRpAccessCertificate` を改めて呼ぶ呼び出し側の責務）。有効期間・失効
  *   （`revokedSerials` / `now`）の検査も本関数の内部で行う（TSL 層専用）。
- * - OIDF（`jar-trust-oidf.ts`）: `trust/federation` の `buildTrustChain`。Leaf の Entity
- *   Identifier には `expectedClientId`（deep link 由来）のみを使う（`JarFederationTrustAnchorOption`
- *   の JSDoc 参照。JAR 本体の `iss` / `client_id` は署名検証前は攻撃者が選べる値のため使わない）。
+ * - OIDF（`jar-trust-oidf.ts`）: `trust/federation` の `buildTrustChain` /
+ *   `buildTrustChainWithAnchors`。Leaf の Entity Identifier には `expectedClientId`（deep link 由来）
+ *   のみを使う（`JarFederationTrustAnchorOption` の JSDoc 参照。JAR 本体の `iss` / `client_id` は
+ *   署名検証前は攻撃者が選べる値のため使わない）。
  * - ARF（`jar-trust-arf.ts`）: `trust/arf` の `ArfTrustAnchorSet` エントリと x5c 先頭証明書の
  *   SPKI 一致に加え、エントリの `id` と x5c 先頭証明書の SubjectAltName（URI）origin（および
  *   渡されていれば `expectedClientId` の origin）の一致を要求する。SPKI 一致のみで受理すると、ARF Catalogue に登録済みの任意エンティティが
@@ -35,8 +36,8 @@
  * - オプションは `ownProperty` で own 限定に読む（継承値が Trust Anchor 集合や検証基準時刻に
  *   化けると、攻撃者 CA が信頼の起点になり、期限切れ証明書が有効期間内と判定される）。同じ理由で
  *   OIDF / ARF 層内部の `arfSet.entries` / `entry.spki` / `entry.id`・
- *   `option.trustAnchorEntityId` も own 限定で読む。
- *   `option.trustAnchorEntityId` は特に汚染されると OIDF の Trust Anchor そのものが攻撃者の
+ *   `option.trustAnchorEntityId` / `option.trustAnchors` も own 限定で読む。
+ *   この 2 つは特に汚染されると OIDF の Trust Anchor そのものが攻撃者の
  *   Entity に化ける。`option.deps` だけは例外で、DI コンテナ/クラスインスタンスであり得るため
  *   own 限定ではなく `nonObjectPrototypeProperty`（`Object.prototype` 由来のみ弾く）で読む
  *   （`jar-trust-oidf.ts`）。
@@ -65,11 +66,17 @@ import {
 } from '../../trust/rp-access/index.js';
 import { jarFailure } from './jar-failure.js';
 import { arfLayerStatus } from './jar-trust-arf.js';
-import type { JarFederationTrustAnchorOption } from './jar-trust-oidf.js';
+import type {
+  JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+} from './jar-trust-oidf.js';
 import { federationLayerStatus } from './jar-trust-oidf.js';
 import { readCachedRpCertJudgment, storeRpCertJudgmentForLeaf } from './rp-cert-judgment-cache.js';
 
-export type { JarFederationTrustAnchorOption } from './jar-trust-oidf.js';
+export type {
+  JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+} from './jar-trust-oidf.js';
 
 /** `evaluateTrust` が PASS と判定するコード（採用可能な層のいずれかで検証成立）。 */
 const TRUST_PASS_CODES: ReadonlySet<string> = new Set([
@@ -105,10 +112,9 @@ export async function requireTrustedSigner(
   const revokedSerials = ownProperty<ReadonlySet<string>>(options, 'revokedSerials');
   const now = ownProperty<number>(options, 'now');
   const cache = ownProperty<TtlCache<boolean>>(options, 'rpCertJudgmentCache');
-  const federationOption = ownProperty<JarFederationTrustAnchorOption>(
-    options,
-    'federationTrustAnchor',
-  );
+  const federationOption = ownProperty<
+    JarFederationTrustAnchorOption | JarFederationTrustAnchorsOption
+  >(options, 'federationTrustAnchor');
   const arfSet = ownProperty<ArfTrustAnchorSet>(options, 'arfTrustAnchor');
   const tslOnly = federationOption === undefined && arfSet === undefined;
   // キャッシュの時間軸は検証に使う基準時刻と揃える（TTL は証明書の有効期間で頭打ちにされるため、

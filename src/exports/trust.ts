@@ -106,6 +106,7 @@ export {
   toFederationEntityCache,
   verifyEntityConfiguration,
   verifyTrustAnchor,
+  verifyTrustAnchors,
 } from '../internal/trust/index.js';
 export {
   allClaimsAuthorized,

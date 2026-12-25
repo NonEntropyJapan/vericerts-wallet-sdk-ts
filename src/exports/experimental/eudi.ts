@@ -8,7 +8,10 @@ export type {
   PresentOptions,
 } from '../../internal/auth/eudi/presentation/types.js';
 export type { JarTrustOptions } from '../../internal/auth/jar/index.js';
-export type { JarFederationTrustAnchorOption } from '../../internal/auth/jar/jar-trust-oidf.js';
+export type {
+  JarFederationTrustAnchorOption,
+  JarFederationTrustAnchorsOption,
+} from '../../internal/auth/jar/jar-trust-oidf.js';
 export type { SubmitFetchLike } from '../../internal/auth/oid4vp/oid4vp-post-form.js';
 export type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 export type {

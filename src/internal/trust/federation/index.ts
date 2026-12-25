@@ -75,7 +75,7 @@ export {
   type VerifiedStatement,
   verifyDecodedStatement,
 } from './statement/statement.js';
-export { verifyTrustAnchor } from './trust-anchor-verify.js';
+export { verifyTrustAnchor, verifyTrustAnchors } from './trust-anchor-verify.js';
 export {
   assertCredentialKeyNotRevoked,
   type BuildTrustChainDeps,
