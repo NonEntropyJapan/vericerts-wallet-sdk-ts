@@ -46,9 +46,13 @@ const SD_JWT = createSdJwt(createPrivateKeySigner(ISSUER_KEY, 'ES256'), {
   nowSeconds: NOW,
 });
 
-const present: InteractiveAuthorizationDeps['present'] = () => [
-  { format: 'dc+sd-jwt', sdJwt: SD_JWT, disclosedClaims: ['nickname'], signer: HOLDER },
-];
+const INPUT = {
+  format: 'dc+sd-jwt',
+  sdJwt: SD_JWT,
+  disclosedClaims: ['nickname'],
+  signer: HOLDER,
+} as const;
+const present: InteractiveAuthorizationDeps['present'] = () => [INPUT];
 
 const vpRequest = (override: Record<string, unknown> = {}): Record<string, unknown> => ({
   response_type: 'vp_token',
@@ -94,6 +98,7 @@ interface Sent {
 
 function server(replies: readonly Reply[], metadata: Record<string, unknown> = {}) {
   const sent: Sent[] = [];
+  const metadataRedirects: RequestInit['redirect'][] = [];
   const queue = [...replies];
   const json = (status: number, body: unknown): Response =>
     new Response(typeof body === 'string' ? body : JSON.stringify(body), {
@@ -102,6 +107,7 @@ function server(replies: readonly Reply[], metadata: Record<string, unknown> = {
     });
   const fetchImpl = async (url: string, init?: RequestInit): Promise<Response> => {
     if (url === `${AS}/.well-known/oauth-authorization-server`) {
+      metadataRedirects.push(init?.redirect);
       return json(200, {
         issuer: AS,
         authorization_challenge_endpoint: ENDPOINT,
@@ -119,7 +125,7 @@ function server(replies: readonly Reply[], metadata: Record<string, unknown> = {
     }
     return json(reply.status, reply.body);
   };
-  return { sent, fetchImpl };
+  return { sent, metadataRedirects, fetchImpl };
 }
 
 const OPTIONS = { authorizationServer: AS, clientId: 'wallet-1' };
@@ -176,6 +182,8 @@ describe('Interactive Authorization — 403 → 提示 → 再要求', () => {
       audience: AUDIENCE,
     });
     expect(as.sent.map((request) => request.url)).toEqual([ENDPOINT, ENDPOINT, TOKEN_ENDPOINT]);
+    // Metadata GET も自動追従せず、ホップごとに宛先を検査する。
+    expect(as.metadataRedirects).toEqual(['manual']);
     // 3xx に追従すると auth_session・VP Token・認可コードが転送先へ再送される。
     expect(as.sent.map((request) => request.redirect)).toEqual(['manual', 'manual', 'manual']);
 
@@ -258,6 +266,39 @@ describe('Interactive Authorization — 403 → 提示 → 再要求', () => {
     const token = await requestTokenViaInteractiveAuthorization(OPTIONS, new Deps());
     expect(token.accessToken).toBe('access-1');
   });
+
+  for (const [name, explicit] of [
+    ['未指定', false],
+    ['グローバル fetch の明示注入', true],
+  ] as const) {
+    test(`fetchImpl が${name}なら全経路でグローバル fetch にレシーバを束ねない`, async () => {
+      const as = server([required(), granted()]);
+      const receivers: unknown[] = [];
+      const originalFetch = globalThis.fetch;
+      const stub = function (this: unknown, url: string, init?: RequestInit) {
+        receivers.push(this);
+        return as.fetchImpl(url, init);
+      };
+      // `bind(undefined)` は呼び出し時の `this` では区別できないため、呼ばれないことを直接確かめる。
+      let binds = 0;
+      stub.bind = (thisArg: unknown) => {
+        binds += 1;
+        return Function.prototype.bind.call(stub, thisArg);
+      };
+      globalThis.fetch = stub as unknown as typeof fetch;
+      try {
+        await requestTokenViaInteractiveAuthorization(OPTIONS, {
+          present,
+          ...(explicit ? { fetchImpl: stub } : {}),
+        });
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
+      expect(binds).toBe(0);
+      // Metadata 取得・Challenge 2 回・Token Request。
+      expect(receivers).toEqual([undefined, undefined, undefined, undefined]);
+    });
+  }
 
   test('提示を求め続ける AS には上限で打ち切る', async () => {
     await expectFailure(
@@ -386,6 +427,18 @@ describe('Interactive Authorization — 提示せずに中止する応答', () =
         ]) as unknown as InteractiveAuthorizationDeps['present'],
       },
     );
+  });
+
+  test('object でない提示入力が混じっても TypeError ではなく 8050 で拒否する', async () => {
+    for (const invalid of [null, undefined, 1, 'dc+sd-jwt']) {
+      await expectFailure(
+        [required()],
+        { code: ErrorCodes.FORMAT_NEGOTIATION_FAILED, reason: 'non_sd_jwt_presentation', posts: 1 },
+        {
+          present: (() => [INPUT, invalid]) as unknown as InteractiveAuthorizationDeps['present'],
+        },
+      );
+    }
   });
 
   test('不正な options / deps は通信前に拒否する', async () => {

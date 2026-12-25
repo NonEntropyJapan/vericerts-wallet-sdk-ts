@@ -97,7 +97,12 @@ export function buildInteractiveVpToken(
 ): VpToken {
   if (
     !Array.isArray(inputs) ||
-    !inputs.every((input) => isAcceptedSdJwtVcTyp(ownProperty<string>(input, 'format')))
+    !inputs.every(
+      (input) =>
+        typeof input === 'object' &&
+        input !== null &&
+        isAcceptedSdJwtVcTyp(ownProperty<string>(input, 'format')),
+    )
   ) {
     throw new VericertsError(ErrorCodes.FORMAT_NEGOTIATION_FAILED, {
       context: { reason: 'non_sd_jwt_presentation' },

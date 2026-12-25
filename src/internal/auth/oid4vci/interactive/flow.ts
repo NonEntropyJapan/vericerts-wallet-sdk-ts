@@ -131,7 +131,10 @@ function initialParams(
  * @throws `VericertsError`。AS Metadata の取得失敗と通信失敗は `3004`、不正な入力・AS の拒否・
  *         `iss` 不一致・未対応のインタラクション・Token Request 失敗は `8010`、不正な提示要求は
  *         `8030`、提示の拒否（`present` の throw）と要求に合わない提示入力は `8035`、
- *         SD-JWT VC 以外の提示は `8050`。
+ *         SD-JWT VC 以外の提示は `8050`。提示要求の `dcql_query` が SDK 非対応の format
+ *         （例: `mso_mdoc`）を含む場合も `parseDcqlQuery` が `8050` を投げる。提示の構築
+ *         （`buildVPToken`）では、各プリミティブのエラー（`HOLDER_BIND_MISMATCH`（`3012`）・
+ *         `SIG_INVALID`（`3010`）など）がそのまま伝わる。
  *
  * @experimental
  */
@@ -159,7 +162,7 @@ export async function requestTokenViaInteractiveAuthorization(
   const verifyIssuer = verifierDep ?? defaultVerifyIssuer;
   // Metadata 取得・Challenge・Token Request の 3 経路で、取り出し元をレシーバにした同じ関数を使う。
   const { doFetch, receiver } = resolveInjectedFetch(deps);
-  const fetchImpl: FetchLike = doFetch.bind(receiver);
+  const fetchImpl: FetchLike = receiver === undefined ? doFetch : doFetch.bind(receiver);
 
   const server = await discover(authorizationServer, fetchImpl);
 
