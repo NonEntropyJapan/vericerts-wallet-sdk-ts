@@ -4,6 +4,7 @@
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import { hasArrayHole } from '../../prototype-safety/array-hole.js';
 import type { TrustChain } from './federation-types.js';
 import { buildTrustChainWithAnchors, type TrustAnchorConfig } from './multi-anchor.js';
 import {
@@ -53,7 +54,7 @@ export async function verifyTrustAnchor(
  * `buildTrustChainWithAnchors` を使う（配列順が優先順位。各 Anchor は自分の `trustAnchorJwks` で
  * ピン留めする）。どれかで成立すれば `true`。どれでも Trust Chain 不成立、鍵無効化宣言に該当
  * （FEDERATION_KEY_REVOKED。後ろの Anchor は試さない）、または Anchor 設定が不正（空配列・重複・
- * `null` 要素・不正なピン留め鍵など。取得は行わない）なら `false`。取得失敗を含んで成立しなければ
+ * `null` 要素・配列の穴・不正なピン留め鍵など。取得は行わない）なら `false`。取得失敗を含んで成立しなければ
  * FEDERATION_FETCH_FAILED を送出する。
  *
  * ピン留めの扱いは `verifyTrustAnchor` と同じで、ピン留めの無い Anchor による `true` は自己署名と
@@ -70,6 +71,9 @@ export async function verifyTrustAnchors(
   trustAnchors: readonly TrustAnchorConfig[],
   deps: BuildTrustChainDeps = {},
 ): Promise<boolean> {
+  if (hasArrayHole(trustAnchors)) {
+    return false;
+  }
   return isUnderAnchor(buildTrustChainWithAnchors(entityId, trustAnchors, deps));
 }
 

@@ -102,6 +102,16 @@ describe('OIDF 層の複数 Trust Anchor', () => {
     expect(fetched).toEqual([]);
   });
 
+  it('配列の穴を汚染値の Trust Anchor で埋めない', async () => {
+    const { deps, fetched } = federation();
+    const sparse = new Array<{ entityId: string }>(2);
+    sparse[1] = { entityId: 'https://other.example.eu' };
+    await withPollutedPrototypeAsync({ 0: A }, async () => {
+      expect(await status({ trustAnchors: sparse, deps })).toBe('error');
+    });
+    expect(fetched).toEqual([]);
+  });
+
   it('汚染された Object.prototype.trustAnchors を使わない', async () => {
     const { deps, fetched } = federation();
     await withPollutedPrototypeAsync({ trustAnchors: [A] }, async () => {

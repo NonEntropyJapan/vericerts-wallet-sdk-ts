@@ -3,6 +3,7 @@
  */
 
 import { describe, expect, it } from 'bun:test';
+import { withPollutedPrototypeAsync } from '../../../../__tests__/prototype-pollution.fixtures.js';
 import { ErrorCodes } from '../../../../errors.js';
 import type { TrustAnchorConfig } from '../../multi-anchor.js';
 import { verifyTrustAnchors } from '../../trust-anchor-verify.js';
@@ -62,6 +63,16 @@ describe('verifyTrustAnchors', () => {
     await expect(verifyTrustAnchors(leafId, [A, B], deps)).rejects.toMatchObject({
       code: ErrorCodes.FEDERATION_FETCH_FAILED,
     });
+  });
+
+  it('配列の穴を汚染値の Trust Anchor で埋めない', async () => {
+    const { leafId, deps, fetched } = dualAnchorFederation();
+    const sparse = new Array<TrustAnchorConfig>(2);
+    sparse[1] = { entityId: 'https://other.example.eu' };
+    await withPollutedPrototypeAsync({ 0: A }, async () => {
+      expect(await verifyTrustAnchors(leafId, sparse, deps)).toBe(false);
+    });
+    expect(fetched).toEqual([]);
   });
 
   it.each([

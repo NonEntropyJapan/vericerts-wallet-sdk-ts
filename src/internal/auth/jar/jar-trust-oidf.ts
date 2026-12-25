@@ -18,6 +18,7 @@
 
 import { base64 } from '@scure/base';
 import { ErrorCodes, VericertsError } from '../../errors.js';
+import { hasArrayHole } from '../../prototype-safety/array-hole.js';
 import { isNonBlankString } from '../../prototype-safety/non-empty-string.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../prototype-safety/own-property.js';
 import type { LayerStatus } from '../../trust/arf/index.js';
@@ -59,7 +60,8 @@ export interface JarFederationTrustAnchorsOption {
   /**
    * 信頼する Trust Anchor（1 件以上 `MAX_TRUST_ANCHORS` 件以下）。配列順が優先順位で、ピン留め鍵は
    * 各要素の `trustAnchorJwks` に指定する（扱いは `buildTrustChainWithAnchors` と同じ）。空配列・
-   * 重複・`null` 要素・不正なピン留め鍵などは取得せずに拒否する（OIDF 層は `pass` にならない）。
+   * 重複・`null` 要素・配列の穴・不正なピン留め鍵などは取得せずに拒否する（OIDF 層は `pass` に
+   * ならない）。
    */
   readonly trustAnchors: readonly TrustAnchorConfig[];
   /** Trust Chain 構築への依存注入（`fetchFn` / `now` / `metrics`）。省略時はランタイム既定。 */
@@ -151,7 +153,10 @@ export async function federationLayerStatus(
  */
 function isTrustAnchorList(trustAnchors: readonly TrustAnchorConfig[]): boolean {
   try {
-    return parseTrustAnchors(trustAnchors).every((anchor) => isNonBlankString(anchor.entityId));
+    return (
+      !hasArrayHole(trustAnchors) &&
+      parseTrustAnchors(trustAnchors).every((anchor) => isNonBlankString(anchor.entityId))
+    );
   } catch {
     return false;
   }
