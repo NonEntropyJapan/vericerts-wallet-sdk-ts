@@ -211,11 +211,12 @@ describe("fetchIssuerMetadata: 方針の未指定と 'off' は署名なしの取
 });
 
 describe('fetchIssuerMetadata: 方針の値', () => {
+  // 配列の行は引数へ展開されるため、空配列は `[[]]` で渡す。
   test.each([
     'require',
     5,
     null,
-    [],
+    [[]],
   ])('第 4 引数がオブジェクトでない（%p）なら通信せず拒否する', async (options) => {
     const stub = recordingFetch({ [METADATA_URL]: metadataResponse });
 
