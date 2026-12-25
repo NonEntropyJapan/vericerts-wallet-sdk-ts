@@ -70,6 +70,23 @@ describe('createDidWebVh の alsoKnownAs', () => {
     expect(Object.hasOwn(logEntry.state, 'alsoKnownAs')).toBe(false);
   });
 
+  it.each([
+    ['文字列', 'https://example.org/me'],
+    ['オブジェクト', { 0: 'https://example.org/me' }],
+    ['null', null],
+    ['文字列でない要素', ['https://example.org/me', 1]],
+    ['null の要素', [null]],
+  ])('文字列の配列でない alsoKnownAs（%s）は 2001 で拒否する', (_label, alsoKnownAs) => {
+    const key = generateKey();
+    expect(() =>
+      createDidWebVh({
+        domain: 'vericerts.io',
+        updateKeys: [key.multikey],
+        document: { '@context': CONTEXT, alsoKnownAs } as never,
+      }),
+    ).toThrow(new VericertsError(ErrorCodes.INVALID_DID));
+  });
+
   it('alsoKnownAs に Art.9 属性を埋め込むと 10601 で止まる', () => {
     const key = generateKey();
     expect(() =>

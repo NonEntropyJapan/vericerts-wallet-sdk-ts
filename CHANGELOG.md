@@ -34,7 +34,7 @@
 
 ### Fixed
 
-- did:webvh: `createDidWebVh` now copies `document.alsoKnownAs` into the `state` of the first log entry (`{SCID}` is replaced like elsewhere). It was silently dropped before. When you pass `alsoKnownAs`, the resulting SCID, DID and `versionId` differ from those of earlier releases; without it they are unchanged.
+- did:webvh: `createDidWebVh` now copies `document.alsoKnownAs` into the `state` of the first log entry (`{SCID}` is replaced like elsewhere). It was silently dropped before. A value that is not an array of strings is now rejected with `2001`. When you pass `alsoKnownAs`, the resulting SCID, DID and `versionId` differ from those of earlier releases; without it they are unchanged.
 
 - `receiveCredentialViaAuthorizationCode` (`./experimental`) now calls `deps.fetchImpl` with `deps` as `this` on the PAR, Token, Nonce and Credential requests, like the other function dependencies. Before, a class-based `deps` whose `fetchImpl` is a prototype method that reads instance state failed with `3004`. Passing the global `fetch` itself is unchanged (no receiver is bound to it).
 
