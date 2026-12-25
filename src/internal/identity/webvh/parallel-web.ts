@@ -48,20 +48,21 @@ function invalid(): VericertsError {
   return new VericertsError(ErrorCodes.INVALID_DID);
 }
 
+/** ZWNJ / ZWJ（正当な IDN で使う）以外の、UTS46 が取り除く不可視文字。 */
+const IGNORABLE = /(?![\u200c\u200d])\p{Default_Ignorable_Code_Point}/u;
+
 /**
- * エンコードされたラベルが IDN か。全角英数字・soft hyphen などは UTS46 で ASCII に写るので、写した後も非 ASCII が
- * 残るものに限る（ASCII の別表記や、全角文字で綴った `xn--` を A-label にしない）。
+ * エンコードされたラベルが別表記の文字を含まないか。全角英数字などの互換文字と soft hyphen などの不可視文字は、
+ * UTS46 で別の文字に写るか消えるので拒否する。1 文字ずつ比べるので、分解形（NFD）は通る。
  */
-function isIdnLabel(label: string): boolean {
-  const mapped = decodeURIComponent(label)
-    .normalize('NFKC')
-    .replace(/\p{Default_Ignorable_Code_Point}/gu, '');
-  return /\P{ASCII}/u.test(mapped);
+function isCanonicalLabel(label: string): boolean {
+  const decoded = decodeURIComponent(label);
+  return !IGNORABLE.test(decoded) && [...decoded].every((c) => c.normalize('NFKC') === c);
 }
 
 /**
  * did:webvh の domain を did:web の表記にする。パーセントエンコードされた IDN（非 ASCII のバイトだけをエンコードし、
- * そのラベルがすべて IDN のもの）は `host` / `host%3Aport` の A-label 表記にする。それ以外は入力のまま返し、
+ * 別表記の文字を含まないもの）は `host` / `host%3Aport` の A-label 表記にする。それ以外は入力のまま返し、
  * パーセントエンコードが残るものは `didWebToUrl` に拒否させる。
  *
  * @param domain `parseWebVh` を通った domain。
@@ -77,7 +78,7 @@ function toDidWebDomain(domain: string): string {
   // 全角ドットなどは UTS46 で区切りに写り、ラベル数が変わる。
   const isIdn =
     host.split('.').length === labels.length &&
-    labels.every((label) => !label.includes('%') || isIdnLabel(label));
+    labels.every((label) => !label.includes('%') || isCanonicalLabel(label));
   if (!isIdn) {
     return domain;
   }

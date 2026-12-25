@@ -52,6 +52,20 @@ describe('createParallelDidWeb', () => {
       'xn--bcher-kva.example.com%3A8443',
       'https://xn--bcher-kva.example.com:8443/dids/issuer/did.json',
     ],
+    // 分解形（NFD）は NFC で合成してから A-label にする。
+    [
+      'bu%CC%88cher.example.com',
+      undefined,
+      'xn--bcher-kva.example.com',
+      'https://xn--bcher-kva.example.com/.well-known/did.json',
+    ],
+    // ZWJ は IDN の正当な文字（virama の後）。
+    [
+      '%E0%A4%95%E0%A5%8D%E2%80%8D%E0%A4%B7.example.com',
+      undefined,
+      'xn--11b2ezcw70k.example.com',
+      'https://xn--11b2ezcw70k.example.com/.well-known/did.json',
+    ],
     [
       'jp%E7%B4%8D%E8%B1%86.%E4%BE%8B.jp',
       undefined,
@@ -135,6 +149,8 @@ describe('createParallelDidWeb', () => {
     ['soft hyphen（除去されて ASCII になる）', 'exa%C2%ADmple.com'],
     ['全角文字で綴った A-label', '%EF%BD%98n--bcher-kva.example.com'],
     ['soft hyphen を挟んだ A-label', 'x%C2%ADn--bcher-kva.example.com'],
+    ['全角英字が混ざる IDN', '%EF%BD%82%C3%BCcher.example.com'],
+    ['soft hyphen が混ざる IDN', 'b%C3%BC%C2%ADcher.example.com'],
     ['全角ドット（ラベル区切りに写る）', 'b%C3%BCcher%E3%80%82example.example.com'],
     ['全角数字の IPv4', '%EF%BC%91%EF%BC%92%EF%BC%97.0.0.1'],
     ['IPv4', '127.0.0.1'],
