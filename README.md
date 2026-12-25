@@ -90,6 +90,31 @@ Common pitfalls:
 - **Unsupported DCQL members.** In a SIOP login `dcql_query`, `credential_sets` and `multiple: true` are rejected with `8030` (`context.reason: unsupported_dcql_member`); they are only evaluated for OID4VP / EUDI presentations. `trusted_authorities` (type `aki`) is supported: the credential passed to `processSIOPv2Request` matches only if an Authority Key Identifier in its `x5c` header equals one of the listed values, otherwise the login fails with `3080` (`reason: credential_not_matching`).
 - **Not your credential.** A credential whose `credentialSubject.id` is not the active persona's DID is rejected (`3012`). Receive it with the persona that the anchor issued it to.
 
+## Interactive Authorization (experimental)
+
+`requestTokenViaInteractiveAuthorization` from `./experimental/oid4vci` is an `@experimental` proof of concept of OpenID4VCI 1.1 Interactive Authorization. It follows [Working Group Draft -01](https://openid.github.io/OpenID4VCI/openid-4-verifiable-credential-issuance-1_1-wg-draft.html), which has **not reached Implementers Draft**: names and behaviour will change without a compatibility guarantee. It is off unless you call it; the OID4VCI 1.0 flows do not use it.
+
+```ts
+import { requestTokenViaInteractiveAuthorization } from '@vericerts/vericerts-wallet-sdk/experimental/oid4vci';
+
+const token = await requestTokenViaInteractiveAuthorization(
+  { authorizationServer: 'https://as.example.com', clientId, authorizationDetails },
+  {
+    // Ask the user for consent, then return the SD-JWT VCs to present. Throw to decline.
+    present: async ({ authorizationServer, dcqlQuery }) => [
+      { format: 'dc+sd-jwt', sdJwt, disclosedClaims: ['nickname'], signer: holderSigner },
+    ],
+  },
+);
+// Request the credential with `token.accessToken` through `requestCredential`.
+```
+
+Supported: unsigned `urn:openid:dcp:ia:openid4vp_presentation` requests for SD-JWT VC with `response_mode=ia_post` and a `nonce` of at least 22 characters. The Key Binding JWT `aud` is `ia:` followed by the derived origin of the Authorization Challenge Endpoint (Appendix A.3.5).
+
+Not supported (the call fails): signed presentation requests, `ia_post.jwt`, other credential formats, client authentication at the challenge endpoint, DPoP, and `urn:openid:dcp:ia:auth_via_web`. For `auth_via_web` only the type boundary exists (`InteractiveAuthorizationWebHandler`); the SDK does not advertise it and has no browser or app UI for it.
+
+`iss`: draft -01 does not define it for these responses, so by default a response without `iss` is accepted and a different `iss` is rejected. Pass `verifyIssuer` to change the rule, for example to require it.
+
 ## Issue a VCDM 2.0 VC-JWT
 
 `issueCredential` / `issueCredentialAsync` produce the JWT-VC 1.1 shape: `typ: JWT`, the credential wrapped in a `vc` claim, dates named `issuanceDate` / `expirationDate`. For a W3C VCDM 2.0 VC-JWT (VC-JOSE-COSE) use `issueCredentialV2` / `issueCredentialV2Async` from `@vericerts/vericerts-wallet-sdk/credential`:

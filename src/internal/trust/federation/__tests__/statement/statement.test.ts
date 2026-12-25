@@ -3,7 +3,7 @@
  * 実鍵 P-256 で署名。
  *
  * 検証内容:
- * - decodeAndVerifyStatement: 正しい鍵で成功、別鍵で TRUST_CHAIN_INVALID、kid 選択（不一致は拒否）、
+ * - decodeAndVerifyStatement: 正しい鍵で成功、別鍵で TRUST_CHAIN_INVALID、typ / kid 必須（不一致は拒否）、
  *   未対応 alg 拒否。
  * - parseEntityStatement: 必須クレーム欠落・型不正の拒否、任意クレームの引き継ぎ。
  * - assertStatementTimeValid: 期限切れ / 発行前の拒否。
@@ -64,7 +64,7 @@ describe('decodeAndVerifyStatement', () => {
       ...validPeriod(),
       jwks: signingJwks,
     });
-    const wrongJwks = { keys: [toJwk(INTERMEDIATE_KEY)] };
+    const wrongJwks = { keys: [toJwk(INTERMEDIATE_KEY, 'leaf-1')] };
     expectThrowCode(() => decodeAndVerifyStatement(jwt, wrongJwks), ErrorCodes.TRUST_CHAIN_INVALID);
   });
 
@@ -81,23 +81,44 @@ describe('decodeAndVerifyStatement', () => {
     expectThrowCode(() => decodeAndVerifyStatement(jwt, jwks), ErrorCodes.TRUST_CHAIN_INVALID);
   });
 
-  it('header.kid 無しなら JWKS の全鍵を試す', () => {
-    // kid を指名していない Statement は従来どおり全鍵試行で検証できる（上の厳格化の巻き添えで
-    // 壊れていないことを固定する）。
-    const jwks = { keys: [toJwk(INTERMEDIATE_KEY, 'int-1'), toJwk(LEAF_KEY, 'leaf-1')] };
-    const jwt = signStatement(LEAF_KEY, { iss: ISS, sub: ISS, ...validPeriod(), jwks });
-    expect(decodeAndVerifyStatement(jwt, jwks).iss).toBe(ISS);
+  // OpenID Federation §3・§3.2: `typ` と非空の `kid` は MUST。署名と鍵は正しい Statement でも拒否する
+  // （回帰: `typ` 未検査と、`kid` 欠落時の全鍵フォールバック）。
+  it.each([
+    ['typ 欠落', { typ: undefined }],
+    ['typ が別値', { typ: 'JWT' }],
+    ['typ の大文字小文字違い', { typ: 'Entity-Statement+JWT' }],
+    ['typ が配列', { typ: ['entity-statement+jwt'] }],
+    ['kid 欠落', { kid: undefined }],
+    ['kid が空文字', { kid: '' }],
+    ['kid が数値', { kid: 1 }],
+    ['kid が JWKS に無い', { kid: 'unknown' }],
+  ])('%s の Statement は TRUST_CHAIN_INVALID', (_label, header) => {
+    const jwks = { keys: [toJwk(LEAF_KEY, 'leaf-1')] };
+    const jwt = signStatement(LEAF_KEY, { iss: ISS, sub: ISS, ...validPeriod(), jwks }, header);
+    expectThrowCode(() => decodeAndVerifyStatement(jwt, jwks), ErrorCodes.TRUST_CHAIN_INVALID);
   });
 
-  it('kid 無しで鍵数が MAX_JWKS_KEYS ちょうどなら末尾の署名鍵でも検証できる', () => {
-    const decoys = Array.from({ length: MAX_JWKS_KEYS - 1 }, () => toJwk(INTERMEDIATE_KEY));
-    const jwks = { keys: [...decoys, toJwk(LEAF_KEY)] };
+  it('JWKS の kid も空文字なら、空文字の header.kid と一致しても TRUST_CHAIN_INVALID', () => {
+    const jwks = { keys: [toJwk(LEAF_KEY, '')] };
+    const jwt = signStatement(
+      LEAF_KEY,
+      { iss: ISS, sub: ISS, ...validPeriod(), jwks },
+      { kid: '' },
+    );
+    expectThrowCode(() => decodeAndVerifyStatement(jwt, jwks), ErrorCodes.TRUST_CHAIN_INVALID);
+  });
+
+  it('同じ kid の鍵が MAX_JWKS_KEYS ちょうどなら末尾の署名鍵でも検証できる', () => {
+    const decoys = Array.from({ length: MAX_JWKS_KEYS - 1 }, () =>
+      toJwk(INTERMEDIATE_KEY, 'leaf-1'),
+    );
+    const jwks = { keys: [...decoys, toJwk(LEAF_KEY, 'leaf-1')] };
     const jwt = signStatement(LEAF_KEY, { iss: ISS, sub: ISS, ...validPeriod(), jwks });
     expect(decodeAndVerifyStatement(jwt, selfJwksOf(decodeStatementJws(jwt))).iss).toBe(ISS);
   });
 
   it('jwks.keys が MAX_JWKS_KEYS + 1 件の Statement は署名検証前（鍵抽出）で TRUST_CHAIN_INVALID', () => {
-    // 鍵数に上限が無いと kid 無しヘッダで全鍵を ECDSA 検証してしまう。鍵集合のサイズだけで
+    // 鍵数に上限が無いと全鍵に同じ kid を付けるだけで全鍵を ECDSA 検証させられる。鍵集合のサイズだけで
     // 拒否されること（decoy は中身を持たない `{}` で、検証に進めば別経路の失敗になる）を固定する。
     const jwks = { keys: [...Array.from({ length: MAX_JWKS_KEYS }, () => ({})), toJwk(LEAF_KEY)] };
     const jwt = signStatement(LEAF_KEY, { iss: ISS, sub: ISS, ...validPeriod(), jwks });

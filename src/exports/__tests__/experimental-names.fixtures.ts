@@ -29,6 +29,8 @@ export const EXPERIMENTAL_CALLABLES = [
   'verifyJarSignature',
   // EUDI / Issuer Metadata
   'fetchIssuerMetadata',
+  // OID4VCI 1.1 Interactive Authorization (PoC)
+  'requestTokenViaInteractiveAuthorization',
   'presentEAACredential',
   'presentPIDCredential',
   'receiveVerifiedEAA',

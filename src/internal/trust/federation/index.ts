@@ -5,6 +5,9 @@
  * - statement.ts:             Entity Statement のデコード・構造検証・署名検証プリミティブ。
  * - entity-configuration.ts: Entity Configuration 取得・自己署名検証。
  * - trust-chain.ts: Trust Chain 構築・信頼アンカー検証。
+ * - multi-anchor.ts: 複数 Trust Anchor を受け取る Trust Chain 構築（優先順位・探索順）。
+ * - chain-search.ts: 上記 2 つが共有する `authority_hints` の走査。
+ * - metadata-policy/: `metadata_policy` の解決と Leaf の metadata への適用（§6.1）。
  * - key-revocation.ts:        Subordinate Statement の鍵無効化宣言（`revoked_keys`、FC-11）。
  * - statement-cache.ts:       Entity Statement のキャッシュ層（`iat`/`exp` 準拠 + 伝播 SLA 600 秒）。
  * - cache/entity-cache.ts:    Trust Chain 解決結果（`FederationEntityCache`）とその TTL キャッシュ。
@@ -19,6 +22,7 @@
 export {
   createFederationEntityCache,
   type FederationEntityCache,
+  federationEntityCacheKey,
   federationEntityCacheTtlSeconds,
   toFederationEntityCache,
 } from './cache/entity-cache.js';
@@ -49,6 +53,11 @@ export type {
   TrustChain,
   TrustChainNode,
 } from './federation-types.js';
+export {
+  buildTrustChainWithAnchors,
+  MAX_TRUST_ANCHORS,
+  type TrustAnchorConfig,
+} from './multi-anchor.js';
 export {
   assertKeyNotRevoked,
   collectRevokedKeys,

@@ -2,9 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: OpenID Federation Entity Statements now need the `typ` and `kid` headers** (OpenID Federation section 3.2). `typ` must be `entity-statement+jwt`, and `kid` must be a non-empty string that matches the `kid` of a key in the issuer's `jwks`. Statements without them were accepted before; they are now rejected with `5010` by `buildTrustChain`, `resolveEntityConfiguration` and `verifyEntityConfiguration` (`verifyTrustAnchor` returns `false`). There is no longer a fallback that tries every key when `kid` is absent.
+- **`buildTrustChain` now resolves and applies `metadata_policy`** (section 6.1, operators `value`, `add`, `default`, `one_of`, `subset_of`, `superset_of`, `essential`). A chain whose policies conflict or are malformed, or whose Leaf metadata violates them, is now rejected with `5010` (`verifyTrustAnchor` returns `false`); before, `metadata_policy` was ignored.
+- A Subordinate Statement that revokes a key its subject still claims now fails with `5012` even when it also breaks a `constraints` rule or no longer lists that key in its `jwks` (was `5010`).
+
 ### Added
 
 - `./status-list` entry for verifying and resolving IETF Token Status Lists without `ethers`, `viem`, `permissionless` or Node's `Buffer` in the ESM build: `createStatusListResolver`, `createStatusListCache`, `verifyStatusListToken`, `readStatusBit`, `evaluateStatusEntry`, `assertStatusValid`, `evaluateCacheFreshness`, `parseMaxAgeSeconds`, the constants `DEFAULT_STATUS_CACHE_MAX_TTL_SECONDS`, `STATUS_LIST_TOKEN_TYP`, `STATUS_VALUE_VALID`, `STATUS_VALUE_SET`, and their types. The functions are the same instances as in the main entry, and errors are `instanceof` the same `VericertsError`.
+
+- `requestTokenViaInteractiveAuthorization` (`./experimental` and `./experimental/oid4vci`): an `@experimental` proof of concept of OpenID4VCI 1.1 Interactive Authorization (Working Group Draft -01, not yet an Implementers Draft). It presents SD-JWT VCs with `ia_post` when the Authorization Server answers `insufficient_authorization`, binds the Key Binding JWT to `ia:` + the derived origin of the Authorization Challenge Endpoint, and returns the token response. Nothing else in the SDK calls it.
+- The experimental `fetchIssuerMetadata` (`./experimental` and `./experimental/oid4vci`) accepts an optional fourth argument `{ signedIssuerMetadata?: 'off' | 'prefer' | 'require', issuerTrustAnchors? }` (type `FetchIssuerMetadataOptions`, exported from both entries) to fetch and verify signed Credential Issuer Metadata with the same fail-closed rules as `createWallet`. Omitted or `'off'` keeps the previous behaviour (unsigned JSON only, no `Accept: application/jwt`).
+- `TrustChain.resolvedMetadata`: the Leaf metadata after the immediate superior's `metadata` and the chain's `metadata_policy` are applied. Read it instead of `nodes[0].statement.metadata`, which stays as the Leaf declared it. `toFederationEntityCache` copies it to `FederationEntityCache.resolvedMetadata`. `MetadataPolicyOperators` now types `add`.
+- `buildTrustChainWithAnchors(entityId, trustAnchors, deps?)` (`./trust` and main entry) accepts up to 16 Trust Anchors (`MAX_TRUST_ANCHORS`), each with an optional `trustAnchorJwks` pin (type `TrustAnchorConfig`). The array order is the priority: the first Trust Anchor with a valid chain wins. All `authority_hints` are tried, with backtracking, up to 16 attempts per Trust Anchor. If none succeeds the error is `5011` when any path failed to fetch, otherwise `5010`; a revoked key (`5012`) stops the search without trying other paths. `buildTrustChain` keeps its signature and still follows one hint per level.
+- `federationEntityCacheKey(entityId, trustAnchors)` builds a `createFederationEntityCache` key that separates results by Trust Anchors, their order and their pinned keys. Keying by `entityId` alone can return a chain that was validated against a different Trust Anchor.
 
 - did:webvh: `signDidWebVhLogEntry` adds the `eddsa-jcs-2022` proof to the entry returned by `createDidWebVh` / `updateDidWebVh` through a signing callback (64-byte `hashData` in, 64-byte Ed25519 signature out), and `stringifyDidWebVhLog` verifies a signed log and returns the `did.jsonl` text.
 - did:webvh: `dereferenceDidWebVh` resolves DID URLs: the `versionId` / `versionTime` / `versionNumber` queries, fragments, paths (through `#files`) and `/whois`. `parseDidWebVhUrl` splits a DID URL. Unknown or duplicate query parameters are rejected (`2001`). A version or fragment that does not exist, `versionNumber=0` and combined version selectors fail with `2003` (the spec's `notFound`). A missing version, fragment or path resource (HTTP 404) carries `context.reason: 'resource_not_found'`, which tells it apart from a retryable fetch failure.
@@ -21,6 +33,8 @@
 - did:webvh resolution now adds the implicit `#files` and `#whois` services of did:webvh v1.0 to the returned DID Document when the document does not declare them. The log `state` is unchanged: build the next `updateDidWebVh` `state` from the last log entry, not from the resolved document.
 
 ### Fixed
+
+- `receiveCredentialViaAuthorizationCode` (`./experimental`) now calls `deps.fetchImpl` with `deps` as `this` on the PAR, Token, Nonce and Credential requests, like the other function dependencies. Before, a class-based `deps` whose `fetchImpl` is a prototype method that reads instance state failed with `3004`. Passing the global `fetch` itself is unchanged (no receiver is bound to it).
 
 - `submitPresentationError`, `onRequestRejected`'s type `OnRequestRejected` and the types `RequestRejection`, `PresentationErrorCode`, `PresentationErrorTarget` and `SubmitPresentationErrorOptions` are now exported from `./oid4vp` (runtime JS and `.d.ts`). In 0.2.0 they were only reachable through the unpublished `exports/auth` module, so no public entry point could import them. `onRequestRejected` itself is an option of `parsePresentationRequest`, which `./oid4vp` already exported.
 

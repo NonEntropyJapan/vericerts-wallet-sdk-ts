@@ -70,7 +70,7 @@ function asMetadataFailure(reason: string): VericertsError {
  * （`own-property.ts`）。鎖読みへ戻すと、当該メンバを持たない Metadata でも
  * `Object.prototype` の汚染値が「AS が宣言したエンドポイント」に化ける（fail-open）。
  */
-function requireHttpsEndpoint(parsed: object, key: string): string {
+export function requireHttpsEndpoint(parsed: object, key: string): string {
   const value = ownProperty<unknown>(parsed, key);
   if (!isNonBlankString(value)) {
     throw asMetadataFailure('missing_endpoint');
@@ -90,7 +90,7 @@ function requireHttpsEndpoint(parsed: object, key: string): string {
  * 送る（Metadata すり替え / mix-up）。`issuer` の欠落・非文字列・不一致はいずれも
  * `issuer_mismatch` で fail-closed にする。
  */
-async function fetchVerifiedAuthorizationServerDocument(
+export async function fetchVerifiedAuthorizationServerDocument(
   authorizationServer: string,
   fetchImpl: FetchLike | undefined,
 ): Promise<object> {

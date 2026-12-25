@@ -71,6 +71,17 @@ function chainOf(nodes: readonly TrustChainNode[]): TrustChain {
   };
 }
 
+describe('toFederationEntityCache - resolvedMetadata', () => {
+  it('policy 適用後の metadata がキャッシュの往復で残る', () => {
+    const resolvedMetadata = { openid_relying_party: { grant_types: ['authorization_code'] } };
+    const chain = { ...chainOf([node(LEAF_ID, NOW_SECONDS + 3600)]), resolvedMetadata };
+    const cache = createFederationEntityCache(() => NOW_SECONDS);
+    const cached = toFederationEntityCache(chain, NOW_SECONDS);
+    cache.set('k', cached, federationEntityCacheTtlSeconds(cached, NOW_SECONDS), NOW_SECONDS);
+    expect(cache.get('k', NOW_SECONDS)?.value.resolvedMetadata).toEqual(resolvedMetadata);
+  });
+});
+
 describe('toFederationEntityCache - 正常系（統合: buildTrustChain の戻り値を変換）', () => {
   it('FederationEntityCache のフィールドを chain から組み立てる', async () => {
     const topo = buildValidTopology();
