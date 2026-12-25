@@ -81,6 +81,17 @@ export interface WebVhCreateResult {
   readonly logEntry: WebVhLogEntry;
 }
 
+/** `alsoKnownAs` が指定されているなら文字列の配列であること。公開後のログは直せないので生成時に拒否する。 */
+function assertAlsoKnownAs(value: unknown): readonly string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === 'string')) {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
+  }
+  return value;
+}
+
 /**
  * 初版 state（DID Document）を組み立てる。`id` と既定コンテキストを補完し、relationship 群は
  * 未指定なら空配列で埋める（DIDDocument 型の必須メンバ）。
@@ -104,6 +115,7 @@ function buildGenesisState(
   // （＝ 攻撃者の検証鍵が DID の認証手段として確定する）。スナップショット済みなので
   // 再評価は起きない。
   const controller = ownProperty<DIDDocument['controller']>(document, 'controller');
+  const alsoKnownAs = assertAlsoKnownAs(ownProperty<unknown>(document, 'alsoKnownAs'));
   const keyAgreement = ownProperty<DIDDocument['keyAgreement']>(document, 'keyAgreement');
   const capabilityInvocation = ownProperty<DIDDocument['capabilityInvocation']>(
     document,
@@ -122,6 +134,7 @@ function buildGenesisState(
     authentication: ownProperty<DIDDocument['authentication']>(document, 'authentication') ?? [],
     assertionMethod: ownProperty<DIDDocument['assertionMethod']>(document, 'assertionMethod') ?? [],
     ...(controller !== undefined ? { controller } : {}),
+    ...(alsoKnownAs !== undefined ? { alsoKnownAs } : {}),
     ...(keyAgreement !== undefined ? { keyAgreement } : {}),
     ...(capabilityInvocation !== undefined ? { capabilityInvocation } : {}),
     ...(capabilityDelegation !== undefined ? { capabilityDelegation } : {}),
@@ -140,7 +153,8 @@ function buildGenesisState(
  * @returns DID 文字列と初版 Log エントリ。
  * @throws domain / path が resolver の URL 解釈と一致しない・updateKeys が空または Ed25519
  *         Multikey でない・nextKeyHashes が multihash でない・witness / watchers / ttl / portable が
- *         仕様の値域に合わない・versionTime が不正（解釈不能・未来・UTC（`Z` / `+00:00`）以外）の場合（VericertsError、code `2001`）、
+ *         仕様の値域に合わない・versionTime が不正（解釈不能・未来・UTC（`Z` / `+00:00`）以外）・
+ *         `document.alsoKnownAs` が文字列の配列でない場合（VericertsError、code `2001`）、
  *         `document` が GDPR Art.9 特別カテゴリ属性を含む場合（code `10601`）。
  *         10601 は原因の属性名を載せないため、内訳が必要な場合は
  *         `findSpecialCategoryAttributes(document)` で正規化済みの該当属性名を取得する。
