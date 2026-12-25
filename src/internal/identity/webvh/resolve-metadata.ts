@@ -57,7 +57,8 @@ function invalid(): VericertsError {
 
 /**
  * 解決オプションに該当する版の添字を選ぶ（オプションは own 限定で読む。汚染で「最新版の解決」が攻撃者指定の版ピンに化けるのを
- * 防ぐ）。
+ * 防ぐ）。版指定の不正（併用・型違い・空の `versionId`・0 以上の整数でない `versionNumber`・解釈できない `versionTime`）は
+ * `2001`。指定した版が無いときは、`missingIsNotFound` なら `2003`（`resource_not_found`）。
  */
 export function selectIndex(
   log: VerifiedLog,
@@ -74,14 +75,18 @@ export function selectIndex(
   if (given.length > 1 || (invalidFrom !== undefined && given.length === 0)) {
     throw invalid();
   }
+  // 形式の不正な版指定は「版が無い」に含めない。
+  if (
+    (versionId !== undefined && (typeof versionId !== 'string' || versionId === '')) ||
+    (versionNumber !== undefined && !(Number.isSafeInteger(versionNumber) && versionNumber >= 0))
+  ) {
+    throw invalid();
+  }
   let index = entries.length - 1;
   if (versionId !== undefined) {
     index = entries.findIndex((entry) => entry.versionId === versionId);
   } else if (versionNumber !== undefined) {
-    index =
-      Number.isSafeInteger(versionNumber) && versionNumber >= 1 && versionNumber <= entries.length
-        ? versionNumber - 1
-        : -1;
+    index = versionNumber <= entries.length ? versionNumber - 1 : -1;
   } else if (versionTime !== undefined) {
     const at = parseVersionTime(versionTime);
     index = entries.findLastIndex((entry) => parseVersionTime(entry.versionTime) <= at);

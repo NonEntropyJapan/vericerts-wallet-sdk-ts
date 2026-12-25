@@ -92,7 +92,10 @@ export interface WebVhLogSource {
 export interface WebVhResolveMode {
   /** 後続の不正エントリを許す。 */
   readonly allowInvalidLaterEntries?: boolean;
-  /** 指定した版が無いときを `DID_NOT_FOUND`（仕様の `notFound`）にする（DID URL の解決）。既定は `INVALID_DID`。 */
+  /**
+   * 指定した版が無いときを `DID_NOT_FOUND`（仕様の `notFound`）にする（`resolveDidWebVh` /
+   * `resolveDidWebVhWithMetadata` / DID URL の解決）。既定は `INVALID_DID`。
+   */
   readonly missingVersionIsNotFound?: boolean;
   /** ログと witness の取得元（省略時は DID の示す場所）。 */
   readonly source?: WebVhLogSource;
@@ -148,16 +151,19 @@ function truncateLog(log: VerifiedLog, length: number): VerifiedLog {
  * 解決した DID Document の `id` は、解決対象の DID と一致しなければならない（portable な移動の前後で別の DID の
  * Document を返さない）。
  *
- * エラーコード粒度の方針: DID 文字列形式不正・チェーン検証失敗・
+ * エラーコード粒度の方針: DID 文字列形式不正・版指定の不正・チェーン検証失敗・
  * deactivated は `INVALID_DID`（code `2001`）にマップする。取得失敗（network / タイムアウト /
  * 4xx・5xx・非 HTTPS リダイレクト）は `fetchDidLog` 内で `DID_NOT_FOUND`（code `2003`、再試行可）
- * に分離する（「取得＝resolution 失敗」と「検証失敗」を区別）。
+ * に分離する（「取得＝resolution 失敗」と「検証失敗」を区別）。指定した版が無い場合も `DID_NOT_FOUND`
+ * だが、`context.reason: 'resource_not_found'` が付き、取得失敗と区別できる。`allowInvalidLaterEntries` で
+ * 不正エントリより前に打ち切ったログでは、指定の版が無くても `2001`。
  *
  * @param did did:webvh 文字列。
  * @param options 解決オプション（versionId / versionTime / versionNumber / fetchFn / allowInvalidLaterEntries）。
  * @param scope 解決スコープ全体の仕事量予算（署名検証・鍵ハッシュを計上する。省略時は計上しない）。
  * @returns 対象版の DID Document と解決メタデータ。
- * @throws 形式不正・チェーン検証失敗・deactivated・該当する版なしの場合（code `2001`）、取得失敗の場合（code `2003`）、
+ * @throws 形式不正・版指定の不正・チェーン検証失敗・deactivated の場合（code `2001`）、取得失敗の場合（code `2003`）、
+ *         指定した版が無い場合（code `2003`、`context.reason: 'resource_not_found'`）、
  *         state の verificationMethod / relationship / service が配列でない場合（code `2010`）。
  */
 export async function resolveDidWebVhWithMetadata(
@@ -167,6 +173,7 @@ export async function resolveDidWebVhWithMetadata(
 ): Promise<WebVhResolution> {
   return resolveWithHooks(did, options, scope, undefined, {
     allowInvalidLaterEntries: allowsInvalidLaterEntries(options),
+    missingVersionIsNotFound: true,
   });
 }
 
@@ -298,5 +305,7 @@ export async function resolveDidWebVh(
   scope?: ResolutionWorkBudget,
 ): Promise<DIDDocument> {
   // `allowInvalidLaterEntries` はメタデータを返す解決だけが受け付ける（Document だけでは不正エントリを知らせられない）。
-  return (await resolveWithHooks(did, options, scope, undefined, {})).document;
+  return (
+    await resolveWithHooks(did, options, scope, undefined, { missingVersionIsNotFound: true })
+  ).document;
 }

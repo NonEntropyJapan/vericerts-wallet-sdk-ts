@@ -4,8 +4,11 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
+import { ErrorCodes, VericertsError } from '../../../../errors.js';
 import { restoreFetch } from '../webvh-fixtures.js';
 import { appendSigned, INVALID_DID, resolveLog, signedGenesis, stateOf } from './log-builders.js';
+
+const NOT_FOUND = new VericertsError(ErrorCodes.DID_NOT_FOUND);
 
 afterEach(() => {
   restoreFetch();
@@ -33,13 +36,16 @@ describe('解決オプション', () => {
     expect(second.metadata.updated).toBe(log[2]?.versionTime as string);
   });
 
+  it.each([0, 4])('範囲外の versionNumber（%p）は 2003', async (versionNumber) => {
+    const { did, log } = threeVersions();
+    await expect(resolveLog(did, log, { versionNumber })).rejects.toThrow(NOT_FOUND);
+  });
+
   it.each([
-    0,
-    4,
     -1,
     1.5,
     Number.NaN,
-  ])('範囲外・整数でない versionNumber（%p）は拒否される', async (versionNumber) => {
+  ])('0 以上の整数でない versionNumber（%p）は 2001', async (versionNumber) => {
     const { did, log } = threeVersions();
     await expect(resolveLog(did, log, { versionNumber })).rejects.toThrow(INVALID_DID);
   });
@@ -49,9 +55,9 @@ describe('解決オプション', () => {
     const first = await resolveLog(did, log, { versionId: log[0]?.versionId as string });
     expect(first.metadata.versionId).toBe(log[0]?.versionId as string);
     await expect(resolveLog(did, log, { versionId: `2-Qm${'Z'.repeat(44)}` })).rejects.toThrow(
-      INVALID_DID,
+      NOT_FOUND,
     );
-    await expect(resolveLog(did, log, { versionId: '2' })).rejects.toThrow(INVALID_DID);
+    await expect(resolveLog(did, log, { versionId: '2' })).rejects.toThrow(NOT_FOUND);
   });
 
   it('versionTime は、その時刻以前で最新の版（その時刻に有効だった版）を返し、DID の作成前なら拒否される', async () => {
@@ -67,9 +73,7 @@ describe('解決オプション', () => {
       v2?.versionId as string,
     );
     const beforeCreation = new Date(Date.parse(v1?.versionTime as string) - 1000).toISOString();
-    await expect(resolveLog(did, log, { versionTime: beforeCreation })).rejects.toThrow(
-      INVALID_DID,
-    );
+    await expect(resolveLog(did, log, { versionTime: beforeCreation })).rejects.toThrow(NOT_FOUND);
     await expect(resolveLog(did, log, { versionTime: 'yesterday' })).rejects.toThrow(INVALID_DID);
   });
 
