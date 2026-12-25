@@ -2,7 +2,17 @@
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: OpenID Federation Entity Statements now need the `typ` and `kid` headers** (OpenID Federation section 3.2). `typ` must be `entity-statement+jwt`, and `kid` must be a non-empty string that matches the `kid` of a key in the issuer's `jwks`. Statements without them were accepted before; they are now rejected with `5010` by `buildTrustChain`, `verifyTrustAnchor`, `resolveEntityConfiguration` and `verifyEntityConfiguration`. There is no longer a fallback that tries every key when `kid` is absent.
+- **`buildTrustChain` now resolves and applies `metadata_policy`** (section 6.1, operators `value`, `add`, `default`, `one_of`, `subset_of`, `superset_of`, `essential`). A chain whose policies conflict or are malformed, or whose Leaf metadata violates them, is now rejected with `5010` (`verifyTrustAnchor` returns `false`); before, `metadata_policy` was ignored.
+- A Subordinate Statement that revokes a key its subject still claims now fails with `5012` even when it also breaks a `constraints` rule or no longer lists that key in its `jwks` (was `5010`).
+
 ### Added
+
+- `TrustChain.resolvedMetadata`: the Leaf metadata after the immediate superior's `metadata` and the chain's `metadata_policy` are applied. Read it instead of `nodes[0].statement.metadata`, which stays as the Leaf declared it. `MetadataPolicyOperators` now types `add`.
+- `buildTrustChainWithAnchors(entityId, trustAnchors, deps?)` (`./trust` and main entry) accepts up to 16 Trust Anchors (`MAX_TRUST_ANCHORS`), each with an optional `trustAnchorJwks` pin (type `TrustAnchorConfig`). The array order is the priority: the first Trust Anchor with a valid chain wins. All `authority_hints` are tried, with backtracking, up to 16 attempts per Trust Anchor. If none succeeds the error is `5011` when any path failed to fetch, otherwise `5010`; a revoked key (`5012`) stops the search without trying other paths. `buildTrustChain` keeps its signature and still follows one hint per level.
+- `federationEntityCacheKey(entityId, trustAnchors)` builds a `createFederationEntityCache` key that separates results by Trust Anchors, their order and their pinned keys. Keying by `entityId` alone can return a chain that was validated against a different Trust Anchor.
 
 - `BatchCredentialManager` (and the types `BatchCredentialManagerOptions` and `ReceiveDeps`) are now exported from `./eudi`. It is the Batch Issuance receiving and consuming logic behind `Wallet.requestBatchIssuance` / `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials`, usable without `createWallet`: you pass the pool (`BatchPoolStore`), the short-lived key provider (`BatchKeyProvider`), the attestation catalogue, the issuer trust (`buildReceivedIssuerTrust`) and a `receiveDeps(opts)` function that returns the receive-flow dependencies (holder signer, `fetchImpl`, ...). The behaviour, error codes and all-or-nothing rules are the same as the `Wallet` methods (`Wallet` now delegates to this class). Bundling `./eudi` alone pulls in only `@noble/curves`, `@noble/hashes` and `@scure/base`: no `cbor-x`, `ethers`, `viem` or `permissionless`, and no reference to Node's `Buffer`, so it can be used from a browser extension background script. Use one instance per pool: two instances writing the same pool are not serialized against each other.
 

@@ -48,7 +48,10 @@ export interface EntityStatement {
   readonly authority_hints?: readonly string[];
   /** メタデータ（`federation_entity` 等）。`federation_fetch_endpoint` の解決に使う。 */
   readonly metadata?: EntityMetadata;
-  /** 下位に適用する metadata policy（Subordinate Statement が持つ）。 */
+  /**
+   * 下位に適用する metadata policy（Subordinate Statement が持つ）。`buildTrustChain` が解決して
+   * Leaf の metadata へ適用する。
+   */
   readonly metadata_policy?: MetadataPolicy;
   /**
    * 下位に課す制約（Subordinate Statement が持つ。OpenID Federation 1.0 §6.2）。
@@ -116,25 +119,26 @@ export interface FederationEntityMetadata {
  * metadata policy（OpenID Federation 1.0 §6.1）。
  *
  * メタデータ種別 → クレーム名 → policy 演算子（`subset_of` / `value` 等）の入れ子構造。
- * 本実装では下位メタデータへの適用可否（policy 違反検知）を判定する範囲で保持する。
  */
 export type MetadataPolicy = Readonly<Record<string, Record<string, MetadataPolicyOperators>>>;
 
-/** 単一クレームに対する policy 演算子群（OpenID Federation 1.0 §6.1.1）。 */
+/** 単一クレームに対する policy 演算子群（OpenID Federation 1.0 §6.1.3.1 の標準演算子）。 */
 export interface MetadataPolicyOperators {
-  /** 値をこの内容で上書き / 既定値化する。 */
+  /** 値をこの内容で上書きする（`null` はパラメータの削除）。 */
   readonly value?: unknown;
-  /** この集合の部分集合であることを要求する。 */
-  readonly subset_of?: readonly unknown[];
-  /** この集合の上位集合であることを要求する。 */
-  readonly superset_of?: readonly unknown[];
-  /** この集合のいずれかを含むことを要求する。 */
-  readonly one_of?: readonly unknown[];
-  /** 必須クレームであることを要求する。 */
-  readonly essential?: boolean;
+  /** 値の配列へ、含まれていない要素を追加する。 */
+  readonly add?: readonly unknown[];
   /** 存在しない場合に補う既定値。 */
   readonly default?: unknown;
-  /** その他の演算子。 */
+  /** 値がこの中のいずれかであることを要求する。 */
+  readonly one_of?: readonly unknown[];
+  /** 値をこの集合との共通部分に絞る。 */
+  readonly subset_of?: readonly unknown[];
+  /** 値がこの集合を全て含むことを要求する。 */
+  readonly superset_of?: readonly unknown[];
+  /** 必須クレームであることを要求する。 */
+  readonly essential?: boolean;
+  /** その他の演算子（標準外は無視する）。 */
   readonly [operator: string]: unknown;
 }
 
@@ -166,7 +170,8 @@ export interface TrustChainNode {
   /** 検証済みの Entity Statement クレーム。 */
   readonly statement: EntityStatement;
   /**
-   * この Statement の署名を実際に検証した鍵の `kid`（鍵が `kid` を持たなければ `undefined`）。
+   * この Statement の署名を実際に検証した鍵の `kid`。`buildTrustChain` は Subordinate Statement の
+   * ノードに設定する。
    *
    * 「失効させられた鍵が署名した Statement」をチェーン内で検出するために保持する
    * （`trust-chain.ts` の `assertChainSignaturesNotRevoked`）。
@@ -216,6 +221,13 @@ export interface TrustChain {
    * TLS だけで信頼したこと（鍵のローテーションと乗っ取りを区別できない）を表す。
    */
   readonly anchorPinned?: boolean;
+  /**
+   * Leaf の解決済み metadata（OpenID Federation §6.1.4）。直属上位の Subordinate Statement の
+   * `metadata` を重ね、チェーンの `metadata_policy` を適用した結果（`buildTrustChain` は常に設定する）。
+   * Leaf の metadata を使う呼び出し側は `nodes[0].statement.metadata`（自己申告のまま）ではなく
+   * こちらを読む。
+   */
+  readonly resolvedMetadata?: EntityMetadata;
   /**
    * チェーン構築中に成立した FO-6 警告の集約（1 件も無ければ未設定）。Leaf / 中間ノード /
    * Trust Anchor の Entity Configuration 解決で独立に起こり得るため配列で持つ。Subordinate

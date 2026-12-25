@@ -251,6 +251,7 @@ export const PURPOSE_ENTRY_VALUES = {
   trust: [
     'FEDERATION_CACHE_MAX_TTL_SECONDS',
     'KEY_REVOCATION_PROPAGATION_MAX_SECONDS',
+    'MAX_TRUST_ANCHORS',
     'MAX_TRUST_CHAIN_LENGTH',
     'RP_ACCESS_ATTR_OIDS',
     'TRUSTED_LIST_CACHE_MAX_TTL_SECONDS',
@@ -260,6 +261,7 @@ export const PURPOSE_ENTRY_VALUES = {
     'assertKeyNotRevoked',
     'authorizeClaims',
     'buildTrustChain',
+    'buildTrustChainWithAnchors',
     'buildTrustedListCacheEntry',
     'collectRevokedKeys',
     'createFederationEntityCache',
@@ -270,6 +272,7 @@ export const PURPOSE_ENTRY_VALUES = {
     'evaluateTrustWithLogging',
     'extractQtspCertificates',
     'extractTslPointers',
+    'federationEntityCacheKey',
     'federationEntityCacheTtlSeconds',
     'findKeyRevocation',
     'grantedTrustAnchors',

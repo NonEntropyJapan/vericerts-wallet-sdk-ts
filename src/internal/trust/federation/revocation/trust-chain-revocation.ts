@@ -29,7 +29,7 @@
 
 import { ownProperty } from '../../../prototype-safety/own-property.js';
 import type {
-  EntityConfiguration,
+  JsonWebKeySet,
   ScopedRevokedKeyDeclaration,
   TrustChain,
   TrustChainNode,
@@ -37,7 +37,7 @@ import type {
 import { assertKeyNotRevoked } from './key-revocation.js';
 
 /**
- * 上位の鍵無効化宣言を child の Entity Configuration に適用する（FC-11）。
+ * 上位の鍵無効化宣言を child が自己 Entity Configuration で主張した鍵に適用する（FC-11）。
  *
  * child が自己 Entity Configuration で主張した各鍵のうち `kid` を持つものを、宣言と突合する。
  * `kid` を持たない鍵は宣言の対象を特定できないため判定をスキップする（宣言側が `kid` で対象を
@@ -63,25 +63,27 @@ import { assertKeyNotRevoked } from './key-revocation.js';
  * 第三者が発行し `iat` に意味がある VC（`assertCredentialKeyNotRevoked`）とは基準が異なる。
  *
  * @param revocations 上位が発行した Subordinate Statement の鍵無効化宣言（`sub` 紐付き）。
- * @param child 判定対象の child の検証済み Entity Configuration。
+ * @param childId 判定対象の child の Entity Identifier。
+ * @param childJwks child の検証済み Entity Configuration の鍵集合。
  * @param nowSeconds 検証時刻（エポック秒）。
  * @throws 無効化宣言に該当する鍵がある場合（VericertsError、FEDERATION_KEY_REVOKED）。
  */
 export function assertChildKeysNotRevoked(
   revocations: readonly ScopedRevokedKeyDeclaration[],
-  child: EntityConfiguration,
+  childId: string,
+  childJwks: JsonWebKeySet,
   nowSeconds: number,
 ): void {
   if (revocations.length === 0) {
     return;
   }
-  for (const key of child.statement.jwks.keys) {
+  for (const key of childJwks.keys) {
     const kid = (key as { kid?: unknown }).kid;
     if (typeof kid !== 'string' || kid.length === 0) {
       continue;
     }
     // 時刻は `child.statement.iat`（自己署名の自己申告）ではなく `nowSeconds`（上の注記を参照）。
-    assertKeyNotRevoked(revocations, child.entityId, kid, nowSeconds);
+    assertKeyNotRevoked(revocations, childId, kid, nowSeconds);
   }
 }
 

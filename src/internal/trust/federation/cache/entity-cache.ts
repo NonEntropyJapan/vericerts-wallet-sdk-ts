@@ -4,8 +4,10 @@
  * TTL の計算には、Federation の Entity Statement キャッシュと同じ上限を適用する。
  *
  * `statement-cache.ts` が「1 つの Entity Statement（生 JWT）」を記憶するのに対し、本モジュールは
- * 「Leaf → Trust Anchor まで解決し終えた chain 全体」を 1 エントリとして記憶する。したがって
- * キャッシュキーは URL ではなく Leaf の Entity Identifier（`entityId`）である。
+ * 「Leaf → Trust Anchor まで解決し終えた chain 全体」を 1 エントリとして記憶する。結果は Leaf だけでなく
+ * 信頼する Trust Anchor（優先順とピン留め鍵）にも依存するため、キャッシュキーは
+ * `federationEntityCacheKey` で組み立てる（`entityId` だけをキーにすると、別の Trust Anchor で検証した
+ * chain を取り出してしまう）。
  *
  * 本キャッシュは**プロセス内の TTL キャッシュ**であり、ディスク / DB への永続化ではない
  * （`cache/ttl-cache.ts`）。プロセス再起動で消えれば必ず再構築が走るため、失効・鍵無効化の反映が
@@ -25,7 +27,9 @@ import { createTtlCache, systemNowSeconds, type TtlCache } from '../../../cache/
 import { parseIsoDateTimeMs } from '../../../cache/iso-datetime.js';
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
+import { keyMaterialOf } from '../anchor-pin/pinned-jwks.js';
 import type { TrustChain, TrustChainNode } from '../federation-types.js';
+import { parseTrustAnchors, type TrustAnchorConfig } from '../multi-anchor.js';
 import { FEDERATION_CACHE_MAX_TTL_SECONDS } from './statement-cache.js';
 
 /**
@@ -36,15 +40,15 @@ import { FEDERATION_CACHE_MAX_TTL_SECONDS } from './statement-cache.js';
  * Entity Configuration JWT（= `trustChain[0]`）を再掲したものである。
  */
 export interface FederationEntityCache {
-  /** Leaf の Entity Identifier（HTTPS URL）。キャッシュキーでもある。 */
+  /** Leaf の Entity Identifier（HTTPS URL）。 */
   readonly entityId: string;
   /** Leaf の Entity Configuration の生 compact JWT。 */
   readonly entityConfigurationJwt: string;
   /**
    * この chain が依拠する Trust Anchor の Entity Identifier 群。
    *
-   * 現行 `buildTrustChain` は単一 trustAnchor 引数のみを取るため、`toFederationEntityCache` が
-   * 組み立てる値は常に単一要素配列になる。複数トラストアンカー対応は実装の対象外。
+   * 1 本の chain が到達する Trust Anchor は 1 つ（`buildTrustChainWithAnchors` では選ばれたもの）なので、
+   * `toFederationEntityCache` が組み立てる値は常に単一要素配列になる。
    */
   readonly trustAnchors: readonly string[];
   /** Leaf → Trust Anchor 順の生 compact JWT 列（`TrustChain.nodes` と同じ並び）。 */
@@ -122,8 +126,9 @@ function chainExpiresAtSeconds(
  *
  * 推奨呼び出しパターン:
  * ```ts
+ * const key = federationEntityCacheKey(chain.leaf, trustAnchors);
  * const cached = toFederationEntityCache(chain, nowSeconds);
- * cache.set(cached.entityId, cached, federationEntityCacheTtlSeconds(cached, nowSeconds), nowSeconds);
+ * cache.set(key, cached, federationEntityCacheTtlSeconds(cached, nowSeconds), nowSeconds);
  * ```
  *
  * @param cached `toFederationEntityCache` が返した Trust Chain 解決結果。
@@ -138,6 +143,31 @@ export function federationEntityCacheTtlSeconds(
   const expiresAtSeconds = Math.floor(parseIsoDateTimeMs(cached.expiresAt) / 1000);
   const ttlSeconds = expiresAtSeconds - nowSeconds;
   return Number.isFinite(ttlSeconds) ? Math.max(0, ttlSeconds) : 0;
+}
+
+/**
+ * Trust Chain 解決結果のキャッシュキーを作る。Leaf と、信頼する Trust Anchor の並び（優先順）・
+ * ピン留め鍵の素材が同じ場合にだけ一致する。
+ *
+ * `buildTrustChain(leaf, ta, deps, { trustAnchorJwks })` の結果には
+ * `federationEntityCacheKey(leaf, [{ entityId: ta, trustAnchorJwks }])` を使う。
+ *
+ * @param entityId Leaf の Entity Identifier。
+ * @param trustAnchors chain の構築に渡した Trust Anchor の設定（同じ順）。
+ * @returns キャッシュキー。
+ * @throws Trust Anchor の設定が不正な場合（VericertsError、TRUST_CHAIN_INVALID）。
+ */
+export function federationEntityCacheKey(
+  entityId: string,
+  trustAnchors: readonly TrustAnchorConfig[],
+): string {
+  return JSON.stringify([
+    entityId,
+    ...parseTrustAnchors(trustAnchors).map((anchor) => [
+      anchor.entityId,
+      anchor.pinned?.keys.map((key) => keyMaterialOf(key)).sort() ?? null,
+    ]),
+  ]);
 }
 
 /**
@@ -172,12 +202,12 @@ export function toFederationEntityCache(
 /**
  * Trust Chain 解決結果用の TTL キャッシュを生成する。
  *
- * キーは Leaf の Entity Identifier（`FederationEntityCache.entityId`）。TTL 上限は
+ * キーは `federationEntityCacheKey`（Leaf と Trust Anchor の組）で作る。TTL 上限は
  * `FEDERATION_CACHE_MAX_TTL_SECONDS`（600 秒）で固定し、生成側では緩められない
  * （`createFederationStatementCache` と同じ規律）。
  *
- * get / set の専用ラッパは設けない。呼び出し側は `cache.get(entityId, nowSeconds)` /
- * `cache.set(entityId, cached, federationEntityCacheTtlSeconds(cached, nowSeconds), nowSeconds)`
+ * get / set の専用ラッパは設けない。呼び出し側は `cache.get(key, nowSeconds)` /
+ * `cache.set(key, cached, federationEntityCacheTtlSeconds(cached, nowSeconds), nowSeconds)`
  * を直接使う（`ttlSeconds` を独自に組み立てない。`federationEntityCacheTtlSeconds` が
  * `cached.expiresAt`——FO-6 由来 chain の TTL 0 化を含む——から逆算した値だけを使うことで、
  * `expiresAt` の意味論と実際のキャッシュ保持時間を一致させる）。
