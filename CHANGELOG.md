@@ -4,7 +4,17 @@
 
 ### Added
 
+- did:webvh: `signDidWebVhLogEntry` adds the `eddsa-jcs-2022` proof to the entry returned by `createDidWebVh` / `updateDidWebVh` through a signing callback (64-byte `hashData` in, 64-byte Ed25519 signature out), and `stringifyDidWebVhLog` verifies a signed log and returns the `did.jsonl` text.
+- did:webvh: `dereferenceDidWebVh` resolves DID URLs: the `versionId` / `versionTime` / `versionNumber` queries, fragments, paths (through `#files`) and `/whois`. `parseDidWebVhUrl` splits a DID URL. Unknown, duplicate or combined query parameters are rejected.
+- did:webvh: `resolveDidWebVhWithMetadata` and `dereferenceDidWebVh` accept `allowInvalidLaterEntries` (default `false`). It resolves an explicitly selected version that precedes the first invalid log entry and reports it in `metadata.laterInvalidEntry`.
+- did:webvh: `resolveDidWebVhFromWatcher` reads the log and witness proofs from a watcher (`GET /log?scid=`, `GET /witness?scid=`) and verifies them like the ones at the DID's own location.
+- did:webvh: `createParallelDidWeb` builds the parallel `did:web` DID Document (`did.json`) and its URL from a signed log.
+
 - `BatchCredentialManager` (and the types `BatchCredentialManagerOptions` and `ReceiveDeps`) are now exported from `./eudi`. It is the Batch Issuance receiving and consuming logic behind `Wallet.requestBatchIssuance` / `consumeBatchCredential` / `getBatchPoolStatus` / `purgeExpiredBatchCredentials`, usable without `createWallet`: you pass the pool (`BatchPoolStore`), the short-lived key provider (`BatchKeyProvider`), the attestation catalogue, the issuer trust (`buildReceivedIssuerTrust`) and a `receiveDeps(opts)` function that returns the receive-flow dependencies (holder signer, `fetchImpl`, ...). The behaviour, error codes and all-or-nothing rules are the same as the `Wallet` methods (`Wallet` now delegates to this class). Bundling `./eudi` alone pulls in only `@noble/curves`, `@noble/hashes` and `@scure/base`: no `cbor-x`, `ethers`, `viem` or `permissionless`, and no reference to Node's `Buffer`, so it can be used from a browser extension background script. Use one instance per pool: two instances writing the same pool are not serialized against each other.
+
+### Changed
+
+- did:webvh resolution now adds the implicit `#files` and `#whois` services of did:webvh v1.0 to the returned DID Document when the document does not declare them. The log `state` is unchanged: build the next `updateDidWebVh` `state` from the last log entry, not from the resolved document.
 
 ### Fixed
 
