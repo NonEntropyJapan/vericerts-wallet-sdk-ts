@@ -85,3 +85,19 @@ export function didOnlyVectors(): { scenario: string; dids: string[] }[] {
   }
   return result;
 }
+
+/** 負のシナリオ（`negative-*`）の一覧。 */
+export function negativeScenarios(): string[] {
+  return scenarios().filter((scenario) => scenario.startsWith('negative-'));
+}
+
+/** `resolve-did` の DID と期待する取得 URL（`expectFetchUrl`）。`probe: true` のシナリオは適合判定に使わない。 */
+export function urlVectors(): { scenario: string; probe: boolean; did: string; url: string }[] {
+  return scenarios().flatMap((scenario) => {
+    const script = read(join(ROOT, scenario, 'script.yaml')) ?? '';
+    const probe = /^probe:\s*true/m.test(script);
+    return [...script.matchAll(/^\s*did:\s*"([^"]+)"\s*\n\s*expectFetchUrl:\s*"([^"]+)"/gm)].map(
+      (m) => ({ scenario, probe, did: m[1] as string, url: m[2] as string }),
+    );
+  });
+}

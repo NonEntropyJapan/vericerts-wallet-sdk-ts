@@ -17,18 +17,16 @@
 
 import { ErrorCodes, VericertsError } from '../../../errors.js';
 import { ownProperty } from '../../../prototype-safety/own-property.js';
-import { multibaseBase58Encode } from '../../multibase.js';
 import type { WebVhLogEntry, WebVhProof } from '../codec.js';
 import { assertWitnessFileWithinLimits } from '../lifecycle/append-limits.js';
 import { activeParametersOf } from '../parameters.js';
-import { eddsaJcs2022HashData } from '../proof.js';
+import { createEddsaJcs2022Proof, type WebVhSignFn } from '../proof.js';
 import { verifyChain } from '../verify.js';
 import { multikeyOfDidKey } from './config.js';
 import type { WebVhWitnessFileItem } from './file.js';
 import { verifyWitnessProof, witnessDocumentHash } from './verify.js';
 
-/** 署名コールバック: 署名対象（`eddsa-jcs-2022` の `hashData`、64 バイト）を受け取り、Ed25519 署名（64 バイト）を返す。 */
-export type WebVhSignFn = (hashData: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+export type { WebVhSignFn };
 
 /** witness へ渡す承認依頼。 */
 export interface WebVhWitnessRequest {
@@ -85,20 +83,9 @@ export async function createWebVhWitnessProof(
   signer: WebVhWitnessProofSigner,
 ): Promise<WebVhProof> {
   const multikey = multikeyOfDidKey(signer.id);
-  const proofConfig = {
-    type: 'DataIntegrityProof',
-    cryptosuite: 'eddsa-jcs-2022',
-    verificationMethod: `did:key:${multikey}#${multikey}`,
-    created: new Date().toISOString(),
-    proofPurpose: 'assertionMethod',
-  };
-  const signature = await signer.sign(
-    eddsaJcs2022HashData(proofConfig, witnessDocumentHash(versionId)),
+  return createEddsaJcs2022Proof(witnessDocumentHash(versionId), multikey, (hashData) =>
+    signer.sign(hashData),
   );
-  if (signature.length !== 64) {
-    throw invalid();
-  }
-  return { ...proofConfig, proofValue: multibaseBase58Encode(signature) };
 }
 
 /**

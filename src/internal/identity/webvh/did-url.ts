@@ -149,7 +149,7 @@ const SCID_PATTERN = /^[1-9A-HJ-NP-Za-km-z]+$/;
  * did:webvh 文字列を構造化する。`did:webvh:` 除去後 `:` で分割し scid / domain / path に
  * 割り当てる。scid は base58btc 文字 46 個、domain と path セグメントは仕様の ABNF と検証規則に従う
  * （`./did-https.ts`。`? # @ \` や `.` / `..`、パーセントエンコードされた区切り、IP ホストで取得先が DID の示す場所から
- * ずれるのを防ぐ）。DID URL（`/` `?` `#`）は DID ではないので拒否する。
+ * ずれるのを防ぐ）。DID URL（`/` `?` `#`）は DID ではないので拒否する（DID URL は `./did-url-parse.ts`）。
  *
  * @param did did:webvh 文字列。
  * @returns scid / domain / path セグメント。

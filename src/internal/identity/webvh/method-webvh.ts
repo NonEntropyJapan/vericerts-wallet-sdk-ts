@@ -45,12 +45,33 @@ export {
   webVhLogUrl,
 } from './codec.js';
 export {
+  dereferenceDidWebVh,
+  type WebVhDereferenceOptions,
+  type WebVhDereferenceResult,
+} from './dereference.js';
+export {
+  type ParsedWebVhDidUrl,
+  parseDidWebVhUrl,
+  type WebVhDidUrlQuery,
+} from './did-url-parse.js';
+export {
   createDidWebVh,
   type WebVhCreateDocument,
   type WebVhCreateOptions,
   type WebVhCreateResult,
 } from './lifecycle/lifecycle.js';
 export { updateDidWebVh, type WebVhUpdateOptions } from './lifecycle/lifecycle-update.js';
+export {
+  signDidWebVhLogEntry,
+  stringifyDidWebVhLog,
+  type WebVhLogSigner,
+  type WebVhSignLogEntryOptions,
+} from './lifecycle/sign-entry.js';
+export {
+  createParallelDidWeb,
+  type WebVhParallelDidWeb,
+  type WebVhParallelDidWebOptions,
+} from './parallel-web.js';
 export {
   createWebVhAttemptLedger,
   resolveDidWebVh,
@@ -61,9 +82,11 @@ export {
   type WebVhResolution,
   type WebVhResolveHooks,
   type WebVhResolveOptions,
+  type WebVhResolveWithMetadataOptions,
   type WebVhWitnessMetadata,
 } from './resolve.js';
 export { type VerifiedLog, verifyChain } from './verify.js';
+export { resolveDidWebVhFromWatcher } from './watcher.js';
 export { parseWitnessFile, type WebVhWitnessFileItem } from './witness/file.js';
 export {
   assertWebVhCandidateVerifies,
