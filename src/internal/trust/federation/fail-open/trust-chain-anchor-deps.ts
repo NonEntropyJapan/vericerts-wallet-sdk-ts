@@ -18,8 +18,24 @@ import type { Metrics } from '../../../observability/metrics.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
 import type { ResolveEntityConfigurationDeps } from '../entity-configuration.js';
 
-/** `buildTrustChain` の依存注入（`resolveEntityConfiguration` と同じ seam を共有）。 */
-export type BuildTrustChainDeps = ResolveEntityConfigurationDeps;
+/**
+ * `buildTrustChain` / `buildTrustChainWithAnchors` の依存注入（取得・キャッシュ・FO-6 は
+ * `resolveEntityConfiguration` と同じ seam を共有）。
+ *
+ * `timeoutMs` / `signal` は探索全体（全 Trust Anchor・全 `authority_hints`）を打ち切る。打ち切ると
+ * 進行中の取得を中断し、別の経路・Trust Anchor を試さず `FEDERATION_FETCH_FAILED`（5011）を送出する
+ * （`context.reason` は `trust_chain_timeout` か `trust_chain_aborted`）。打ち切りは negative cache に
+ * 記憶せず、FO-6 の対象にもしない。取得 1 件ごとの 10 秒の上限は指定の有無に関わらず適用する。
+ */
+export interface BuildTrustChainDeps extends ResolveEntityConfigurationDeps {
+  /**
+   * 探索全体の wall-clock 予算（ミリ秒）。0 より大きく 2147483647 以下。範囲外は何も取得せず
+   * `VC_SCHEMA_INVALID`（3002）。`now` を注入しても実時間で測る。未指定なら上限なし。
+   */
+  readonly timeoutMs?: number;
+  /** 探索全体を中断する `AbortSignal`。abort 済みなら何も取得しない。`signal.reason` は読まない。 */
+  readonly signal?: AbortSignal;
+}
 
 /**
  * Trust Anchor 自身の Entity Configuration 解決に使う deps を組み立てる（`failOpenWindow` を落とす）。
@@ -33,7 +49,9 @@ export type BuildTrustChainDeps = ResolveEntityConfigurationDeps;
  * @param deps 呼び出し側が渡した Trust Chain 構築用の依存注入。
  * @returns `failOpenWindow` / FO-6 関連フィールドを含まない deps（アンカーの EC 解決専用）。
  */
-export function anchorEntityConfigurationDeps(deps: BuildTrustChainDeps): BuildTrustChainDeps {
+export function anchorEntityConfigurationDeps(
+  deps: BuildTrustChainDeps,
+): ResolveEntityConfigurationDeps {
   const fetchFn = nonObjectPrototypeProperty<typeof fetch>(deps, 'fetchFn');
   const now = ownProperty<() => number>(deps, 'now');
   const metrics = nonObjectPrototypeProperty<Metrics>(deps, 'metrics');

@@ -20,6 +20,7 @@ import {
 } from '../../../http/body-limit.js';
 import { isPublicHttpsUrl } from '../../../http/public-https-url.js';
 import { fetchFollowingPublicRedirects } from '../../../http/public-redirect-fetch.js';
+import { abortedFetchFailure } from '../search-deadline.js';
 import { FEDERATION_CONTENT_TYPES, isAllowedEntityStatementContentType } from './content-type.js';
 
 /** 取得のタイムアウト（ミリ秒）。did:web 解決（method-web.ts）と揃える。 */
@@ -50,13 +51,24 @@ function oversizedBody(): VericertsError {
  * @param url 取得 URL（呼び出し側で公開 HTTPS を確認済みであること）。
  * @param fetchFn 注入された HTTP 取得関数。省略時はランタイムのグローバル `fetch`。どちらでも
  *   `fetchFollowingPublicRedirects` 経由で呼ぶため、リダイレクトはホップごとに公開 HTTPS 宛へ縛られる。
+ * @param signal 探索全体の打ち切り。abort すると進行中の取得を中断し、abort 済みなら取得しない。
  * @returns compact JWS 文字列。
- * @throws 取得失敗の場合（VericertsError、FEDERATION_FETCH_FAILED）。
+ * @throws 取得失敗の場合（VericertsError、FEDERATION_FETCH_FAILED）。`signal` による中断は
+ *   `context.reason` が `trust_chain_aborted`。
  */
-export async function fetchStatementJwt(url: string, fetchFn?: typeof fetch): Promise<string> {
+export async function fetchStatementJwt(
+  url: string,
+  fetchFn?: typeof fetch,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) {
+    throw abortedFetchFailure();
+  }
   const controller = new AbortController();
+  const abort = (): void => controller.abort();
+  signal?.addEventListener('abort', abort, { once: true });
   // 本文の読み出しまでを 1 つのタイムアウトで覆う（`clearTimeout` は本文読了後）。
-  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const timer = setTimeout(abort, FETCH_TIMEOUT_MS);
   // 読まずに失敗へ倒す経路でも本文を解放できるよう、`finally` から見える位置で宣言する。
   let response: Response | undefined;
   try {
@@ -69,7 +81,9 @@ export async function fetchStatementJwt(url: string, fetchFn?: typeof fetch): Pr
       });
     } catch {
       // ネットワークエラー / タイムアウト（abort）。詳細は秘密を含み得るため正規化する。
-      throw new VericertsError(ErrorCodes.FEDERATION_FETCH_FAILED);
+      throw signal?.aborted
+        ? abortedFetchFailure()
+        : new VericertsError(ErrorCodes.FEDERATION_FETCH_FAILED);
     }
 
     // リダイレクト先が公開 HTTPS にとどまっていることを最終 URL で検証する
@@ -94,7 +108,9 @@ export async function fetchStatementJwt(url: string, fetchFn?: typeof fetch): Pr
       text = await readBodyWithinLimit(response);
     } catch {
       // 本文読み出し中のネットワークエラー / abort。本文・URL は載せない。
-      throw new VericertsError(ErrorCodes.FEDERATION_FETCH_FAILED);
+      throw signal?.aborted
+        ? abortedFetchFailure()
+        : new VericertsError(ErrorCodes.FEDERATION_FETCH_FAILED);
     }
     // 上限超過（`undefined`）とゼロバイト応答を潰さない。前者は理由を立てて fail-open から外す。
     if (text === undefined) {
@@ -107,6 +123,7 @@ export async function fetchStatementJwt(url: string, fetchFn?: typeof fetch): Pr
     return jwt;
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
     // 本文を読まずに throw した経路が接続を掴んだまま残らないようにする（読了後は no-op）。
     discardBody(response);
   }

@@ -43,6 +43,7 @@ import type { Metrics } from '../../../observability/metrics.js';
 import { nonObjectPrototypeProperty, ownProperty } from '../../../prototype-safety/own-property.js';
 import { failOrSubstitute, type StatementFetchFailureHook } from '../fail-open/fetch-failure.js';
 import { KEY_REVOCATION_PROPAGATION_MAX_SECONDS } from '../revocation/key-revocation.js';
+import { isSearchCancellation } from '../search-deadline.js';
 
 /**
  * Federation Entity Statement のキャッシュ TTL 上限（秒）。
@@ -186,7 +187,8 @@ function emitCacheEvent<T>(request: CachedStatementRequest<T>, state: CacheState
  * （601 秒以上）は黙って無視せず `3002` で拒否する（設定ミスを運用に持ち込ませない）。
  *
  * 取得失敗（negative cache 命中を含む）は `request.onFetchFailure` が代替 JWT を返した場合に限り
- * 救済する（FO-6）。フック未設定なら従来どおり失敗をそのまま送出する。
+ * 救済する（FO-6）。フック未設定なら従来どおり失敗をそのまま送出する。探索全体の打ち切りによる
+ * 中断は、記憶も救済もせずにそのまま送出する。
  *
  * @param request キー・種別・依存・時刻・取得関数・検証関数。
  * @returns 検証済みの値。
@@ -229,6 +231,11 @@ export async function resolveCachedStatement<T>(request: CachedStatementRequest<
   try {
     jwt = await request.fetchJwt();
   } catch (error) {
+    // 呼び出し側の打ち切りは取得先の状態ではない。記憶すると共有キャッシュの他の呼び出しが失敗し、
+    // FO-6 へ渡すと中断しただけで stale な Statement が復活する。
+    if (isSearchCancellation(error)) {
+      throw error;
+    }
     // 取得の内側で起きた失敗（HTTP / ネットワーク / DNS）のみ 30 秒記憶する。
     // 検証由来の失敗はこの try の外で起きるため、決して記憶されない。
     cache.setNegative(key, error, nowSeconds);

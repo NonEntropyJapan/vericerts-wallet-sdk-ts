@@ -4,7 +4,8 @@
  * `buildTrustChain`（単一 Trust Anchor）と `buildTrustChainWithAnchors`（複数）が共有する。どの上位を
  * 試すかは呼び出し側が `AuthoritySelector` で与える。複数の候補を返した場合は順に試し、
  * `TRUST_CHAIN_INVALID` / `FEDERATION_FETCH_FAILED` で失敗した経路は次の候補へ進む。
- * `FEDERATION_KEY_REVOKED`（FC-11）とそれ以外の失敗は別経路を試さず即座に送出する。
+ * `FEDERATION_KEY_REVOKED`（FC-11）・探索全体の打ち切り（5011、`search-deadline.ts`）・それ以外の
+ * 失敗は別経路を試さず即座に送出する。
  */
 
 import { ErrorCodes, VericertsError } from '../../errors.js';
@@ -12,7 +13,7 @@ import type { FailSafeWarning } from '../../failsafe-policy/index.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
 import { assertAnchorPinned } from './anchor-pin/anchor-pin.js';
 import { enforceChainConstraints } from './constraints/enforce.js';
-import { resolveEntityConfiguration } from './entity-configuration.js';
+import { resolveAbortableEntityConfiguration } from './entity-configuration.js';
 import {
   anchorEntityConfigurationDeps,
   type BuildTrustChainDeps,
@@ -28,6 +29,7 @@ import type {
 } from './federation-types.js';
 import { resolveSubjectMetadata } from './metadata-policy/resolve.js';
 import { assertChainSignaturesNotRevoked } from './revocation/trust-chain-revocation.js';
+import { isSearchCancellation, type SearchDeadline } from './search-deadline.js';
 import type { VerifiedStatement } from './statement/statement.js';
 import { createStatementBudget, type StatementBudget } from './statement/statement-budget.js';
 import { verifySubordinate } from './subordinate.js';
@@ -65,7 +67,10 @@ export interface ChainSession {
  * 構築 1 回ぶんのセッションを作る。取得済みの Statement は経路・Trust Anchor をまたいで再利用し、
  * 同じものを取り直さない（§10.1）。
  */
-export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
+export function createChainSession(
+  deps: BuildTrustChainDeps,
+  deadline: SearchDeadline,
+): ChainSession {
   // 任意の依存注入は自身のプロパティに限って読む。継承した `now` は Entity
   // Statement の有効期間（exp / iat）と鍵無効化（revoked_at）の突合を攻撃者が選んだ時刻で
   // 行わせ、期限切れ Statement・失効済み鍵で組んだチェーンを成立させる。継承した `fetchFn` は
@@ -85,14 +90,16 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
     nowSeconds,
     budget,
     async resolveConfig(entityId, anchor) {
+      deadline.throwIfCancelled();
       // Trust Anchor 自身の Entity Configuration は FO-6 対象外。
       const isAnchor = entityId === anchor.entityId;
       let pending = configs.get(entityId);
       if (pending === undefined) {
-        pending = resolveEntityConfiguration(
+        pending = resolveAbortableEntityConfiguration(
           entityId,
           isAnchor ? anchorEntityConfigurationDeps(deps) : deps,
           budget,
+          deadline.signal,
         );
         configs.set(entityId, pending);
       }
@@ -102,10 +109,11 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
       }
       // 中間ノードとして FO-6（stale キャッシュ）で通過したものは Trust Anchor に使わず、取り直す。
       if (ownProperty<unknown>(config, 'warnings') !== undefined) {
-        config = await resolveEntityConfiguration(
+        config = await resolveAbortableEntityConfiguration(
           entityId,
           anchorEntityConfigurationDeps(deps),
           budget,
+          deadline.signal,
         );
         configs.set(entityId, Promise.resolve(config));
       }
@@ -116,6 +124,7 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
       return config;
     },
     verifySubordinate(parent, child) {
+      deadline.throwIfCancelled();
       let byChild = subordinates.get(parent);
       if (byChild === undefined) {
         byChild = new WeakMap();
@@ -130,6 +139,7 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
           nowSeconds,
           deps,
           budget,
+          deadline.signal,
         );
         byChild.set(child, verified);
       }
@@ -142,13 +152,15 @@ export function createChainSession(deps: BuildTrustChainDeps): ChainSession {
  * 別の経路・Trust Anchor を試してよい失敗を記録し、最終的に送出する失敗を返す。取得失敗
  * （再試行で成立し得る）が 1 件でもあればそれを、無ければ直近の不成立を残す。
  *
- * @throws `error` が別経路を試してはならない失敗（鍵無効化・設定不備・想定外）の場合、そのまま。
+ * @throws `error` が別経路を試してはならない失敗（鍵無効化・打ち切り・設定不備・想定外）の場合、
+ *         そのまま。
  */
 export function keepFailure(previous: VericertsError | undefined, error: unknown): VericertsError {
   if (
     !(error instanceof VericertsError) ||
     (error.code !== ErrorCodes.TRUST_CHAIN_INVALID &&
-      error.code !== ErrorCodes.FEDERATION_FETCH_FAILED)
+      error.code !== ErrorCodes.FEDERATION_FETCH_FAILED) ||
+    isSearchCancellation(error)
   ) {
     throw error;
   }

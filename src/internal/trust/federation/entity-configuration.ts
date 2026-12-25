@@ -124,6 +124,20 @@ export async function resolveEntityConfiguration(
   deps: ResolveEntityConfigurationDeps = {},
   budget?: StatementBudget,
 ): Promise<EntityConfiguration> {
+  return resolveAbortableEntityConfiguration(entityId, deps, budget, undefined);
+}
+
+/**
+ * {@link resolveEntityConfiguration} に探索全体の打ち切り（`signal`）を加えた Trust Chain 走査用。
+ *
+ * @internal
+ */
+export async function resolveAbortableEntityConfiguration(
+  entityId: string,
+  deps: ResolveEntityConfigurationDeps,
+  budget: StatementBudget | undefined,
+  signal: AbortSignal | undefined,
+): Promise<EntityConfiguration> {
   // 任意の依存注入は自身のプロパティに限って読む。継承した `now` は Entity
   // Statement の有効期間（exp / iat）と鍵無効化（revoked_at）の突合を攻撃者が選んだ時刻で
   // 行わせ、期限切れ Statement・失効済み鍵で組んだチェーンを成立させる。継承した `fetchFn` は
@@ -143,7 +157,7 @@ export async function resolveEntityConfiguration(
       kind: 'entity-configuration',
       deps,
       nowSeconds,
-      fetchJwt: failOpen.trackFetch(() => fetchStatementJwt(url, fetchFn)),
+      fetchJwt: failOpen.trackFetch(() => fetchStatementJwt(url, fetchFn, signal)),
       verify: (jwt) => {
         const value = verifyEntityConfiguration(entityId, jwt, nowSeconds, budget);
         return { value, statement: value.statement };
