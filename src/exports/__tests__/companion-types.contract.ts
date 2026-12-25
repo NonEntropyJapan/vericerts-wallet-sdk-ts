@@ -1,6 +1,8 @@
 /** Typecheck-only consumer of the public barrels. The packed consumer is checked separately. */
 
 import type { fetchWellKnownJson, WellKnownJsonFailure } from '../common.js';
+import type { QtspServiceCertificate as EudiQtspServiceCertificate } from '../eudi.js';
+import type { QtspServiceCertificate as Oid4vciQtspServiceCertificate } from '../experimental/oid4vci.js';
 import type { createDidResolver, DidResolverLike, ResolutionWorkBudget } from '../identity.js';
 import type {
   AsyncCredentialSigner,
@@ -11,6 +13,7 @@ import type {
   Storage,
 } from '../keymanager.js';
 import type { PersonaManager, PersonaStorage, RestoreLegacyPersonaOptions } from '../persona.js';
+import type { QtspServiceCertificate as TrustQtspServiceCertificate } from '../trust.js';
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
@@ -30,4 +33,6 @@ export type PublicCompanionContracts = [
   Assert<Equal<RestoreLegacyPersonaOptions, Parameters<PersonaManager['restoreLegacyPersona']>[0]>>,
   Assert<ReturnType<typeof createDidResolver> extends DidResolverLike ? true : false>,
   Assert<Equal<ResolutionWorkBudget | undefined, Parameters<DidResolverLike['resolve']>[1]>>,
+  Assert<Equal<Oid4vciQtspServiceCertificate, TrustQtspServiceCertificate>>,
+  Assert<Equal<Oid4vciQtspServiceCertificate, EudiQtspServiceCertificate>>,
 ];

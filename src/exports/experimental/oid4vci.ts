@@ -8,6 +8,7 @@ export type { TokenResponse } from '../../internal/auth/oid4vci/token/oid4vci-to
 export type { SdJwtPresentationInput } from '../../internal/auth/oid4vp/oid4vp.js';
 export type { CredentialSigner } from '../../internal/credential/vc/signer.js';
 export type { FetchLike } from '../../internal/fetch-di.js';
+export type { QtspServiceCertificate } from '../../internal/trust/etsi-tsl/index.js';
 export type {
   InteractiveAuthorizationDeps,
   InteractiveAuthorizationIssuerCheck,
