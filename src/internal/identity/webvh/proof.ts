@@ -26,7 +26,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { ErrorCodes, VericertsError } from '../../errors.js';
 import { verifyEd25519 } from '../../keymanager/ed25519.js';
 import { ownProperty } from '../../prototype-safety/own-property.js';
-import { multibaseBase58Decode } from '../multibase.js';
+import { multibaseBase58Decode, multibaseBase58Encode } from '../multibase.js';
 import { canonicalize, entryWithoutProof, type WebVhLogEntry, type WebVhProof } from './codec.js';
 import {
   consumeSignatureBudget,
@@ -120,6 +120,36 @@ export function eddsaJcs2022HashData(
 /** secured document（`proof` を含まない JSON 値）の `SHA-256(JCS(...))`。 */
 export function documentHashOf(document: unknown): Uint8Array {
   return hashJcs(document);
+}
+
+/** 署名コールバック: 署名対象（`eddsa-jcs-2022` の `hashData`、64 バイト）を受け取り、Ed25519 署名（64 バイト）を返す。 */
+export type WebVhSignFn = (hashData: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+
+/**
+ * `did:key` の `eddsa-jcs-2022` proof（`proofPurpose: assertionMethod`）を作る（ログエントリと witness で共通）。
+ *
+ * @param documentHash secured document の `SHA-256(JCS(...))`。
+ * @param multikey 署名鍵の Ed25519 Multikey。呼び出し側が検証済みであること。
+ * @param sign 署名コールバック。
+ * @throws 署名が 64 バイトでない場合（VericertsError、code `2001`）。
+ */
+export async function createEddsaJcs2022Proof(
+  documentHash: Uint8Array,
+  multikey: string,
+  sign: WebVhSignFn,
+): Promise<WebVhProof> {
+  const proofConfig = {
+    type: PROOF_TYPE,
+    cryptosuite: PROOF_CRYPTOSUITE,
+    verificationMethod: `did:key:${multikey}#${multikey}`,
+    created: new Date().toISOString(),
+    proofPurpose: PROOF_PURPOSE,
+  };
+  const signature = await sign(eddsaJcs2022HashData(proofConfig, documentHash));
+  if (signature.length !== 64) {
+    throw new VericertsError(ErrorCodes.INVALID_DID);
+  }
+  return { ...proofConfig, proofValue: multibaseBase58Encode(signature) };
 }
 
 /**

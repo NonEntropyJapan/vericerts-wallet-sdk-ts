@@ -111,8 +111,12 @@ describe('decodeAndVerifyStatement（EdDSA / Ed25519）', () => {
 
   // 回帰: JWKS の 1 本目が alg と kty 不一致（EC × EdDSA）でも候補ループを中断しない。
   it('EC 鍵が先頭にある JWKS でも後続の OKP 鍵で検証できる', () => {
-    const jwks = { keys: [toJwk(LEAF_KEY, 'ec-1'), toOkpJwk(ED_SEED, 'ed-1')] };
-    const jwt = signEdStatement(ED_SEED, { iss: ISS, sub: ISS, ...validPeriod(), jwks });
+    const jwks = { keys: [toJwk(LEAF_KEY, 'shared-1'), toOkpJwk(ED_SEED, 'shared-1')] };
+    const jwt = signEdStatement(
+      ED_SEED,
+      { iss: ISS, sub: ISS, ...validPeriod(), jwks },
+      { kid: 'shared-1' },
+    );
     expect(decodeAndVerifyStatement(jwt, jwks).iss).toBe(ISS);
   });
 });

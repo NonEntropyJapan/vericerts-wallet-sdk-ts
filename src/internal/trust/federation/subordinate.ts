@@ -34,7 +34,9 @@ import type {
   EntityMetadata,
   FederationEntityMetadata,
   JsonWebKeySet,
+  RevokedKeyDeclaration,
 } from './federation-types.js';
+import { assertChildKeysNotRevoked } from './revocation/trust-chain-revocation.js';
 import { fetchStatementJwt } from './statement/fetch-statement.js';
 import {
   assertStatementTimeValid,
@@ -130,6 +132,10 @@ function subordinateStatementUrl(fetchEndpoint: string, subject: string): string
  * `sub` / 有効期間・`jwks`（= parent が保証する child の鍵）を確認する。Subordinate Statement 内の
  * `jwks` が child 自身が主張した鍵集合と一致することを要求する。
  *
+ * Statement の `revoked_keys` が child の主張する鍵を無効化していれば、`jwks` の一致より先に拒否する
+ * （FC-11）。上位が失効させた鍵を `jwks` からも外した場合に、不一致（別経路を試せる失敗）ではなく
+ * 失効として扱うため。
+ *
  * `deps.statementCache` 注入時は `sub` を含む取得 URL をキーに生 JWT をキャッシュする。命中時も
  * ネットワークに出ないだけで、上記の検証は毎回やり直す。
  *
@@ -142,6 +148,7 @@ function subordinateStatementUrl(fetchEndpoint: string, subject: string): string
  * @returns 検証済み Subordinate Statement と、その署名を検証した鍵の `kid`。
  * @throws 取得失敗の場合（VericertsError、FEDERATION_FETCH_FAILED）、
  *         検証失敗の場合（VericertsError、TRUST_CHAIN_INVALID）、
+ *         child の鍵が無効化宣言に該当する場合（FEDERATION_KEY_REVOKED）、
  *         TTL 上限設定が不正な場合（VC_SCHEMA_INVALID、3002）。
  */
 export async function verifySubordinate(
@@ -178,6 +185,15 @@ export async function verifySubordinate(
           throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
         }
         assertStatementTimeValid(statement, nowSeconds);
+        // FC-11: fail-closed であり `resolveFailOpen` / `FailSafePolicy` を経由しない。
+        assertChildKeysNotRevoked(
+          (ownProperty<readonly RevokedKeyDeclaration[]>(statement, 'revoked_keys') ?? []).map(
+            (declaration) => ({ ...declaration, sub: child }),
+          ),
+          child,
+          childJwks,
+          nowSeconds,
+        );
         // parent が保証する child の鍵（Subordinate Statement の jwks）が、child 自身の主張と一致すること。
         if (!jwksEqual(statement.jwks, childJwks)) {
           throw new VericertsError(ErrorCodes.TRUST_CHAIN_INVALID);
